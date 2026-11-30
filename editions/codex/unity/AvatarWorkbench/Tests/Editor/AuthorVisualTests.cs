@@ -1,0 +1,148 @@
+using System;
+using System.IO;
+using System.Linq;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
+using Object=UnityEngine.Object;
+
+namespace AvatarWorkbench.Authoring.Tests
+{
+    public sealed class AuthorVisualTests
+    {
+        string folder;
+        AuthorProject project;
+        AuthorTarget Target=>project.targets[0];
+        Material fabric;
+        GameObject source;
+        [SetUp] public void Setup()
+        {
+            var descriptor=AuthorBridge.Find("VRC.SDK3.Avatars.Components.VRCAvatarDescriptor");
+            if(descriptor==null||AuthorBridge.MergeType==null)Assert.Ignore("需要 MA 与 VRChat SDK。");
+            folder="Assets/AWAuthorVisualTest-"+Guid.NewGuid().ToString("N");
+            AuthorAssets.Folder(folder);
+            var bodyObject=new GameObject("Body");GameObject body;
+            try{bodyObject.AddComponent<Animator>();bodyObject.AddComponent(descriptor);body=PrefabUtility.SaveAsPrefabAsset(bodyObject,folder+"/Body.prefab");}
+            finally{Object.DestroyImmediate(bodyObject);}
+            var mesh=new Mesh {vertices=new[]{Vector3.zero,Vector3.right,Vector3.up},triangles=new[]{0,1,2}};
+            AssetDatabase.CreateAsset(mesh,folder+"/Mesh.asset");fabric=new Material(Shader.Find("Standard"));AssetDatabase.CreateAsset(fabric,folder+"/Fabric.mat");
+            var g=new GameObject("Outfit");
+            try{
+                g.AddComponent(AuthorBridge.MergeType);var cuff=new GameObject("Cuff");cuff.transform.SetParent(g.transform,false);
+                cuff.AddComponent<MeshFilter>().sharedMesh=mesh;cuff.AddComponent<MeshRenderer>().sharedMaterial=fabric;
+                source=PrefabUtility.SaveAsPrefabAsset(g,folder+"/Source.prefab");
+            }finally{Object.DestroyImmediate(g);}
+            project=AuthorService.Create("Garment",source,body);project.managedToggle=true;
+            Finish(AuthorService.StartBuild(project,Target));
+        }
+        [TearDown] public void TearDown()
+        {
+            if(project){
+                var generated=AuthorAssets.Root+"/Generated/"+project.productId;
+                if(AssetDatabase.IsValidFolder(generated))AssetDatabase.DeleteAsset(generated);
+                AssetDatabase.DeleteAsset(AuthorAssets.ProjectDir(project));
+            }
+            if(!string.IsNullOrEmpty(folder)&&AssetDatabase.IsValidFolder(folder))AssetDatabase.DeleteAsset(folder);
+        }
+        static void Finish(BuildJob job)
+        {
+            for(int i=0;i<8&&job.progress<1;i++)AuthorService.Tick();
+            Assert.That(job.Good,Is.True,job.issue);
+        }
+        [Test] public void EditingTheSameCuffTwice_SavesItsFinalValueAndOnlyExplicitFields()
+        {
+            AuthorPatches.Save(project,Target,"Cuff",PatchKind.Position,"","0.006,0,0");
+            Finish(AuthorService.StartBuild(project,Target));
+            var sourceBefore=File.ReadAllBytes(AssetDatabase.GetAssetPath(source));
+            var fabricBefore=File.ReadAllBytes(AssetDatabase.GetAssetPath(fabric));
+            var previous=File.ReadAllBytes(AuthorAssets.Final(project,Target));
+            using(var draft=new AuthorVisualSession(project,Target)){
+                draft.Set("Cuff",PatchKind.Position,"","0.008,0,0");
+                draft.Set("Cuff",PatchKind.MaterialColor,"0:_Color","0.25,0.5,0.75,1");
+                draft.Set(AuthorBridge.MenuNode,PatchKind.MenuLabel,"","Salt Jacket");
+                Assert.That(draft.ChangeCount,Is.EqualTo(3));
+                Assert.That(File.ReadAllBytes(AuthorAssets.Final(project,Target)),Is.EqualTo(previous));
+                Finish(draft.Save());
+            }
+            using(var reopened=new AuthorVisualSession(project,Target)){
+                Assert.That(reopened.Node("Cuff").localPosition.x,Is.EqualTo(.008f).Within(1e-5));
+                Assert.That(reopened.Node("Cuff").GetComponent<Renderer>().sharedMaterial.GetColor("_Color").g,Is.EqualTo(.5f).Within(1e-5));
+                Assert.That(reopened.Read(AuthorBridge.MenuNode,PatchKind.MenuLabel,""),Is.EqualTo("Salt Jacket"));
+                Assert.That(reopened.ChangeCount,Is.Zero);
+            }
+            var entries=Target.patches.entries;
+            Assert.That(entries.Count,Is.EqualTo(3));
+            Assert.That(entries.Single(p=>p.kind==PatchKind.MaterialColor).sourceMaterialId,Is.EqualTo(AuthorAssets.ObjectId(fabric)));
+            Assert.That(File.ReadAllBytes(AssetDatabase.GetAssetPath(source)),Is.EqualTo(sourceBefore));
+            Assert.That(File.ReadAllBytes(AssetDatabase.GetAssetPath(fabric)),Is.EqualTo(fabricBefore));
+        }
+        [Test] public void UndoAndCancel_RestoreWorkingCopyWithoutSaving()
+        {
+            var old=File.ReadAllBytes(AuthorAssets.Final(project,Target));
+            using(var draft=new AuthorVisualSession(project,Target)){
+                draft.Set("Cuff",PatchKind.Position,"","0.02,0,0");
+                draft.Set("Cuff",PatchKind.MaterialColor,"0:_Color","0.25,0.5,0.75,1");
+                draft.Undo();Assert.That(draft.ChangeCount,Is.EqualTo(1));
+                Assert.That(draft.Read("Cuff",PatchKind.MaterialColor,"0:_Color"),Is.EqualTo("1,1,1,1"));
+                draft.Cancel();Assert.That(draft.ChangeCount,Is.Zero);
+                Assert.That(draft.CanUndo,Is.False);
+                Assert.That(draft.Node("Cuff").localPosition,Is.EqualTo(Vector3.zero));
+            }
+            Assert.That(Target.patches.entries,Is.Empty);
+            Assert.That(File.ReadAllBytes(AuthorAssets.Final(project,Target)),Is.EqualTo(old));
+        }
+        [Test] public void SelectingAnotherPart_FramesItsVisibleMeshEvenWithAnOffsetPivot()
+        {
+            using(var draft=new AuthorVisualSession(project,Target)){
+                var viewport=new Rect(220,15,540,650);
+                var canvas=new AuthorVisualCanvas(draft);canvas.UpdateCamera(viewport);
+                canvas.Select(draft.Outfit.transform,0);
+                var cuff=draft.Node("Cuff");
+                var mesh=Object.Instantiate(cuff.GetComponent<MeshFilter>().sharedMesh);
+                try{
+                    mesh.vertices=mesh.vertices.Select(v=>v+Vector3.right*30).ToArray();
+                    mesh.RecalculateBounds();cuff.GetComponent<MeshFilter>().sharedMesh=mesh;
+                    canvas.Select(cuff,0);
+                    Assert.That(Vector2.Distance(canvas.Origin,viewport.center),Is.LessThan(.01f));
+                    var cam=draft.Preview.camera;
+                    var center=cam.WorldToViewportPoint(cuff.TransformPoint(mesh.bounds.center));
+                    var originalPivot=cam.WorldToViewportPoint(cuff.position);
+                    Assert.That(center.x,Is.EqualTo(.5f).Within(.01f));
+                    Assert.That(center.y,Is.EqualTo(.5f).Within(.01f));
+                    Assert.That(Mathf.Abs(originalPivot.x-.5f),Is.GreaterThan(.5f));
+                    Assert.That(viewport.Contains(canvas.HandlePoint(0)),Is.True);
+                }finally{Object.DestroyImmediate(mesh);}
+            }
+        }
+        [Test] public void InvalidSecondField_DoesNotPersistFirstField()
+        {
+            var projectPath=AssetDatabase.GetAssetPath(project);
+            var previous=File.ReadAllBytes(projectPath);
+            using(var draft=new AuthorVisualSession(project,Target)){
+                draft.Set("Cuff",PatchKind.Position,"","0.02,0,0");
+                draft.Set(AuthorBridge.MenuNode,PatchKind.MenuLabel,""," ");
+                Assert.Throws<ArgumentException>(()=>draft.Save());
+                Assert.That(draft.ChangeCount,Is.EqualTo(2));
+            }
+            Assert.That(Target.patches.entries,Is.Empty);
+            AssetDatabase.SaveAssetIfDirty(project);
+            Assert.That(File.ReadAllBytes(projectPath),Is.EqualTo(previous));
+        }
+        [Test] public void ChangingInputsDuringAnEdit_RefusesSaveAndRetainsLastGoodPreview()
+        {
+            var old=File.ReadAllBytes(AuthorAssets.Final(project,Target));
+            using(var draft=new AuthorVisualSession(project,Target)){
+                draft.Set("Cuff",PatchKind.Position,"","0.02,0,0");
+                project.productName="Garment v2";AuthorAssets.Save(project);
+                Assert.Throws<InvalidOperationException>(()=>draft.Save());
+                Assert.That(draft.ChangeCount,Is.EqualTo(1));
+            }
+            using(var lastGood=new AuthorVisualSession(project,Target)){
+                Assert.That(lastGood.ReadOnly,Is.True);
+                Assert.Throws<InvalidOperationException>(()=>lastGood.Set("Cuff",PatchKind.Position,"","0.01,0,0"));
+            }
+            Assert.That(Target.patches.entries,Is.Empty);
+            Assert.That(File.ReadAllBytes(AuthorAssets.Final(project,Target)),Is.EqualTo(old));
+        }
+    }
+}

@@ -29,6 +29,10 @@ namespace AvatarWorkbench.Authoring
         public string conversionOptions;
         public GameObject converted;
         [HideInInspector] public string convertedFor, waitingJob, waitingFor;
+        [HideInInspector] public long waitingSinceUtc;
+        [HideInInspector] public GameObject reviewConverted;
+        [HideInInspector] public string reviewConvertedFor;
+        [HideInInspector] public long reviewOfficialRunMs, reviewOfficialWaitMs;
         public AuthorPatchSet patches = new AuthorPatchSet();
     }
 
@@ -60,7 +64,7 @@ namespace AvatarWorkbench.Authoring
         public string input, output, layer, useCase, status, evidence;
     }
 
-    public enum BuildState { Queued, Generating, Ready, Reused, NeedsManualStep, NeedsReview, Cancelled, Failed }
+    public enum BuildState { Queued, Generating, Ready, Reused, NeedsManualStep, NeedsReview, Cancelled, Failed, AwaitingCommit }
     public sealed class BuildJob
     {
         public string id, issue, input;
@@ -69,6 +73,9 @@ namespace AvatarWorkbench.Authoring
         public BuildState state;
         public bool cancelRequested;
         public float progress;
+        public long checkMs, officialWaitMs, officialRunMs, replayMs, saveMs;
+        internal bool reviewOnly;
+        internal AuthorUpdateReport approval;
         public bool Good => state == BuildState.Ready || state == BuildState.Reused;
     }
 }

@@ -137,6 +137,26 @@ namespace AvatarWorkbench.Authoring
         public static void Save(AuthorProject p,AuthorTarget t,string path,PatchKind kind,string field,string value)
         {
             AuthorService.RequireEditable(p,t);
+            SetValue(p,t,path,kind,field,value);
+            AuthorAssets.Save(p);
+        }
+
+        internal static void SaveDraft(AuthorProject project,AuthorTarget target,IEnumerable<PropertyPatch> changes)
+        {
+            AuthorService.RequireEditable(project,target);
+            string previous=JsonUtility.ToJson(target.patches);
+            try {
+                foreach(var patch in changes)
+                    SetValue(project,target,patch.path,patch.kind,patch.field,patch.authorValue);
+                AuthorAssets.Save(project);
+            } catch {
+                JsonUtility.FromJsonOverwrite(previous,target.patches);
+                throw;
+            }
+        }
+
+        static void SetValue(AuthorProject p,AuthorTarget t,string path,PatchKind kind,string field,string value)
+        {
             if (!Enum.IsDefined(typeof(PatchKind),kind)) throw new ArgumentOutOfRangeException(nameof(kind));
             var g=AssetDatabase.LoadAssetAtPath<GameObject>(AuthorAssets.Baseline(p,t));
             if(!g)throw new InvalidOperationException("先生成衣装基线。");
@@ -156,7 +176,7 @@ namespace AvatarWorkbench.Authoring
             if(Same(kind,item.oldValue,value)) t.patches.entries.Remove(item);
             else if(existing==null) t.patches.entries.Add(item);
             else item.authorValue=value;
-            t.patches.targetId=t.id;AuthorAssets.Save(p);
+            t.patches.targetId=t.id;
         }
         public static void Clear(AuthorProject p,AuthorTarget t,string key){AuthorService.RequireEditable(p,t);t.patches.entries.RemoveAll(x=>x.Key==key);AuthorAssets.Save(p);}
         internal static List<PatchConflict> Compare(AuthorProject p,AuthorTarget t,GameObject incoming,out List<PropertyPatch> satisfied,
