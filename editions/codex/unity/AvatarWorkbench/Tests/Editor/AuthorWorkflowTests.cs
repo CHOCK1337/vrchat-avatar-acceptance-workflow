@@ -44,6 +44,21 @@ namespace AvatarWorkbench.Authoring.Tests
         void Edit(Action<GameObject> mutate){
             var a=AssetDatabase.GetAssetPath(outfit);var g=PrefabUtility.LoadPrefabContents(a);try{mutate(g);PrefabUtility.SaveAsPrefabAsset(g,a);}finally{PrefabUtility.UnloadPrefabContents(g);}
         }
+        [Test] public void MissingTarget_CanReconnectWithoutLosingThePreviousGarmentOrPatch()
+        {
+            Ready(); Patch(); Ready();
+            string targetId = T.id;
+            string previous = Bytes(AuthorService.Output(p,T));
+            T.body = null;
+            AuthorAssets.Save(p);
+            Assert.That(AuthorService.Validate(p,T), Is.Not.Empty);
+            Assert.Throws<ArgumentException>(() => AuthorService.ReconnectBody(p,T,outfit));
+            AuthorService.ReconnectBody(p,T,body);
+            Ready();
+            Assert.That(T.id, Is.EqualTo(targetId));
+            Assert.That(T.patches.entries.Count, Is.EqualTo(1));
+            Assert.That(Bytes(AuthorService.Output(p,T)), Is.EqualTo(previous));
+        }
         [Test] public void SkinBindings_AllowUnusedSlotsAndRejectMissingWeightedBones()
         {
             var g = new GameObject("Sleeve");

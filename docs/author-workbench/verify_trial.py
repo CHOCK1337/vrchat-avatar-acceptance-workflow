@@ -59,7 +59,7 @@ def check_trial(run):
     releases = run / "Author/Artifacts/AuthorWorkbench" / project
     counts = [verify_package(releases / version / target) for version, target in (("1.0.1", first), ("1.1.1", first), ("1.1.1", second))]
     tests = ElementTree.parse(run / "Author/Artifacts/AuthorWorkbench/Evidence/editmode.xml").getroot()
-    require(tests.get("result") == "Passed" and int(tests.get("total")) >= 18 and tests.get("passed") == tests.get("total"), "Unity EditMode suite did not pass")
+    require(tests.get("result") == "Passed" and int(tests.get("total")) >= 19 and tests.get("passed") == tests.get("total"), "Unity EditMode suite did not pass")
     print(f"Editor and buyer evidence verified: {tests.get('passed')} EditMode tests, 2 menu playbacks, package members {counts}.")
     print("VRChat client wear and a second human author session require separate observations.")
 

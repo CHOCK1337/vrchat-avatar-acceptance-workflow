@@ -31,6 +31,14 @@ namespace AvatarWorkbench.Authoring
             if(!AuthorAssets.Prefab(body)||p.targets.Any(x=>x.body==body))throw new ArgumentException("请选择尚未加入的本体 Prefab。");
             var t=new AuthorTarget{id=AuthorAssets.Id(),body=body};p.targets.Add(t);AuthorAssets.Save(p);return t;
         }
+        public static void ReconnectBody(AuthorProject project, AuthorTarget target, GameObject body)
+        {
+            RequireEditable(project, target);
+            if (target.body || !AuthorAssets.Prefab(body) || !AuthorBridge.IsAvatar(body) || project.targets.Any(t => t != target && t.body == body))
+                throw new ArgumentException("请选择尚未关联的本体 Prefab。");
+            target.body = body;
+            AuthorAssets.Save(project);
+        }
         public static string Validate(AuthorProject p,AuthorTarget t){try{AuthorBridge.Validate(p,t);return "";}catch(Exception ex){return ex.GetBaseException().Message;}}
         public static bool IsCurrent(AuthorProject p,AuthorTarget t)=>string.IsNullOrEmpty(Validate(p,t))&&AuthorAssets.Current(p,t);
         public static GameObject Output(AuthorProject p,AuthorTarget t)=>AssetDatabase.LoadAssetAtPath<GameObject>(AuthorAssets.Final(p,t));

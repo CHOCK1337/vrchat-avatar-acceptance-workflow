@@ -6,12 +6,12 @@
 
 | 阶段 | 可运行入口与实际产物 | 本轮实测与接续 |
 | --- | --- | --- |
-| Task 0 · 基线 | 原工作树 `feat/antigravity-workspace`，起点 `c1c6213`。Unity 包 0.2.19，工作台 0.2.19-codex。详细版本与入口见 [集成映射](integration-map.md)。 | 读完启动包。原 Salt 场景已有未保存修改。另建 Author 和 BuyerClean 做写入。对源工程和作者工程初始素材副本复核了 372 个文件及元数据项，SHA-256 全部相同。 |
+| Task 0 · 基线 | 原工作树 `feat/antigravity-workspace`，起点 `c1c6213`。Unity 包 0.2.19，工作台 0.2.19-codex。详细版本与入口见 [集成映射](integration-map.md)。 | 读完启动包。原 Salt 场景已有未保存修改。既有 41 个已修改文件继续保留。另建 Author 和 BuyerClean 做写入。对源工程和作者工程初始素材副本复核了 372 个文件及元数据项，SHA-256 全部相同。 |
 | Task 1 · 原生衣装 | Unity「Tools → Avatar Workbench → 作者工具」。选择 Chiffon、Glitch 黑色原生 Prefab，点「生成当前目标并预览」。产物为独立 Outfit.prefab。 | 复用源 MA 装配，10 个蒙皮、6 个衣装 PhysBone。同输入重复生成复用已有结果。实测 NDMF 处理后站姿、前伸、举臂均可渲染。 |
 | Task 2 · 独立导出 | 「衣装包与安装说明 → 导出独立衣装包」。Chiffon V1 为 1.0.1。包、精确清单、INSTALL.txt 均在目标发行目录。 | 在仅有本体与声明依赖的 BuyerClean 中导入。早期候选的菜单可见却控制不到衣片，已修正 MA 对象引用和开关状态。正式接受的本地 V1、V2 各有 29 个实际包内路径。 |
 | Task 3 · 第二本体 | 「增加本体 → Salt → 生成」。官方 MochiFitter 65 执行 Chiffon → Template → Salt。选定本次官方结果后接续原作业。 | 在等待状态仍可操作其他目标。拒绝过期输入，接收正确输出后沿用原作业 ID。将依赖编辑器导入器的 10 个网格保存为目标私有 Unity Mesh。Salt V2 含 39 项，可在未安装转换器的买家工程构建。 |
 | Task 4 · 作者修正 | 「目标专属修正 → 保存修正 → 生成」。A 保留外套局部位移 +0.01，B 的菜单单独改为 Glitch Salt。 | B 生成前后，A 的稳定产物一致。测试覆盖重开、清除、位移、形态键与材质隔离。两套成品均完成编辑器定向姿势预览。 |
-| Task 5 · 源版本更新 | 修改受控衣装副本，再点「生成当前目标」。同字段冲突在窗口选择保留作者值或采用源值。 | 无冲突时护目镜 UP 从 0 更新为 18，外套 +0.01 仍在。冲突旧值 0、来值 +0.02、作者值 +0.01；选择前上次有效 Prefab 字节不变。测试覆盖缺失或歧义路径、取消、中断与过期输入。 |
+| Task 5 · 源版本更新 | 修改受控衣装副本，再点「生成当前目标」。同字段冲突在窗口选择保留作者值或采用源值。 | 无冲突时护目镜 UP 从 0 更新为 18，外套 +0.01 仍在。冲突旧值 0、来值 +0.02、作者值 +0.01；选择前上次有效 Prefab 字节不变。测试覆盖缺失或歧义路径、取消、中断与过期输入。本体引用丢失时，可在原目标重新关联，保留同一目标 ID、旧衣装及修正。 |
 | Task 6 · 买家升级与验收 | 在已有 V1 的消费者工程导入 1.1.1。实际 Customer.unity 留有买家自己的 PositionConstraint 指向外套子对象。 | A 在原位升级，根 Prefab、衣片 local file ID、场景引用均保留，仍只有一个实例。两个目标的真实 FX 控制器逐个回放开、关、开，外套可见性均为 true、false、true。原有回归见下。 |
 | Task 7 · 再次使用 | 重开示例 Project.asset，真实作者用自己的第二件衣装完成一次制作。 | **NotRun**。已提供[试用记录](pilot-results.md)。首次设置时间、返工与节省率须由试用者记录。 |
 
@@ -45,7 +45,7 @@
 - `buyerfixed-v1.json`、`buyerfixed-v2.json` 记录升级前后身份；`buyer-salt-verified.json` 与 `buyer-switch-playback.json` 记录买家实际结构和开关回放。
 - `mesh-compare.json` 对比官方网格与导出用 Unity Mesh 的位置、法线、切线、UV、索引、绑定矩阵、逐顶点权重和全部形态键帧。10 件衣片计 56,576 个顶点、106,324 条权重、108 个形态键，逐件摘要一致。
 - `legacy-matrix.json` 为现有组合的本轮 Unity 回放记录。SDK 回调在 `BuyerEvidence/sdk-test.txt`，客户端登录与退出事件见该次本地 VRChat 日志。
-- 工作树回归通过 76/76；独立解压的 Codex Windows 完整包使用自带 Python 通过 63/63，严格包校验通过；Unity Test Runner 通过 18/18。发布包自带的回归集与工作树回归集范围不同。
-- 作者插件完整包为 `AvatarWorkbench_Codex_AuthorPreview_20261130_Win64.zip`，57,066,186 字节，SHA-256 为 `472e817386f3f3dbbf51d1fe77a04dbd7cceba4ad413503f0261127b15e0d6b9`。基础插件沿用已有版本号，本次作者功能标为本地开发候选。
+- 工作树回归通过 76/76；独立解压的 Codex Windows 完整包使用自带 Python 通过 63/63，严格包校验通过；Unity Test Runner 通过 19/19。发布包自带的回归集与工作树回归集范围不同。
+- 作者插件完整包为 `AvatarWorkbench_Codex_AuthorPreview_20261130_r1_Win64.zip`，57,066,656 字节，SHA-256 为 `a38abd026d193e2a206c7e73f26fb0ee04a278e9f769057f4c8180696d2da111`。基础插件沿用已有版本号，本次作者功能标为本地开发候选。
 
 验收复读入口为 `py -3 docs/author-workbench/verify_trial.py "<证据根>"`。脚本逐包读取实际 Unity 归档，校对清单、买家对象标识和已执行的回放记录。修改代码后，在 Unity Test Runner 重新运行 AvatarWorkbench.Authoring.Tests，并用真实买家工程重新采集证据。下一次需要使用已登录的 VRChat 桌面客户端穿戴本地测试头像，再由作者确认袖带动态及第二次制作体验。

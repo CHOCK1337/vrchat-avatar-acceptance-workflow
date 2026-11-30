@@ -24,7 +24,7 @@ namespace AvatarWorkbench.Authoring
         readonly string[] poses={"Neutral","Reach","Raise"};
         [MenuItem("Tools/Avatar Workbench/作者工具")]
         public static void Open(){var w=GetWindow<AuthorWindow>("衣装作者工具");w.minSize=new Vector2(700,410);w.Show();}
-        public void SelectProject(AuthorProject p){ClosePreview();project=p;targetId=p&&p.targets.Count>0?p.targets[0].id:null;Repaint();}
+        public void SelectProject(AuthorProject p){ClosePreview();job=null;openAfter=false;manual=null;project=p;targetId=p&&p.targets.Count>0?p.targets[0].id:null;Repaint();}
         void OnEnable(){EditorApplication.update+=Watch;}
         void OnDisable(){EditorApplication.update-=Watch;ClosePreview();}
         void ClosePreview(){preview?.Dispose();preview=null;lastCapture="";}
@@ -60,6 +60,14 @@ namespace AvatarWorkbench.Authoring
                 if(GUILayout.Button("建立衣装项目"))Act(()=>SelectProject(AuthorService.Create(product,source,body)));
                 if(!string.IsNullOrEmpty(message))EditorGUILayout.HelpBox(message,MessageType.Info);return;
             }
+            if (project.targets.Count == 0)
+            {
+                EditorGUILayout.HelpBox("项目缺少目标本体。选择本体即可继续。", MessageType.Warning);
+                var first = (GameObject)EditorGUILayout.ObjectField("添加目标本体", null, typeof(GameObject), false);
+                if (first) Act(() => targetId = AuthorService.AddTarget(project, first).id);
+                if (!string.IsNullOrEmpty(message)) EditorGUILayout.HelpBox(message, MessageType.Info);
+                return;
+            }
             EditorGUILayout.BeginHorizontal();
             scroll=EditorGUILayout.BeginScrollView(scroll,GUILayout.Width(Mathf.Min(410,position.width*.49f)));
             EditorGUILayout.LabelField(project.productName,EditorStyles.boldLabel);
@@ -70,17 +78,22 @@ namespace AvatarWorkbench.Authoring
             if(EditorGUI.EndChangeCheck()){project.sourceOutfit=outfit;project.sourceBody=origin;project.managedToggle=toggle;AuthorAssets.Save(project);ClosePreview();}
             var targets=project.targets;int idx=Math.Max(0,targets.FindIndex(x=>x.id==targetId));
             int next=EditorGUILayout.Popup("当前目标",idx,targets.Select(x=>x.body?x.body.name:"缺本体").ToArray());
-            var t=targets[next];if(t.id!=targetId){targetId=t.id;ClosePreview();job=null;}
+            var t=targets[next];if(t.id!=targetId){targetId=t.id;ClosePreview();job=null;openAfter=false;manual=null;}
             extra=(GameObject)EditorGUILayout.ObjectField("增加本体",extra,typeof(GameObject),false);
             if(extra&&GUILayout.Button("加入目标列表"))Act(()=>{targetId=AuthorService.AddTarget(project,extra).id;extra=null;ClosePreview();});
-            if(t.body!=project.sourceBody)DrawProfiles(t);
+            if (!t.body)
+            {
+                var restored = (GameObject)EditorGUILayout.ObjectField("重新关联目标本体", null, typeof(GameObject), false);
+                if (restored) Act(() => { AuthorService.ReconnectBody(project,t,restored); ClosePreview(); });
+            }
+            if(t.body && t.body!=project.sourceBody)DrawProfiles(t);
             string validation=AuthorService.Validate(project,t);
             EditorGUILayout.HelpBox(validation.Length>0?validation:t.body==project.sourceBody?"原生支持 · 作者 / MA":"Profile 可用 · MochiFitter",validation.Length>0?MessageType.Warning:MessageType.Info);
             using(new EditorGUI.DisabledScope(validation.Length>0)){
                 if(GUILayout.Button("生成当前目标并预览"))Act(()=>{ClosePreview();job=AuthorService.StartBuild(project,t);openAfter=true;});
                 if(targets.Count>1&&GUILayout.Button("依次生成全部目标"))Act(()=>{foreach(var target in targets){var queued=AuthorService.StartBuild(project,target);if(target==t)job=queued;}openAfter=true;});
             }
-            if(targets.Count>1)foreach(var target in targets){var last=AuthorService.LastFor(target);if(last!=null)EditorGUILayout.LabelField(target.body.name,last.state.ToString());}
+            if(targets.Count>1)foreach(var target in targets){var last=AuthorService.LastFor(target);if(last!=null)EditorGUILayout.LabelField(target.body ? target.body.name : "缺本体",last.state.ToString());}
             if(job!=null){EditorGUILayout.LabelField(job.state+"  "+job.issue,EditorStyles.wordWrappedLabel);if(job.progress<1&&GUILayout.Button("取消生成"))AuthorService.Cancel(job);}
             if(AuthorService.RecoveryPending && GUILayout.Button("恢复上次有效衣装"))Act(AuthorService.Recover);
             if(!string.IsNullOrEmpty(t.waitingJob)){
