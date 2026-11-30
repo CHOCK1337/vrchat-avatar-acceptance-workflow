@@ -61,7 +61,8 @@ def check_trial(run):
     tests = ElementTree.parse(run / "Author/Artifacts/AuthorWorkbench/Evidence/editmode.xml").getroot()
     require(tests.get("result") == "Passed" and int(tests.get("total")) >= 19 and tests.get("passed") == tests.get("total"), "Unity EditMode suite did not pass")
     print(f"Editor and buyer evidence verified: {tests.get('passed')} EditMode tests, 2 menu playbacks, package members {counts}.")
-    print("VRChat client wear and a second human author session require separate observations.")
+    print("T10 NotRun: in-game testing was skipped at the user's request for this trial.")
+    print("S4 pending: a second human author session.")
 
 
 if __name__ == "__main__":

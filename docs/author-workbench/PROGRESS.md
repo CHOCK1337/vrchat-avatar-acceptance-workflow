@@ -1,6 +1,6 @@
 # 衣装作者工具开发与验收记录
 
-2026-11-30，本地开发候选。S1 原生生成、独立安装和 S2 双目标修正已跑通。S3 已完成买家升级和 SDK 本地构建，客户端穿戴待登录。S4 等待真实作者第二次使用。
+2026-11-30，本地开发候选。按用户确定的范围，S1–S3 已完成 Unity 编辑器、买家工程和 SDK 本地构建验收。12 项中 11 项通过，T10 游戏内测试按用户要求跳过。S4 等待真实作者第二次使用。
 
 ## 分阶段结果
 
@@ -27,12 +27,12 @@
 | T06 结构变化 | Passed | 改名或多义绑定进入 NeedsReview，回归测试保留有效 Prefab。 |
 | T07 失败、取消和中断恢复 | Passed | 真实编辑器测试验证作业取消可重试、事务恢复 Prefab/.meta、输入改变不提交旧候选。 |
 | T08 干净安装 | Passed | 双目标均在买家工程导入；Salt 不依赖 MochiFitter、作者插件或 .omochi；10 个衣片、零缺脚本、零有效权重指向空骨骼。 |
-| T09 指定姿势视觉 | Passed（本轮 Unity 观察） | 站姿、前伸、举臂有真实截图。前伸时双手从袖口伸出，举臂时袖子随肩抬起。举臂静帧的袖带横向伸展，动态下垂和美术终审待确认。 |
-| T10 客户端穿戴 | **Blocked** | 官方 SDK BuildAndTest 完成，测试头像 25,755,701 字节。VRChat 桌面客户端启动到登录界面后退出，未取得客户端穿戴、菜单实操和动态表现。 |
+| T09 指定姿势视觉 | Passed（本轮 Unity 观察） | 站姿、前伸、举臂有真实截图。前伸时双手从袖口伸出，举臂时袖子随肩抬起。举臂静帧中袖带横向伸展，动态下垂未评估。 |
+| T10 客户端穿戴 | **NotRun（按用户要求跳过）** | 此前官方 SDK BuildAndTest 已生成 25,755,701 字节的测试头像。桌面客户端当时停在登录界面后退出。游戏内穿戴、菜单和动态表现均未实测。 |
 | T11 消费者升级 | Passed | Chiffon 从 1.0.1 到 1.1.1。买家 V1 保存的根标识、衣片标识、场景对象标识与 V2 完全一致。 |
 | T12 缓存和验收失效 | Passed | 实测修改转换选项拒绝旧结果。编辑器测试覆盖 Profile 同路径内容改变、修正改变与事务提交前输入改变。 |
 
-在原 Salt Prefab 的独立 Unity 预览场景中，顺序采样了 Straight Flush、Glitch、Casual Latex、Silver Inquisition、Holy Spice、TSUBOMI 的现有换装动画，每次恰有一套开启。另解析了 3 个 GogoLoco 控制器、12 段眼妆材质动画，以及鱼抱枕、护目镜、光环的渲染引用。该组合的全套动作和道具交互仍需客户端验收。
+在原 Salt Prefab 的独立 Unity 预览场景中，顺序采样了 Straight Flush、Glitch、Casual Latex、Silver Inquisition、Holy Spice、TSUBOMI 的现有换装动画，每次恰有一套开启。另解析了 3 个 GogoLoco 控制器、12 段眼妆材质动画，以及鱼抱枕、护目镜、光环的渲染引用。
 
 ## 产物与复查
 
@@ -48,4 +48,4 @@
 - 工作树回归通过 76/76；独立解压的 Codex Windows 完整包使用自带 Python 通过 63/63，严格包校验通过；Unity Test Runner 通过 19/19。发布包自带的回归集与工作树回归集范围不同。
 - 作者插件完整包为 `AvatarWorkbench_Codex_AuthorPreview_20261130_r1_Win64.zip`，57,066,656 字节，SHA-256 为 `a38abd026d193e2a206c7e73f26fb0ee04a278e9f769057f4c8180696d2da111`。基础插件沿用已有版本号，本次作者功能标为本地开发候选。
 
-验收复读入口为 `py -3 docs/author-workbench/verify_trial.py "<证据根>"`。脚本逐包读取实际 Unity 归档，校对清单、买家对象标识和已执行的回放记录。修改代码后，在 Unity Test Runner 重新运行 AvatarWorkbench.Authoring.Tests，并用真实买家工程重新采集证据。下一次需要使用已登录的 VRChat 桌面客户端穿戴本地测试头像，再由作者确认袖带动态及第二次制作体验。
+复核本轮记录可运行 `py -3 docs/author-workbench/verify_trial.py "<证据根>"`。脚本逐包读取实际 Unity 归档，校对清单、买家对象标识和已执行的回放记录。修改代码后，在 Unity Test Runner 重新运行 AvatarWorkbench.Authoring.Tests，并用真实买家工程重新采集证据。后续 S4 由真实作者在 Unity 中制作第二件衣装，记录操作时间与返工。
