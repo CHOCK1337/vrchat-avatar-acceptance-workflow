@@ -29,10 +29,10 @@ namespace AvatarWorkbench.Authoring
         public string conversionOptions;
         public GameObject converted;
         [HideInInspector] public string convertedFor, waitingJob, waitingFor;
-        [HideInInspector] public long waitingSinceUtc;
+        [HideInInspector] public long waitingSinceUtc, waitingReviewStartedUtc, waitingCheckMs;
         [HideInInspector] public GameObject reviewConverted;
         [HideInInspector] public string reviewConvertedFor;
-        [HideInInspector] public long reviewOfficialRunMs, reviewOfficialWaitMs;
+        [HideInInspector] public long reviewOfficialRunMs, reviewOfficialWaitMs, reviewStartedUtc, reviewCheckMs;
         public AuthorPatchSet patches = new AuthorPatchSet();
     }
 
@@ -74,7 +74,10 @@ namespace AvatarWorkbench.Authoring
         public bool cancelRequested;
         public float progress;
         public long checkMs, officialWaitMs, officialRunMs, replayMs, saveMs;
-        internal bool reviewOnly;
+        internal bool reviewOnly, fastMaterialRequested, forceOfficial;
+        internal string fastMaterialStamp, fastMaterialFallback;
+        internal long startedUtc = DateTime.UtcNow.Ticks;
+        internal long ElapsedMs => Math.Max(0,(DateTime.UtcNow.Ticks-startedUtc)/TimeSpan.TicksPerMillisecond);
         internal AuthorUpdateReport approval;
         public bool Good => state == BuildState.Ready || state == BuildState.Reused;
     }

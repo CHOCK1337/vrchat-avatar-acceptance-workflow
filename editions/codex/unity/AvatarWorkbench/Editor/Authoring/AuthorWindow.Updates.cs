@@ -66,7 +66,7 @@ namespace AvatarWorkbench.Authoring
         }
         void RebuildAfterConflict(AuthorTarget t,PatchConflict c,bool keep)
         {
-            AuthorService.Resolve(project,t,c,keep);if(AuthorService.Conflicts(t).Count==0){PrepareUpdate(t);}
+            AuthorService.Resolve(project,t,c,keep);if(AuthorService.Conflicts(t).Count==0)PrepareAfterConflict(t);
         }
     }
 }

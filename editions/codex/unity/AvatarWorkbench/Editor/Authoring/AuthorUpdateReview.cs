@@ -14,10 +14,11 @@ namespace AvatarWorkbench.Authoring
 
     [Serializable] public sealed class AuthorUpdateReport
     {
-        public bool pending, canCommit;
+        public bool pending, canCommit, fastMaterial;
         public string previousImage, candidateImage, notice, input, outputStamp;
         public List<AuthorUpdateRow> rows = new List<AuthorUpdateRow>();
-        public long checkMs, officialWaitMs, officialRunMs, replayMs, saveMs;
+        public long checkMs, officialWaitMs, officialRunMs, replayMs, saveMs, candidateMs, commitMs;
+        public string fastMaterialStamp;
         public int imageSlot;
     }
 
@@ -41,13 +42,48 @@ namespace AvatarWorkbench.Authoring
             return report;
         }
 
+        static AuthorUpdateReport Copy(AuthorUpdateReport report)
+        {
+            return JsonUtility.FromJson<AuthorUpdateReport>(JsonUtility.ToJson(report));
+        }
+
+        static void ReplaceReport(string temp,string dest)
+        {
+            for(int attempt=0;;attempt++)
+            {
+                try{File.Replace(temp,dest,null);return;}
+                catch(IOException ex) when (ex.HResult==unchecked((int)0x80070497) ||
+                    ex.HResult==unchecked((int)0x80070020) || ex.HResult==unchecked((int)0x80070021))
+                {
+                    // Windows may briefly lock review.json while indexing a newly generated candidate.
+                    if(attempt>=2 || !File.Exists(dest) || !File.Exists(temp))
+                        throw new IOException("更新记录仍被占用，请重试。 "+ex.Message,ex.HResult);
+                    System.Threading.Thread.Sleep(attempt==0?15:35);
+                }
+            }
+        }
+
         static void Store(AuthorProject p,AuthorTarget t,AuthorUpdateReport report)
         {
             var dir=Folder(p,t);
             Directory.CreateDirectory(dir);
-            var dest=dir+"/review.json"; var temp=dest+".tmp";
-            File.WriteAllText(temp,JsonUtility.ToJson(report,true));
-            if(File.Exists(dest))File.Replace(temp,dest,null);else File.Move(temp,dest);
+            var dest=dir+"/review.json";
+            var temp=dest+"."+Guid.NewGuid().ToString("N")+".tmp";
+            var data=JsonUtility.ToJson(report,true);
+            try
+            {
+                File.WriteAllText(temp,data);
+                if(File.Exists(dest))ReplaceReport(temp,dest);else File.Move(temp,dest);
+            }
+            catch(Exception writeError) when (writeError is IOException || writeError is UnauthorizedAccessException)
+            {
+                try{File.Delete(temp);}
+                catch(Exception cleanupError) when (cleanupError is IOException || cleanupError is UnauthorizedAccessException)
+                {
+                    throw new IOException(writeError.Message+" 临时文件清理失败。",new AggregateException(writeError,cleanupError));
+                }
+                throw;
+            }
             reports[Key(p,t)]=report;
         }
 
@@ -55,6 +91,22 @@ namespace AvatarWorkbench.Authoring
         public static BuildJob Prepare(AuthorProject p,AuthorTarget t)
         {
             return AuthorService.QueueReview(p,t);
+        }
+
+        public static bool SeedFastMaterial(AuthorProject p,AuthorTarget t)
+        {
+            AuthorService.RequireEditable(p,t);
+            return AuthorFastMaterialGuard.Seed(p,t);
+        }
+
+        public static BuildJob PrepareFastMaterial(AuthorProject p,AuthorTarget t)
+        {
+            return AuthorService.QueueMaterialReview(p,t,true);
+        }
+
+        public static BuildJob PrepareFullConversion(AuthorProject p,AuthorTarget t)
+        {
+            return AuthorService.QueueMaterialReview(p,t,false);
         }
 
         public static BuildJob Accept(AuthorProject p,AuthorTarget t,string jobId,GameObject explicitOut)
@@ -72,8 +124,19 @@ namespace AvatarWorkbench.Authoring
         }
 
         internal static bool ValidDraft(AuthorProject p,AuthorTarget t) => t.body!=p.sourceBody && t.reviewConverted && t.reviewConvertedFor==AuthorAssets.SourceKey(p,t);
-        public static GameObject CandidateSource(AuthorProject p,AuthorTarget t) => t.body==p.sourceBody?p.sourceOutfit:(t.reviewConverted?t.reviewConverted:t.converted);
+        public static GameObject CandidateSource(AuthorProject p,AuthorTarget t)
+        {
+            if(t.body==p.sourceBody)return p.sourceOutfit;
+            var report=Get(p,t);
+            return t.reviewConverted && !(report?.pending==true && report.fastMaterial) ? t.reviewConverted : t.converted;
+        }
         internal static string InputForReview(AuthorProject p,AuthorTarget t)
+        {
+            var report=Get(p,t);
+            if(report?.pending==true && report.fastMaterial)return AuthorAssets.Input(p,t);
+            return ManualReviewInput(p,t);
+        }
+        static string ManualReviewInput(AuthorProject p,AuthorTarget t)
         {
             if(!ValidDraft(p,t))return AuthorAssets.Input(p,t);
             var old=t.converted;var receipt=t.convertedFor;
@@ -83,7 +146,8 @@ namespace AvatarWorkbench.Authoring
 
         internal static bool Matches(AuthorProject p,AuthorTarget t,AuthorUpdateReport report)
         {
-            return report.input==InputForReview(p,t) && report.outputStamp==OutputStamp(p,t);
+            var current=report.fastMaterial ? AuthorAssets.Input(p,t) : ManualReviewInput(p,t);
+            return report.input==current && report.outputStamp==OutputStamp(p,t) && !AuthorAssets.Current(p,t);
         }
         static string OutputStamp(AuthorProject p,AuthorTarget t)
         {
@@ -96,10 +160,35 @@ namespace AvatarWorkbench.Authoring
             AuthorService.RequireEditable(p,t);
             var report=Get(p,t);
             if(report==null || !report.pending)return;
+            var discarded=Copy(report);
+            discarded.pending=false;discarded.canCommit=false;
+            discarded.notice="已放弃候选，仍使用上次成品。";
+            Store(p,t,discarded);
             AuthorService.ClearReview(t);
             t.reviewConverted=null;t.reviewConvertedFor="";AuthorAssets.Save(p);
-            report.pending=false; report.canCommit=false;
-            report.notice="已放弃候选，仍使用上次成品。";
+        }
+
+        internal static void InvalidatePending(AuthorProject p,AuthorTarget t,string reason)
+        {
+            var report=Get(p,t);
+            if(report?.pending!=true)return;
+            var invalidated=Copy(report);
+            invalidated.pending=false;
+            invalidated.canCommit=false;
+            invalidated.notice=reason;
+            Store(p,t,invalidated);
+        }
+
+        internal static void BlockFastMaterial(BuildJob job,string reason)
+        {
+            var p=job.project;var t=job.target;
+            var report=new AuthorUpdateReport{pending=true,canCommit=false,fastMaterial=true,
+                notice="快速材质更新已暂停，仍使用上次有效衣装。",
+                input=AuthorAssets.Input(p,t),outputStamp=OutputStamp(p,t),checkMs=job.checkMs};
+            var image=LastCard(p,t)+".png";
+            if(File.Exists(image))report.previousImage=image;
+            report.rows.Add(new AuthorUpdateRow{category="需要你处理",field="来源与转换衣装的材质映射",
+                before="上次验证的绑定",after="当前映射需核对",reason=reason});
             Store(p,t,report);
         }
 
@@ -113,7 +202,8 @@ namespace AvatarWorkbench.Authoring
             var current=AuthorUpdateSnapshot.Parameters(raw);
             var report=new AuthorUpdateReport{pending=true,canCommit=conflicts.Count==0,input=job.input,
                 outputStamp=OutputStamp(p,t),imageSlot=Get(p,t)?.imageSlot==0?1:0,checkMs=job.checkMs,replayMs=job.replayMs,
-                officialWaitMs=job.officialWaitMs,officialRunMs=job.officialRunMs};
+                officialWaitMs=job.officialWaitMs,officialRunMs=job.officialRunMs,
+                fastMaterial=!string.IsNullOrEmpty(job.fastMaterialStamp),fastMaterialStamp=job.fastMaterialStamp};
             if(old!=null)
             {
                 var blockedPaths=new Dictionary<string,int>(StringComparer.Ordinal);
@@ -150,6 +240,8 @@ namespace AvatarWorkbench.Authoring
             }
             if(conflicts.Count>0)report.notice=(report.notice+" 候选图包含已验证的修正，待处理字段显示候选源状态。").Trim();
             if(report.rows.Count==0)report.notice=(report.notice+(old==null?" 首次记录衣装参数。":" 已比较的材质、层级和局部姿态数值相同。")).Trim();
+            if(report.fastMaterial)report.notice=("本次只更新已验证的材质属性，复用上次转换几何。 "+report.notice).Trim();
+            report.candidateMs=job.ElapsedMs;
             Store(p,t,report);
         }
 
@@ -169,9 +261,10 @@ namespace AvatarWorkbench.Authoring
         {
             var report=job.approval;
             if(report==null)return;
-            report.pending=false;report.canCommit=false;report.saveMs=job.saveMs;
-            report.notice="已提交此候选。 "+report.notice;
-            Store(job.project,job.target,report);
+            var completed=Copy(report);
+            completed.pending=false;completed.canCommit=false;completed.saveMs=job.saveMs;completed.commitMs=job.ElapsedMs;
+            completed.notice="已提交此候选。 "+completed.notice;
+            Store(job.project,job.target,completed);
         }
     }
 }

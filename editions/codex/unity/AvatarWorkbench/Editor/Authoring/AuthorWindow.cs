@@ -93,6 +93,7 @@ namespace AvatarWorkbench.Authoring
                 if(GUILayout.Button("生成候选并查看更新"))Act(()=>PrepareUpdate(t));
                 if(targets.Count>1&&GUILayout.Button("依次预览全部目标的更新"))Act(()=>{ClosePreview();foreach(var target in targets){var queued=AuthorUpdateReview.Prepare(project,target);if(target==t)job=queued;}openAfter=true;compareUpdate=true;});
             }
+            DrawFastMaterialTrial(t,validation.Length==0);
             if(targets.Count>1)foreach(var target in targets){var last=AuthorService.LastFor(target);if(last!=null)EditorGUILayout.LabelField(target.body ? target.body.name : "缺本体",last.state.ToString());}
             if(job!=null){EditorGUILayout.LabelField(job.state+"  "+job.issue,EditorStyles.wordWrappedLabel);if(job.progress<1&&GUILayout.Button("取消生成"))AuthorService.Cancel(job);}
             if(AuthorService.RecoveryPending && GUILayout.Button("恢复上次有效衣装"))Act(AuthorService.Recover);

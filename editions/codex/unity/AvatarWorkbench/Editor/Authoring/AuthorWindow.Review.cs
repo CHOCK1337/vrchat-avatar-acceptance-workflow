@@ -40,6 +40,36 @@ namespace AvatarWorkbench.Authoring
             openAfter=false;compareUpdate=true;
         }
 
+        void DrawFastMaterialTrial(AuthorTarget t,bool valid)
+        {
+            if(!AuthorFastMaterialGuard.SupportsTarget(project,t))return;
+            EditorGUILayout.LabelField("快速材质更新 · 试用",EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("Glitch／Salt，仅支持已验证的阴影强度。先记录有效转换，再修改源材质。",EditorStyles.wordWrappedMiniLabel);
+            using(new EditorGUI.DisabledScope(!valid || (job!=null && job.progress<1)))
+            {
+                if(GUILayout.Button("记录当前有效转换"))Act(()=>{
+                    message=AuthorUpdateReview.SeedFastMaterial(project,t)
+                        ?"已记录当前有效转换，可更新源材质的阴影强度。"
+                        :"请先生成并确认一个有效的 Glitch／Salt 衣装版本。";
+                });
+                if(GUILayout.Button("快速材质更新 · 试用"))Act(()=>PrepareMaterialUpdate(t,true));
+                if(GUILayout.Button("重新执行完整转换"))Act(()=>PrepareMaterialUpdate(t,false));
+            }
+        }
+
+        internal void PrepareMaterialUpdate(AuthorTarget t,bool quick)
+        {
+            ClosePreview();
+            job=quick?AuthorUpdateReview.PrepareFastMaterial(project,t):AuthorUpdateReview.PrepareFullConversion(project,t);
+            openAfter=false;compareUpdate=true;reviewImageTab=1;focusPath=null;message="";
+        }
+
+        void PrepareAfterConflict(AuthorTarget t)
+        {
+            if(AuthorUpdateReview.Get(project,t)?.fastMaterial==true)PrepareMaterialUpdate(t,true);
+            else PrepareUpdate(t);
+        }
+
         void DrawUpdateReview(AuthorTarget t)
         {
             var key=project.productId+"/"+t.id;
@@ -106,8 +136,10 @@ namespace AvatarWorkbench.Authoring
             }
             if(report!=null && report.pending && !report.canCommit && conflicts.Count==0)
             {
-                EditorGUILayout.HelpBox("重新比较可恢复本次的冲突处理按钮。",MessageType.Info);
-                if(GUILayout.Button("重新比较以处理问题"))Act(()=>PrepareUpdate(t));
+                EditorGUILayout.HelpBox(report.fastMaterial?"核对映射提示后重新执行快速材质检查。":"重新比较可恢复本次的冲突处理按钮。",MessageType.Info);
+                if(GUILayout.Button("重新比较以处理问题"))Act(()=>{
+                    if(report.fastMaterial)PrepareMaterialUpdate(t,true);else PrepareUpdate(t);
+                });
             }
             foreach(var conflict in conflicts.ToArray())DrawBindingDecision(t,conflict);
             if(focusPath!=null)DrawReviewLocations(t,focusPath);
@@ -115,6 +147,8 @@ namespace AvatarWorkbench.Authoring
             showUpdateDetails=EditorGUILayout.Foldout(showUpdateDetails,"身份详情与阶段用时",true);
             if(showUpdateDetails)
             {
+                if(report.candidateMs>0)EditorGUILayout.LabelField("从请求到候选可核对  "+Duration(report.candidateMs),EditorStyles.wordWrappedMiniLabel);
+                if(report.commitMs>0)EditorGUILayout.LabelField("从确认到提交完成  "+Duration(report.commitMs),EditorStyles.wordWrappedMiniLabel);
                 EditorGUILayout.LabelField("输入检查  "+Duration(report.checkMs)+"    修正重放  "+Duration(report.replayMs),EditorStyles.wordWrappedMiniLabel);
                 if(report.officialRunMs>0)EditorGUILayout.LabelField("官方工具实际运行约 "+Duration(report.officialRunMs),EditorStyles.wordWrappedMiniLabel);
                 EditorGUILayout.LabelField("等待官方结果（含人工选择）  "+Duration(report.officialWaitMs)+"    提交保存  "+Duration(report.saveMs),EditorStyles.wordWrappedMiniLabel);
@@ -176,7 +210,7 @@ namespace AvatarWorkbench.Authoring
                     EditorGUILayout.HelpBox("当前源值也已改变。确认后以当前源值为基线，保留上面列出的作者值。",MessageType.Info);
                 if(GUILayout.Button("确认当前绑定并保留作者值"))Act(()=>{
                     AuthorService.Rebind(project,t,c);
-                    if(AuthorService.Conflicts(t).Count==0)PrepareUpdate(t);
+                    if(AuthorService.Conflicts(t).Count==0)PrepareAfterConflict(t);
                 });
             }
             if(c.incoming!=null)

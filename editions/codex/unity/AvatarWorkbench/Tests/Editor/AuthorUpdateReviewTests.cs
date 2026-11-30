@@ -106,6 +106,47 @@ namespace AvatarWorkbench.Authoring.Tests
             Assert.That(report.canCommit,Is.False);
         }
 
+        [Test] public void UnsupportedMaterialTrial_UsesRegularReviewAndReportsCandidateAndCommitTimes()
+        {
+            Assert.That(AuthorFastMaterialGuard.SupportsTarget(project,Target),Is.False);
+            Assert.That(AuthorUpdateReview.SeedFastMaterial(project,Target),Is.False);
+            Shadow(.6f);
+            var j=Run(AuthorUpdateReview.PrepareFastMaterial(project,Target));
+            Assert.That(j.state,Is.EqualTo(BuildState.AwaitingCommit),j.issue);
+            var review=AuthorUpdateReview.Get(project,Target);
+            Assert.That(review.fastMaterial,Is.False);
+            Assert.That(review.candidateMs,Is.GreaterThan(0));
+            Assert.That(review.candidateMs,Is.GreaterThanOrEqualTo(review.replayMs));
+            Assert.That(review.officialWaitMs,Is.Zero);
+            Assert.That(review.officialRunMs,Is.Zero);
+            Assert.That(Run(AuthorUpdateReview.Commit(project,Target)).state,Is.EqualTo(BuildState.Ready));
+            var saved=AuthorUpdateReview.Get(project,Target);
+            Assert.That(saved.pending,Is.False);
+            Assert.That(saved.commitMs,Is.GreaterThan(0));
+            Assert.That(saved.commitMs,Is.GreaterThanOrEqualTo(saved.saveMs));
+            Assert.That(AuthorService.Output(project,Target).GetComponent<Renderer>().sharedMaterial.GetFloat("_Glossiness"),Is.EqualTo(.6f));
+            Assert.Throws<InvalidOperationException>(()=>AuthorUpdateReview.PrepareFullConversion(project,Target));
+        }
+
+        [Test] public void LockedReviewFileKeepsPendingCandidateAndCanBeDiscardedAfterRelease()
+        {
+            if(Application.platform!=RuntimePlatform.WindowsEditor)Assert.Ignore("用于验证 Windows 原子替换和文件共享。");
+            Shadow(.6f);
+            Assert.That(Run(AuthorUpdateReview.Prepare(project,Target)).state,Is.EqualTo(BuildState.AwaitingCommit));
+            var report=AuthorUpdateReview.Get(project,Target);
+            var path="Library/AvatarWorkbenchAuthor/Reviews/"+project.productId+"/"+Target.id+"/review.json";
+            var bytes=File.ReadAllBytes(path);
+            using(File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read))
+                Assert.Throws<IOException>(()=>AuthorUpdateReview.Discard(project,Target));
+            Assert.That(File.ReadAllBytes(path),Is.EqualTo(bytes));
+            Assert.That(AuthorUpdateReview.Get(project,Target),Is.SameAs(report));
+            Assert.That(report.pending,Is.True);
+            Assert.That(report.canCommit,Is.True);
+            Assert.That(Directory.GetFiles(Path.GetDirectoryName(path),"*.tmp"),Is.Empty);
+            AuthorUpdateReview.Discard(project,Target);
+            Assert.That(AuthorUpdateReview.Get(project,Target).pending,Is.False);
+        }
+
         [Test] public void StaleOrDiscardedReviewCannotPublish()
         {
             Shadow(.625f);
