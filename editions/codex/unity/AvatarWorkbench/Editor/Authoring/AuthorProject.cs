@@ -43,6 +43,7 @@ namespace AvatarWorkbench.Authoring
     [Serializable] public sealed class PropertyPatch
     {
         public string path, identity, structure, field, oldValue, authorValue;
+        public string sourceMaterialId, colorProperty, conversionBinding;
         public PatchKind kind;
         public string Key => path + "|" + kind + "|" + field;
     }

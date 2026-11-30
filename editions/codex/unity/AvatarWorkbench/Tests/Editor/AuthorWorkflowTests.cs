@@ -75,6 +75,163 @@ namespace AvatarWorkbench.Authoring.Tests
             }
             finally { Object.DestroyImmediate(g); Object.DestroyImmediate(mesh); }
         }
+        const string TintValue = "0.25,0.5,0.75,1";
+        Material SecondMaterial()
+        {
+            var material = new Material(shared);
+            AssetDatabase.CreateAsset(material, folder + "/Other.mat");
+            return material;
+        }
+        void SaveTint()
+        {
+            AuthorPatches.Save(p,T,"Sleeve",PatchKind.MaterialColor,"0:_Color",TintValue);
+            Ready();
+        }
+        [TestCase(false)]
+        [TestCase(true)]
+        public void MaterialColor_EqualColorReplacementOrSwap_RequiresReview(bool swap)
+        {
+            var other = SecondMaterial();
+            Edit(g => g.transform.Find("Sleeve").GetComponent<Renderer>().sharedMaterials = new[] { shared, other });
+            Ready(); SaveTint();
+            var output = AuthorService.Output(p,T);
+            var frozen = Bytes(output);
+            var privateMaterial = output.transform.Find("Sleeve").GetComponent<Renderer>().sharedMaterial;
+            var frozenMaterial = AuthorAssets.FileHash(AssetDatabase.GetAssetPath(privateMaterial));
+            Edit(g => g.transform.Find("Sleeve").GetComponent<Renderer>().sharedMaterials = swap ? new[] { other, shared } : new[] { other, other });
+            Assert.That(Build().state, Is.EqualTo(BuildState.NeedsReview));
+            Assert.That(Bytes(AuthorService.Output(p,T)), Is.EqualTo(frozen));
+            Assert.That(AuthorAssets.FileHash(AssetDatabase.GetAssetPath(privateMaterial)), Is.EqualTo(frozenMaterial));
+            Assert.That(T.patches.entries.Single().authorValue, Is.EqualTo(TintValue));
+        }
+        [Test] public void MeshFilter_ReplacementAtSameNode_RequiresReview()
+        {
+            var mesh = outfit.transform.Find("Sleeve").GetComponent<SkinnedMeshRenderer>().sharedMesh;
+            var other = Object.Instantiate(mesh);
+            AssetDatabase.CreateAsset(other,folder+"/OtherMesh.asset");
+            Edit(g => {
+                var pad = new GameObject("Pad"); pad.transform.SetParent(g.transform,false);
+                pad.AddComponent<MeshFilter>().sharedMesh = mesh; pad.AddComponent<MeshRenderer>().sharedMaterial = shared;
+            });
+            Ready(); AuthorPatches.Save(p,T,"Pad",PatchKind.Position,"","0.01,0,0"); Ready();
+            var previous = Bytes(AuthorService.Output(p,T));
+            Edit(g => g.transform.Find("Pad").GetComponent<MeshFilter>().sharedMesh = other);
+            Assert.That(Build().state, Is.EqualTo(BuildState.NeedsReview));
+            Assert.That(Bytes(AuthorService.Output(p,T)), Is.EqualTo(previous));
+            Assert.That(AuthorService.Output(p,T).transform.Find("Pad").GetComponent<MeshFilter>().sharedMesh, Is.EqualTo(mesh));
+        }
+        [Test] public void LegacyColor_UnknownOriginDoesNotAdoptCurrentMaterial()
+        {
+            Ready(); SaveTint();
+            var saved = T.patches.entries.Single();
+            T.patches.entries[0] = new PropertyPatch { path=saved.path, kind=saved.kind, field=saved.field,
+                identity=saved.identity, structure=saved.structure, oldValue=saved.oldValue, authorValue=saved.authorValue };
+            AuthorAssets.Save(p);
+            var frozen = Bytes(AuthorService.Output(p,T));
+            var replacement = SecondMaterial();
+            Edit(g => g.transform.Find("Sleeve").GetComponent<Renderer>().sharedMaterial=replacement);
+            AuthorPatches.Save(p,T,"Sleeve",PatchKind.MaterialColor,"0:_Color",TintValue);
+            Assert.That(Build().state, Is.EqualTo(BuildState.NeedsReview));
+            Assert.That(T.patches.entries.Single().authorValue, Is.EqualTo(TintValue));
+            Assert.That(Bytes(AuthorService.Output(p,T)), Is.EqualTo(frozen));
+        }
+        [Test] public void ExplicitRebind_PreservesLegacyAuthorValue()
+        {
+            Ready(); SaveTint();
+            var original=T.patches.entries.Single();
+            original.sourceMaterialId=null;
+            original.colorProperty=null;
+            AuthorAssets.Save(p);
+            Assert.That(Build().state,Is.EqualTo(BuildState.NeedsReview));
+            var stale=AuthorService.Conflicts(T).Single();
+            var second=SecondMaterial();
+            Edit(g=>g.transform.Find("Sleeve").GetComponent<Renderer>().sharedMaterial=second);
+            Assert.Throws<InvalidOperationException>(()=>AuthorService.Rebind(p,T,stale));
+            Assert.That(Build().state,Is.EqualTo(BuildState.NeedsReview));
+            var current=AuthorService.Conflicts(T).Single();
+            Assert.That(current.CanRebind,Is.True);
+            AuthorService.Rebind(p,T,current);
+            Ready();
+            var rebound=T.patches.entries.Single();
+            Assert.That(rebound.authorValue,Is.EqualTo(TintValue));
+            Assert.That(rebound.sourceMaterialId,Is.EqualTo(AuthorAssets.ObjectId(second)));
+            Assert.That(second.color,Is.EqualTo(Color.white));
+            var output=AuthorService.Output(p,T).transform.Find("Sleeve").GetComponent<Renderer>().sharedMaterial;
+            Assert.That(output.color.r,Is.EqualTo(.25f).Within(AuthorPatches.Tolerance));
+        }
+        [Test] public void MaterialColor_UnrelatedSourceFieldPropagatesToOwnedMaterial()
+        {
+            Ready(); SaveTint();
+            var sourceKey=AuthorAssets.SourceKey(p,T);
+            var correction=T.patches.entries.Single();
+            Assert.That(correction.sourceMaterialId,Is.EqualTo(Id(shared)));
+            Assert.That(correction.colorProperty,Does.Contain("_Color").And.Contain("Color"));
+            shared.SetFloat("_Glossiness",.625f);
+            EditorUtility.SetDirty(shared);AssetDatabase.SaveAssetIfDirty(shared);
+            Assert.That(AuthorAssets.SourceKey(p,T),Is.Not.EqualTo(sourceKey));
+            Ready();
+            var result=AuthorService.Output(p,T).transform.Find("Sleeve").GetComponent<Renderer>().sharedMaterial;
+            Assert.That(result,Is.Not.EqualTo(shared));
+            Assert.That(result.GetFloat("_Glossiness"),Is.EqualTo(.625f));
+            Assert.That(result.color.b,Is.EqualTo(.75f).Within(AuthorPatches.Tolerance));
+            Assert.That(shared.color,Is.EqualTo(Color.white));
+        }
+        [Test] public void MaterialColor_SameMaterialDifferentShader_RequiresReview()
+        {
+            Ready(); SaveTint();var last=Bytes(AuthorService.Output(p,T));
+            var replacement=Shader.Find("Standard (Specular setup)");
+            Assert.That(replacement,Is.Not.Null);
+            shared.shader=replacement;
+            EditorUtility.SetDirty(shared);AssetDatabase.SaveAssetIfDirty(shared);
+            Assert.That(Build().state,Is.EqualTo(BuildState.NeedsReview));
+            Assert.That(Bytes(AuthorService.Output(p,T)),Is.EqualTo(last));
+        }
+        [Test] public void OldMeshFilterHash_DoesNotCertifyMeshPresentToday()
+        {
+            var mesh=outfit.transform.Find("Sleeve").GetComponent<SkinnedMeshRenderer>().sharedMesh;
+            Edit(g=>{
+                var pad=new GameObject("Pad");pad.transform.SetParent(g.transform,false);
+                pad.AddComponent<MeshFilter>().sharedMesh=mesh;pad.AddComponent<MeshRenderer>().sharedMaterial=shared;
+            });
+            Ready(); AuthorPatches.Save(p,T,"Pad",PatchKind.Position,"","0.01,0,0"); Ready();
+            var last=Bytes(AuthorService.Output(p,T));
+            var node=outfit.transform.Find("Pad");
+            T.patches.entries.Single().structure=AuthorAssets.Hash(string.Join(",",node.GetComponents<Component>().Select(c=>c.GetType().FullName))+"|");
+            AuthorAssets.Save(p);
+            Assert.That(Build().state,Is.EqualTo(BuildState.NeedsReview));
+            Assert.That(T.patches.entries.Single().authorValue,Is.EqualTo("0.01,0,0"));
+            Assert.That(Bytes(AuthorService.Output(p,T)),Is.EqualTo(last));
+        }
+        [Test] public void DuplicatePath_CannotRebindOrReplay()
+        {
+            Ready();Patch();Ready();var last=Bytes(AuthorService.Output(p,T));
+            Edit(g=>{var duplicate=new GameObject("Sleeve");duplicate.transform.SetParent(g.transform,false);});
+            Assert.That(Build().state,Is.EqualTo(BuildState.NeedsReview));
+            var conflict=AuthorService.Conflicts(T).Single();
+            Assert.That(conflict.CanRebind,Is.False);
+            Assert.Throws<InvalidOperationException>(()=>AuthorService.Rebind(p,T,conflict));
+            Assert.That(Bytes(AuthorService.Output(p,T)),Is.EqualTo(last));
+        }
+        [Test] public void MaterialSlot_StillComparesTheSourceMaterialIdentity()
+        {
+            Ready();var second=SecondMaterial();
+            AuthorPatches.Save(p,T,"Sleeve",PatchKind.MaterialSlot,"0",Id(second));Ready();
+            Assert.That(T.patches.entries.Single().oldValue,Is.EqualTo(Id(shared)));
+            Edit(g=>g.transform.Find("Sleeve").GetComponent<Renderer>().sharedMaterial=second);
+            Ready();Assert.That(T.patches.entries,Is.Empty);
+        }
+        [Test] public void MaterialColor_NewMaterialAlreadyAtAuthorColor_StillRequiresReview()
+        {
+            Ready(); SaveTint();
+            var old=Bytes(AuthorService.Output(p,T));
+            var other=SecondMaterial();
+            other.color=new Color(.25f,.5f,.75f,1f);
+            EditorUtility.SetDirty(other);AssetDatabase.SaveAssetIfDirty(other);
+            Edit(g=>g.transform.Find("Sleeve").GetComponent<Renderer>().sharedMaterial=other);
+            Assert.That(Build().state,Is.EqualTo(BuildState.NeedsReview));
+            Assert.That(T.patches.entries.Single().authorValue,Is.EqualTo(TintValue));
+            Assert.That(Bytes(AuthorService.Output(p,T)),Is.EqualTo(old));
+        }
         [Test] public void NativeRoute_UsesExistingAssembly(){
             Ready();Assert.That(AuthorService.Output(p,T).GetComponentsInChildren(AuthorBridge.MergeType,true).Length,Is.EqualTo(1));
             Assert.That(AuthorAssets.ReadManifest(p,T).route,Is.EqualTo("Native MA"));Assert.That(string.IsNullOrEmpty(T.waitingJob));

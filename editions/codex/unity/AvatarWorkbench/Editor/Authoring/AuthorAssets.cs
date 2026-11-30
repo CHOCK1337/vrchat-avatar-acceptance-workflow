@@ -59,12 +59,22 @@ namespace AvatarWorkbench.Authoring
         }
         internal static string SourceKey(AuthorProject p, AuthorTarget t)
         {
-            var parts=new List<string>{Generator, Application.unityVersion, Dep(p.sourceOutfit), Dep(p.sourceBody), Dep(t.body), Version(AuthorBridge.MergeType)};
+            // A prefab importer can keep its dependency hash when a shared .mat changes in place.
+            var renderers = p.sourceOutfit ? p.sourceOutfit.GetComponentsInChildren<Renderer>(true) : Array.Empty<Renderer>();
+            var materials = renderers
+                .SelectMany(renderer => renderer.sharedMaterials).Where(material => material).Distinct()
+                .Select(material => ObjectId(material) + "/" + AuthorBridge.FileStamp(AssetPath(material)))
+                .OrderBy(stamp => stamp, StringComparer.Ordinal);
+            return RouteKey(p,t,Dep(p.sourceOutfit) + "|" + string.Join("|",materials));
+        }
+        internal static string RouteKey(AuthorProject p, AuthorTarget t, string outfitStamp)
+        {
+            var parts=new List<string>{Generator, Application.unityVersion, outfitStamp, Dep(p.sourceBody), Dep(t.body), Version(AuthorBridge.MergeType)};
             if (p.sourceBody != t.body) parts.AddRange(new[]{t.sourceProfileName,t.targetProfileName,t.conversionOptions,AuthorBridge.ProfileSignature(t),Version(AuthorBridge.FitterType),AuthorBridge.ConverterFingerprint(),"standalone-omochi-mesh-1"});
             return Hash(string.Join("\n",parts));
         }
         internal static string Input(AuthorProject p, AuthorTarget t) => Hash(SourceKey(p,t) + "|" + p.managedToggle + "|" + p.productName + "|" +
-            (t.body == p.sourceBody ? "" : Dep(t.converted)+t.convertedFor) + "|" + string.Join("\n",t.patches.entries.OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>x.Key+"|"+x.identity+"|"+x.structure+"|"+x.authorValue+"|"+(x.kind==PatchKind.MaterialSlot?Dep(Resolve(x.authorValue)):""))));
+            (t.body == p.sourceBody ? "" : Dep(t.converted)+t.convertedFor) + "|" + string.Join("\n",t.patches.entries.OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>x.Key+"|"+x.identity+"|"+x.structure+"|"+x.oldValue+"|"+x.authorValue+"|"+x.sourceMaterialId+"|"+x.colorProperty+"|"+x.conversionBinding+"|"+(x.kind==PatchKind.MaterialSlot?Dep(Resolve(x.authorValue)):""))));
         internal static AuthorBuildManifest ReadManifest(AuthorProject p,AuthorTarget t)
         {
             var path=Manifest(p,t);

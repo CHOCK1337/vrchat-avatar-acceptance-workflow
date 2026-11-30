@@ -68,10 +68,23 @@ namespace AvatarWorkbench.Authoring
             t.converted=outfit;t.convertedFor=t.waitingFor;t.waitingJob="";t.waitingFor="";AuthorAssets.Save(p);
             var job=StartBuild(p,t);recent.Remove(job.id);job.id=jobId;recent[jobId]=job;return job;
         }
-        public static void Resolve(AuthorProject p,AuthorTarget t,PatchConflict c,bool keepAuthor)
+        static List<PatchConflict> CurrentReview(AuthorProject p,AuthorTarget t,PatchConflict c)
         {
             RequireEditable(p,t);
             if(!reviews.TryGetValue(t.id,out var list)||!list.Contains(c)||c.patch==null||!t.patches.entries.Contains(c.patch)||reviewInputs[t.id]!=AuthorAssets.Input(p,t))throw new InvalidOperationException("输入或修正已改变，请重新比较。");
+            return list;
+        }
+        public static void Rebind(AuthorProject p,AuthorTarget t,PatchConflict c)
+        {
+            var list=CurrentReview(p,t,c);
+            if(!c.CanRebind)throw new InvalidOperationException("当前修正没有唯一、可读的绑定。");
+            t.patches.entries[t.patches.entries.IndexOf(c.patch)]=c.proposedBinding;
+            t.patches.resolutions.Add(c.patch.Key+" | explicit rebind | "+c.patch.identity+" -> "+c.proposedBinding.identity);
+            list.Remove(c);reviewInputs[t.id]=AuthorAssets.Input(p,t);AuthorAssets.Save(p);
+        }
+        public static void Resolve(AuthorProject p,AuthorTarget t,PatchConflict c,bool keepAuthor)
+        {
+            var list=CurrentReview(p,t,c);
             if(keepAuthor && c.incoming==null)throw new InvalidOperationException("定位发生变化，请采用源值并重新选定对象。");
             t.patches.resolutions.Add(c.patch.Key+" | "+c.patch.oldValue+" | "+c.incoming+" | "+c.patch.authorValue+" | "+(keepAuthor?"author":"source"));
             if(keepAuthor)c.patch.oldValue=c.incoming;else t.patches.entries.Remove(c.patch);
@@ -102,7 +115,7 @@ namespace AvatarWorkbench.Authoring
                 if(j.input!=AuthorAssets.Input(p,t)){End(BuildState.NeedsReview,"生成期间输入已改变，请重新生成。");return;}
                 var candidate=AssetDatabase.LoadAssetAtPath<GameObject>(raw);
                 AuthorBridge.ValidateSkinBindings(candidate);
-                var conflicts=AuthorPatches.Compare(p,t,candidate,out var satisfied);
+                var conflicts=AuthorPatches.Compare(p,t,candidate,out var satisfied,out var remapped);
                 if(conflicts.Count>0){reviews[t.id]=conflicts;reviewInputs[t.id]=j.input;End(BuildState.NeedsReview,"有 "+conflicts.Count+" 项修正需要处理，上次衣装保留。");return;}
                 var instance=PrefabUtility.LoadPrefabContents(raw);
                 try{
@@ -117,6 +130,10 @@ namespace AvatarWorkbench.Authoring
                 if(!AuthorBridge.HasMesh(Output(p,t))||AssetDatabase.GetDependencies(AuthorAssets.Final(p,t)).Any(x=>x.StartsWith(writing.Stage+"/",StringComparison.Ordinal)))throw new IOException("最终衣装含无效引用。");
                 writing.Track(AuthorAssets.AssetPath(p));writing.Track(AuthorAssets.Manifest(p,t));
                 foreach(var item in satisfied)t.patches.entries.Remove(item);
+                foreach(var pair in remapped) {
+                    pair.Key.identity=pair.Value.identity;
+                    pair.Key.structure=pair.Value.structure;
+                }
                 t.patches.baselineVersion=AuthorAssets.Dep(Baseline(p,t));t.patches.targetId=t.id;AuthorAssets.Save(p);
                 var m=new AuthorBuildManifest{productId=p.productId,targetId=t.id,generator=AuthorAssets.Generator,input=AuthorAssets.Input(p,t),output=AuthorAssets.Dep(Output(p,t)),baseline=t.patches.baselineVersion,finalPath=AuthorAssets.Final(p,t),previous=writing.PreviousSnapshot(previous?.output),upgradeChanges=changes,route=t.body==p.sourceBody?"Native MA":"MochiFitter / manual",state="Ready",assetMap=new[]{AuthorAssets.ObjectId(Baseline(p,t)),AuthorAssets.ObjectId(Output(p,t))}};
                 File.WriteAllText(AuthorAssets.Manifest(p,t),JsonUtility.ToJson(m,true));AssetDatabase.ImportAsset(AuthorAssets.Manifest(p,t));writing.Commit();End(BuildState.Ready,"衣装已生成。");

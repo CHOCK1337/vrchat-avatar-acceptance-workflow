@@ -19,6 +19,17 @@ namespace AvatarWorkbench.Authoring
             if(!baseline)return;
             foreach(var conflict in AuthorService.Conflicts(t).ToArray()){
                 EditorGUILayout.HelpBox(conflict.patch.Key+"\n"+conflict.issue+"\n旧基线 "+conflict.patch.oldValue+"   源 "+(conflict.incoming??"定位失效")+"   作者 "+conflict.patch.authorValue,MessageType.Warning);
+                if(conflict.CanRebind){
+                    var proposed=conflict.proposedBinding;
+                    string binding=proposed.kind==PatchKind.MaterialColor
+                        ? "原材质 "+(string.IsNullOrEmpty(conflict.patch.sourceMaterialId)?"未记录":conflict.patch.sourceMaterialId)+" → "+proposed.sourceMaterialId+"\n属性 "+proposed.field+" / "+proposed.colorProperty
+                        : "对象 "+conflict.patch.identity+" → "+proposed.identity;
+                    EditorGUILayout.LabelField(binding+"\n当前源值 "+proposed.oldValue,EditorStyles.wordWrappedMiniLabel);
+                    if(GUILayout.Button("确认当前绑定并保留作者值"))Act(()=>{
+                        AuthorService.Rebind(project,t,conflict);
+                        if(AuthorService.Conflicts(t).Count==0){job=AuthorService.StartBuild(project,t);openAfter=true;}
+                    });
+                }
                 EditorGUILayout.BeginHorizontal();
                 if(conflict.incoming!=null&&GUILayout.Button("保留作者值"))Act(()=>RebuildAfterConflict(t,conflict,true));
                 if(GUILayout.Button("采用源值"))Act(()=>RebuildAfterConflict(t,conflict,false));

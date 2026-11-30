@@ -12,6 +12,8 @@ namespace AvatarWorkbench.Authoring
     {
         public PropertyPatch patch;
         public string incoming, issue;
+        internal PropertyPatch proposedBinding;
+        public bool CanRebind => proposedBinding != null;
     }
 
     public static class AuthorPatches
@@ -62,8 +64,12 @@ namespace AvatarWorkbench.Authoring
         internal static string Structure(Transform node,PatchKind kind,bool legacy=false)
         {
             var components=string.Join(",",node.GetComponents<Component>().Select(x=>x?x.GetType().FullName:"missing"));
-            var s=node.GetComponent<SkinnedMeshRenderer>();var mesh=s?s.sharedMesh:null;
-            var geometry=mesh?AuthorAssets.ObjectId(mesh)+":"+mesh.vertexCount+":"+mesh.subMeshCount+":"+mesh.bindposes.Length+":"+(legacy?AuthorAssets.Dep(mesh):AuthorBridge.FileStamp(AuthorAssets.AssetPath(mesh))):"";
+            var skin=node.GetComponent<SkinnedMeshRenderer>();
+            string Geometry(Mesh mesh) => mesh ? AuthorAssets.ObjectId(mesh)+":"+mesh.vertexCount+":"+mesh.subMeshCount+":"+mesh.bindposes.Length+":"+
+                (legacy ? AuthorAssets.Dep(mesh) : AuthorBridge.FileStamp(AuthorAssets.AssetPath(mesh))) : "";
+            var geometry = Geometry(skin ? skin.sharedMesh : null);
+            foreach (var filter in node.GetComponents<MeshFilter>())
+                geometry += "|MeshFilter:" + Geometry(filter.sharedMesh);
             return AuthorAssets.Hash(components+"|"+geometry);
         }
         static Transform StructureNode(AuthorProject p,AuthorTarget t,string path,Transform fallback)
@@ -76,6 +82,26 @@ namespace AvatarWorkbench.Authoring
             var src=t.body==p.sourceBody?p.sourceOutfit:t.converted;
             if(path==AuthorBridge.MenuNode && p.managedToggle)return "managed:"+t.id;
             return AuthorAssets.ObjectId(Find(src.transform,path));
+        }
+        static PropertyPatch Capture(AuthorProject p,AuthorTarget t,Transform node,string path,PatchKind kind,string field,string authorValue)
+        {
+            var source = StructureNode(p,t,path,node);
+            var patch = new PropertyPatch { path=path, kind=kind, field=field, authorValue=authorValue,
+                oldValue=Read(node,kind,field), identity=Identity(p,t,path), structure=Structure(source,kind),
+                conversionBinding=ConvertedPatchBinding.Capture(p,t,source,kind) };
+            if (kind == PatchKind.MaterialColor)
+            {
+                var renderer = RendererOf(node);
+                var material = renderer.sharedMaterials[Slot(renderer,field)];
+                var prop = ColorField(field);
+                var shader = material.shader;
+                int index = shader.FindPropertyIndex(prop);
+                if (index < 0) throw new InvalidOperationException("Shader 缺少颜色属性 "+prop);
+                patch.sourceMaterialId = AuthorAssets.ObjectId(material);
+                var flags = shader.GetPropertyFlags(index) & (UnityEngine.Rendering.ShaderPropertyFlags.HDR | UnityEngine.Rendering.ShaderPropertyFlags.Gamma);
+                patch.colorProperty = string.Join("|",AuthorAssets.ObjectId(shader),prop,shader.GetPropertyType(index).ToString(),flags.ToString());
+            }
+            return patch;
         }
         internal static string Read(Transform n,PatchKind kind,string field)
         {
@@ -111,10 +137,11 @@ namespace AvatarWorkbench.Authoring
         public static void Save(AuthorProject p,AuthorTarget t,string path,PatchKind kind,string field,string value)
         {
             AuthorService.RequireEditable(p,t);
+            if (!Enum.IsDefined(typeof(PatchKind),kind)) throw new ArgumentOutOfRangeException(nameof(kind));
             var g=AssetDatabase.LoadAssetAtPath<GameObject>(AuthorAssets.Baseline(p,t));
             if(!g)throw new InvalidOperationException("先生成衣装基线。");
-            var n=Find(g.transform,path);field=field??"";
-            var old=Read(n,kind,field);
+            field=field??"";
+            var existing=t.patches.entries.FirstOrDefault(x=>x.path==path && x.kind==kind && x.field==field);
             if(kind==PatchKind.MaterialSlot && !(AuthorAssets.Resolve(value) is Material))throw new ArgumentException("请选择已有材质资产。");
             if(kind==PatchKind.MenuDefault)value=bool.Parse(value).ToString();
             if(kind==PatchKind.MenuLabel && string.IsNullOrWhiteSpace(value))throw new ArgumentException("菜单名称不能为空。");
@@ -122,25 +149,46 @@ namespace AvatarWorkbench.Authoring
                 var v=Parse(value,kind==PatchKind.BlendShape?1:(kind==PatchKind.Rotation||kind==PatchKind.MaterialColor)?4:3);
                 if(kind==PatchKind.Rotation){var q=new Quaternion(v[0],v[1],v[2],v[3]);if(Quaternion.Dot(q,q)<Tolerance)throw new ArgumentException("四元数长度为零。");q=q.normalized;value=Numbers(q.x,q.y,q.z,q.w);}
             }
-            var item=new PropertyPatch {path=path,field=field,kind=kind,identity=Identity(p,t,path),structure=Structure(StructureNode(p,t,path,n),kind),oldValue=old,authorValue=value};
+            // Changing the author's value must not rebind an old correction against today's source.
+            var item=existing ?? Capture(p,t,Find(g.transform,path),path,kind,field,value);
             if((kind==PatchKind.MaterialSlot||kind==PatchKind.MaterialColor)&&t.patches.entries.Any(x=>x.Key!=item.Key&&x.path==path&&(x.kind==PatchKind.MaterialSlot||x.kind==PatchKind.MaterialColor)&&x.field.Split(':')[0]==field.Split(':')[0]))
                 throw new InvalidOperationException("同一材质槽请使用一份专属材质，或清除原有修正。");
-            t.patches.entries.RemoveAll(x=>x.Key==item.Key);
-            if(!Same(kind,old,value))t.patches.entries.Add(item);
+            if(Same(kind,item.oldValue,value)) t.patches.entries.Remove(item);
+            else if(existing==null) t.patches.entries.Add(item);
+            else item.authorValue=value;
             t.patches.targetId=t.id;AuthorAssets.Save(p);
         }
         public static void Clear(AuthorProject p,AuthorTarget t,string key){AuthorService.RequireEditable(p,t);t.patches.entries.RemoveAll(x=>x.Key==key);AuthorAssets.Save(p);}
-        internal static List<PatchConflict> Compare(AuthorProject p,AuthorTarget t,GameObject incoming,out List<PropertyPatch> satisfied)
+        internal static List<PatchConflict> Compare(AuthorProject p,AuthorTarget t,GameObject incoming,out List<PropertyPatch> satisfied,
+            out Dictionary<PropertyPatch,PropertyPatch> remapped)
         {
-            var conflicts=new List<PatchConflict>();satisfied=new List<PropertyPatch>();
+            var conflicts=new List<PatchConflict>();
+            satisfied=new List<PropertyPatch>();
+            remapped=new Dictionary<PropertyPatch,PropertyPatch>();
             foreach(var a in t.patches.entries){
                 try{
                     var n=Find(incoming.transform,a.path);
-                    var sourceNode=StructureNode(p,t,a.path,n);
-                    if(Identity(p,t,a.path)!=a.identity || (Structure(sourceNode,a.kind)!=a.structure && Structure(sourceNode,a.kind,true)!=a.structure))throw new InvalidOperationException("对象身份、网格或组件结构发生变化。");
-                    var next=Read(n,a.kind,a.field);
+                    var candidate=Capture(p,t,n,a.path,a.kind,a.field,a.authorValue);
+                    bool sameIdentity=a.identity==candidate.identity;
+                    bool strict=sameIdentity && (a.structure==candidate.structure || a.structure==Structure(StructureNode(p,t,a.path,n),a.kind,true));
+                    bool equivalent=!strict && ConvertedPatchBinding.DifferentPrefab(a.identity,candidate.identity) &&
+                        !string.IsNullOrEmpty(a.conversionBinding) && a.conversionBinding==candidate.conversionBinding;
+                    string issue=null;
+                    if(a.kind==PatchKind.MaterialColor && (string.IsNullOrEmpty(a.sourceMaterialId)||string.IsNullOrEmpty(a.colorProperty)))
+                        issue="旧颜色修正缺少原材质或属性绑定，请核对当前绑定。";
+                    else if(a.kind==PatchKind.MaterialColor && (a.sourceMaterialId!=candidate.sourceMaterialId || a.colorProperty!=candidate.colorProperty))
+                        issue="颜色所在材质或 Shader 属性已改变。";
+                    else if((!strict && !equivalent) || (!string.IsNullOrEmpty(a.conversionBinding) && a.conversionBinding!=candidate.conversionBinding))
+                        issue="对象身份、网格或组件结构发生变化。";
+                    if(issue!=null){
+                        bool canSelect=t.body==p.sourceBody || sameIdentity || !string.IsNullOrEmpty(candidate.conversionBinding);
+                        conflicts.Add(new PatchConflict{patch=a,issue=issue,proposedBinding=canSelect?candidate:null});
+                        continue;
+                    }
+                    var next=candidate.oldValue;
                     if(Same(a.kind,next,a.authorValue))satisfied.Add(a);
                     else if(!Same(a.kind,next,a.oldValue))conflicts.Add(new PatchConflict{patch=a,incoming=next,issue="源与作者修改了同一属性"});
+                    else if(equivalent)remapped.Add(a,candidate);
                 }catch(Exception ex){conflicts.Add(new PatchConflict{patch=a,issue=ex.Message});}
             }
             return conflicts;
