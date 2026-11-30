@@ -179,7 +179,7 @@ namespace AvatarWorkbench.Authoring
             Store(p,t,invalidated);
         }
 
-        internal static void BlockFastMaterial(BuildJob job,string reason)
+        internal static void BlockFastMaterial(BuildJob job,string reason,string field="来源与转换衣装的材质映射")
         {
             var p=job.project;var t=job.target;
             var report=new AuthorUpdateReport{pending=true,canCommit=false,fastMaterial=true,
@@ -187,7 +187,7 @@ namespace AvatarWorkbench.Authoring
                 input=AuthorAssets.Input(p,t),outputStamp=OutputStamp(p,t),checkMs=job.checkMs};
             var image=LastCard(p,t)+".png";
             if(File.Exists(image))report.previousImage=image;
-            report.rows.Add(new AuthorUpdateRow{category="需要你处理",field="来源与转换衣装的材质映射",
+            report.rows.Add(new AuthorUpdateRow{category="需要你处理",field=field,
                 before="上次验证的绑定",after="当前映射需核对",reason=reason});
             Store(p,t,report);
         }
@@ -264,6 +264,8 @@ namespace AvatarWorkbench.Authoring
             var completed=Copy(report);
             completed.pending=false;completed.canCommit=false;completed.saveMs=job.saveMs;completed.commitMs=job.ElapsedMs;
             completed.notice="已提交此候选。 "+completed.notice;
+            if(job.reusedStandaloneMeshes>0)
+                completed.notice+=" 沿用 "+job.reusedStandaloneMeshes+" 份已校验的独立网格。";
             Store(job.project,job.target,completed);
         }
     }

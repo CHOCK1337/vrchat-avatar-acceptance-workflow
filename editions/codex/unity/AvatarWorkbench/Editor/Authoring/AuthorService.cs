@@ -220,13 +220,33 @@ namespace AvatarWorkbench.Authoring
                     reviews[t.id]=conflicts;reviewInputs[t.id]=j.input;
                     if(!j.reviewOnly){End(BuildState.NeedsReview,"有 "+conflicts.Count+" 项修正需要处理，上次衣装保留。");return;}
                 }
-                var instance=PrefabUtility.LoadPrefabContents(raw);
-                try{
-                    if(!j.reviewOnly && t.body!=p.sourceBody){AuthorBridge.MapConvertedMeshes(instance,AuthorAssets.Dir(p,t),writing);AuthorBridge.Save(instance,raw);}
-                    foreach(var patch in t.patches.entries.Except(satisfied).Except(conflicts.Select(c=>c.patch)))
-                        AuthorPatches.Apply(instance,patch,(key,src)=>MaterialCopy(j.reviewOnly?writing.Stage:AuthorAssets.Dir(p,t),key,src));
-                    AuthorBridge.Save(instance,final);
-                }finally{PrefabUtility.UnloadPrefabContents(instance);}
+                var previous=j.reviewOnly?null:AuthorAssets.ReadManifest(p,t);
+                AuthorMeshCopySet convertedMeshes=null;
+                try
+                {
+                    var instance=PrefabUtility.LoadPrefabContents(raw);
+                    try
+                    {
+                        if(!j.reviewOnly && t.body!=p.sourceBody)
+                        {
+                            bool recordCopies=AuthorFastMaterialGuard.SupportsTarget(p,t);
+                            var reusable=j.approval?.fastMaterial==true?previous?.convertedMeshes:null;
+                            if(reusable?.version==0 && (reusable.copies?.Length??0)==0)reusable=null;
+                            convertedMeshes=AuthorMeshCopies.Map(instance,AuthorAssets.Dir(p,t),writing,recordCopies,reusable);
+                            if(reusable!=null)j.reusedStandaloneMeshes=convertedMeshes.copies.Length;
+                            AuthorBridge.Save(instance,raw);
+                        }
+                        foreach(var patch in t.patches.entries.Except(satisfied).Except(conflicts.Select(c=>c.patch)))
+                            AuthorPatches.Apply(instance,patch,(key,src)=>MaterialCopy(j.reviewOnly?writing.Stage:AuthorAssets.Dir(p,t),key,src));
+                        AuthorBridge.Save(instance,final);
+                    }
+                    finally { PrefabUtility.UnloadPrefabContents(instance); }
+                }
+                catch(AuthorMeshReuseException ex)
+                {
+                    AuthorUpdateReview.BlockFastMaterial(j,ex.Message,"独立网格绑定");
+                    End(BuildState.NeedsReview,ex.Message);return;
+                }
                 j.replayMs=replay.ElapsedMilliseconds;
                 if(j.input!=AuthorAssets.Input(p,t)){End(BuildState.NeedsReview,"提交前输入已改变，请重新生成。");return;}
                 if(j.reviewOnly){
@@ -236,7 +256,6 @@ namespace AvatarWorkbench.Authoring
                         conflicts.Count==0?"候选已准备，请比较后提交。":"有 "+conflicts.Count+" 项修正需要处理，上次衣装保留。");return;
                 }
                 var save=Stopwatch.StartNew();
-                var previous=AuthorAssets.ReadManifest(p,t);
                 StablePrefab.Publish(raw,AuthorAssets.Baseline(p,t),writing);
                 string[] changes=StablePrefab.Publish(final,AuthorAssets.Final(p,t),writing);
                 if(!AuthorBridge.HasMesh(Output(p,t))||AssetDatabase.GetDependencies(AuthorAssets.Final(p,t)).Any(x=>x.StartsWith(writing.Stage+"/",StringComparison.Ordinal)))throw new IOException("最终衣装含无效引用。");
@@ -255,7 +274,7 @@ namespace AvatarWorkbench.Authoring
                     t.reviewStartedUtc=0;t.reviewCheckMs=0;t.reviewOfficialRunMs=0;t.reviewOfficialWaitMs=0;
                 }
                 t.patches.baselineVersion=AuthorAssets.Dep(Baseline(p,t));t.patches.targetId=t.id;AuthorAssets.Save(p);
-                var m=new AuthorBuildManifest{productId=p.productId,targetId=t.id,generator=AuthorAssets.Generator,input=AuthorAssets.Input(p,t),output=AuthorAssets.Dep(Output(p,t)),baseline=t.patches.baselineVersion,finalPath=AuthorAssets.Final(p,t),previous=writing.PreviousSnapshot(previous?.output),upgradeChanges=changes,route=t.body==p.sourceBody?"Native MA":string.IsNullOrEmpty(j.fastMaterialStamp)?"MochiFitter / manual":"MochiFitter / material trial",state="Ready",assetMap=new[]{AuthorAssets.ObjectId(Baseline(p,t)),AuthorAssets.ObjectId(Output(p,t))}};
+                var m=new AuthorBuildManifest{productId=p.productId,targetId=t.id,generator=AuthorAssets.Generator,input=AuthorAssets.Input(p,t),output=AuthorAssets.Dep(Output(p,t)),baseline=t.patches.baselineVersion,finalPath=AuthorAssets.Final(p,t),previous=writing.PreviousSnapshot(previous?.output),upgradeChanges=changes,route=t.body==p.sourceBody?"Native MA":string.IsNullOrEmpty(j.fastMaterialStamp)?"MochiFitter / manual":"MochiFitter / material trial",state="Ready",convertedMeshes=convertedMeshes,assetMap=new[]{AuthorAssets.ObjectId(Baseline(p,t)),AuthorAssets.ObjectId(Output(p,t))}};
                 File.WriteAllText(AuthorAssets.Manifest(p,t),JsonUtility.ToJson(m,true));AssetDatabase.ImportAsset(AuthorAssets.Manifest(p,t));
                 AuthorUpdateReview.Freeze(p,t,writing,m.input);
                 writing.Commit();j.saveMs=save.ElapsedMilliseconds;End(BuildState.Ready,"衣装已生成。");

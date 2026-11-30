@@ -56,6 +56,7 @@ namespace AvatarWorkbench.Authoring
     {
         public string productId, targetId, generator, input, output, baseline, finalPath, previous, route;
         public string[] assetMap, upgradeChanges;
+        public AuthorMeshCopySet convertedMeshes;
         public string state;
     }
 
@@ -76,6 +77,7 @@ namespace AvatarWorkbench.Authoring
         public long checkMs, officialWaitMs, officialRunMs, replayMs, saveMs;
         internal bool reviewOnly, fastMaterialRequested, forceOfficial;
         internal string fastMaterialStamp, fastMaterialFallback;
+        internal int reusedStandaloneMeshes;
         internal long startedUtc = DateTime.UtcNow.Ticks;
         internal long ElapsedMs => Math.Max(0,(DateTime.UtcNow.Ticks-startedUtc)/TimeSpan.TicksPerMillisecond);
         internal AuthorUpdateReport approval;

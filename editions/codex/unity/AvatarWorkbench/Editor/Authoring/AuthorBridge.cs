@@ -107,29 +107,6 @@ namespace AvatarWorkbench.Authoring
                 Save(outfit,path);
             } finally{EditorSceneManager.ClosePreviewScene(scene);}
         }
-        internal static void MapConvertedMeshes(GameObject outfit,string targetDir,AuthorTransaction transaction)
-        {
-            // OMOCHI mesh sub-assets need the converter's Editor importer. Publish real Unity meshes instead.
-            var copies=new Dictionary<Mesh,Mesh>();
-            var logicalKeys=new HashSet<string>();
-            Mesh Standalone(Mesh src,Component owner)
-            {
-                if(!src||!AuthorAssets.AssetPath(src).EndsWith(".omochi",StringComparison.OrdinalIgnoreCase))return src;
-                if(copies.TryGetValue(src,out var shared))return shared;
-                var key=AnimationUtility.CalculateTransformPath(owner.transform,outfit.transform)+"|"+owner.GetType().Name;
-                if(!logicalKeys.Add(key))throw new InvalidOperationException("转换网格对象定位重复："+key);
-                string path=targetDir+"/Mesh-"+AuthorAssets.Hash(key).Substring(0,20)+".asset";
-                transaction.Track(path);var mesh=AssetDatabase.LoadAssetAtPath<Mesh>(path);
-                if(!mesh){mesh=UnityEngine.Object.Instantiate(src);mesh.name=src.name;AssetDatabase.CreateAsset(mesh,path);}
-                else{EditorUtility.CopySerialized(src,mesh);EditorUtility.SetDirty(mesh);AssetDatabase.SaveAssetIfDirty(mesh);}
-                if(mesh.vertexCount!=src.vertexCount||mesh.blendShapeCount!=src.blendShapeCount||mesh.subMeshCount!=src.subMeshCount)
-                    throw new InvalidDataException("转换网格保存不完整："+src.name);
-                copies[src]=mesh;return mesh;
-            }
-            foreach(var s in outfit.GetComponentsInChildren<SkinnedMeshRenderer>(true))s.sharedMesh=Standalone(s.sharedMesh,s);
-            foreach(var m in outfit.GetComponentsInChildren<MeshFilter>(true))m.sharedMesh=Standalone(m.sharedMesh,m);
-            foreach(var c in outfit.GetComponentsInChildren<MeshCollider>(true))c.sharedMesh=Standalone(c.sharedMesh,c);
-        }
         internal static void ValidateSkinBindings(GameObject outfit)
         {
             foreach (var skin in outfit.GetComponentsInChildren<SkinnedMeshRenderer>(true))
