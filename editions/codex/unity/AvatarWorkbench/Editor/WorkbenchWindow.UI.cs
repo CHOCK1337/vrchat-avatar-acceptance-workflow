@@ -286,6 +286,7 @@ namespace AvatarWorkbench
                     if (EditorUtility.DisplayDialog("释放已停止的写入", "请先停止正在操作此候选的 AI 或关闭对应宿主。确认该写入已结束后，工作台会交还操作。", "写入已停止，接管", "继续等待"))
                         TryAction(() => { WorkbenchData.ReleaseStoppedWriter(binding, writer); UpdateLabels(); });
                 });
+            menu.AddItem(new GUIContent("作者工具…"), false, Authoring.AuthorWindow.Open);
             menu.AddItem(new GUIContent("怎么用（4 步）"), false, ShowHowTo);
             menu.AddSeparator("");
             if (docked) menu.AddItem(new GUIContent(maximized ? "恢复停靠布局" : "最大化停靠区"), false, () => maximized = !maximized);

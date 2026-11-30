@@ -1,0 +1,81 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using UnityEditor;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace AvatarWorkbench.Authoring
+{
+    internal static class AuthorAssets
+    {
+        internal const string Root = "Assets/AvatarWorkbenchAuthor";
+        internal const string Generator = "author-1.0.1";
+        internal static string Id() => Guid.NewGuid().ToString("N");
+        internal static string SafeId(string id) => Guid.TryParseExact(id, "N", out _) ? id : throw new InvalidOperationException("项目或目标标识无效。");
+        internal static string Dir(AuthorProject p, AuthorTarget t) => Root + "/Generated/" + SafeId(p.productId) + "/" + SafeId(t.id);
+        internal static string ProjectDir(AuthorProject p) => Root + "/Projects/" + SafeId(p.productId);
+        internal static string Final(AuthorProject p, AuthorTarget t) => Dir(p,t) + "/Outfit.prefab";
+        internal static string Baseline(AuthorProject p, AuthorTarget t) => Dir(p,t) + "/Baseline.prefab";
+        internal static string Manifest(AuthorProject p, AuthorTarget t) => ProjectDir(p) + "/" + SafeId(t.id) + ".json";
+        internal static string AssetPath(Object o) => o ? AssetDatabase.GetAssetPath(o) : "";
+        internal static bool Prefab(GameObject o) => o && EditorUtility.IsPersistent(o) && AssetPath(o).EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) && AssetDatabase.LoadMainAssetAtPath(AssetPath(o)) == o;
+        internal static void Folder(string path)
+        {
+            if (AssetDatabase.IsValidFolder(path)) return;
+            string parent = path.Substring(0, path.LastIndexOf('/'));
+            Folder(parent);
+            if (string.IsNullOrEmpty(AssetDatabase.CreateFolder(parent, Path.GetFileName(path)))) throw new IOException("无法创建 " + path);
+        }
+        internal static string ObjectId(Object obj)
+        {
+            if (!obj) return "";
+            if (!AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out string guid, out long id)) throw new InvalidOperationException("需要工程资产引用。");
+            return guid + ":" + id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        internal static Object Resolve(string identity)
+        {
+            if (string.IsNullOrEmpty(identity)) return null;
+            var key=identity.Split(':');
+            return AssetDatabase.LoadAllAssetsAtPath(AssetDatabase.GUIDToAssetPath(key[0])).FirstOrDefault(x=>x && ObjectId(x)==identity);
+        }
+        internal static string Hash(string text)
+        {
+            using (var sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(text))).Replace("-", "").ToLowerInvariant();
+        }
+        internal static string FileHash(string path)
+        {
+            using (var sha = SHA256.Create()) using (var stream = File.OpenRead(path)) return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+        }
+        internal static string Dep(Object obj) => obj ? ObjectId(obj) + "/" + AssetDatabase.GetAssetDependencyHash(AssetPath(obj)) : "-";
+        internal static string Version(Type type)
+        {
+            if (type == null) return "-";
+            var pkg = UnityEditor.PackageManager.PackageInfo.FindForAssembly(type.Assembly);
+            return (pkg?.version ?? type.Assembly.GetName().Version?.ToString()) + "/" + type.Module.ModuleVersionId;
+        }
+        internal static string SourceKey(AuthorProject p, AuthorTarget t)
+        {
+            var parts=new List<string>{Generator, Application.unityVersion, Dep(p.sourceOutfit), Dep(p.sourceBody), Dep(t.body), Version(AuthorBridge.MergeType)};
+            if (p.sourceBody != t.body) parts.AddRange(new[]{t.sourceProfileName,t.targetProfileName,t.conversionOptions,AuthorBridge.ProfileSignature(t),Version(AuthorBridge.FitterType),AuthorBridge.ConverterFingerprint(),"standalone-omochi-mesh-1"});
+            return Hash(string.Join("\n",parts));
+        }
+        internal static string Input(AuthorProject p, AuthorTarget t) => Hash(SourceKey(p,t) + "|" + p.managedToggle + "|" + p.productName + "|" +
+            (t.body == p.sourceBody ? "" : Dep(t.converted)+t.convertedFor) + "|" + string.Join("\n",t.patches.entries.OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>x.Key+"|"+x.identity+"|"+x.structure+"|"+x.authorValue+"|"+(x.kind==PatchKind.MaterialSlot?Dep(Resolve(x.authorValue)):""))));
+        internal static AuthorBuildManifest ReadManifest(AuthorProject p,AuthorTarget t)
+        {
+            var path=Manifest(p,t);
+            return File.Exists(path)?JsonUtility.FromJson<AuthorBuildManifest>(File.ReadAllText(path)):null;
+        }
+        internal static bool Current(AuthorProject p, AuthorTarget t)
+        {
+            var m=ReadManifest(p,t);
+            var f=Final(p,t);var b=Baseline(p,t);
+            return m!=null && m.input==Input(p,t) && File.Exists(f) && File.Exists(b) && m.output==Dep(AssetDatabase.LoadAssetAtPath<GameObject>(f)) && m.baseline==Dep(AssetDatabase.LoadAssetAtPath<GameObject>(b));
+        }
+        internal static void Save(AuthorProject p) { EditorUtility.SetDirty(p); AssetDatabase.SaveAssetIfDirty(p); }
+    }
+}

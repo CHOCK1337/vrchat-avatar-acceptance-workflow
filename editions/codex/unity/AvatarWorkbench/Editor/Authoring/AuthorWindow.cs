@@ -1,0 +1,117 @@
+using System;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+using Object=UnityEngine.Object;
+
+namespace AvatarWorkbench
+{
+    public sealed partial class WorkbenchWindow : IHasCustomMenu
+    {
+        public void AddItemsToMenu(GenericMenu menu){menu.AddItem(new GUIContent("作者工具"),false,Authoring.AuthorWindow.Open);}
+    }
+}
+namespace AvatarWorkbench.Authoring
+{
+    public sealed partial class AuthorWindow : EditorWindow
+    {
+        [SerializeField] AuthorProject project;
+        [SerializeField] string targetId;
+        GameObject source,body,extra,manual;
+        string product="",message="";
+        Vector2 scroll;int pose;
+        AuthorPreview preview;BuildJob job;bool openAfter;
+        readonly string[] poses={"Neutral","Reach","Raise"};
+        [MenuItem("Tools/Avatar Workbench/作者工具")]
+        public static void Open(){var w=GetWindow<AuthorWindow>("衣装作者工具");w.minSize=new Vector2(700,410);w.Show();}
+        public void SelectProject(AuthorProject p){ClosePreview();project=p;targetId=p&&p.targets.Count>0?p.targets[0].id:null;Repaint();}
+        void OnEnable(){EditorApplication.update+=Watch;}
+        void OnDisable(){EditorApplication.update-=Watch;ClosePreview();}
+        void ClosePreview(){preview?.Dispose();preview=null;lastCapture="";}
+        BuildState? displayedState;
+        void Watch()
+        {
+            if(job==null || (displayedState==job.state && !openAfter))return;
+            displayedState=job.state;Repaint();
+            if(openAfter && job.progress==1){openAfter=false;if(job.Good)Act(()=>ShowPreview(job.target));}
+        }
+        [UnityEditor.Callbacks.OnOpenAsset]
+        static bool OpenProjectAsset(int id,int line)
+        {
+            var selected=EditorUtility.InstanceIDToObject(id) as AuthorProject;
+            if(!selected)return false;
+            Open();GetWindow<AuthorWindow>().SelectProject(selected);return true;
+        }
+        public void OpenProjectPreview(AuthorProject selected,string id)
+        {
+            SelectProject(selected);targetId=id;
+            var t=selected.targets.Single(x=>x.id==id);ShowPreview(t);Repaint();
+        }
+        void Act(Action a){try{a();}catch(Exception e){message=e.GetBaseException().Message;Debug.LogException(e);} Repaint();}
+        void ShowPreview(AuthorTarget t){ClosePreview();preview=new AuthorPreview();preview.Open(project,t);pose=0;}
+        void OnGUI()
+        {
+            var selected=(AuthorProject)EditorGUILayout.ObjectField("作者项目",project,typeof(AuthorProject),false);
+            if(selected!=project)SelectProject(selected);
+            if(!project){
+                product=EditorGUILayout.TextField("衣装名称",product);
+                source=(GameObject)EditorGUILayout.ObjectField("原始衣装 Prefab",source,typeof(GameObject),false);
+                body=(GameObject)EditorGUILayout.ObjectField("原生对应本体",body,typeof(GameObject),false);
+                if(GUILayout.Button("建立衣装项目"))Act(()=>SelectProject(AuthorService.Create(product,source,body)));
+                if(!string.IsNullOrEmpty(message))EditorGUILayout.HelpBox(message,MessageType.Info);return;
+            }
+            EditorGUILayout.BeginHorizontal();
+            scroll=EditorGUILayout.BeginScrollView(scroll,GUILayout.Width(Mathf.Min(410,position.width*.49f)));
+            EditorGUILayout.LabelField(project.productName,EditorStyles.boldLabel);
+            EditorGUI.BeginChangeCheck();
+            var outfit=(GameObject)EditorGUILayout.ObjectField("源衣装",project.sourceOutfit,typeof(GameObject),false);
+            var origin=(GameObject)EditorGUILayout.ObjectField("来源本体",project.sourceBody,typeof(GameObject),false);
+            var toggle=EditorGUILayout.Toggle("生成衣装菜单开关",project.managedToggle);
+            if(EditorGUI.EndChangeCheck()){project.sourceOutfit=outfit;project.sourceBody=origin;project.managedToggle=toggle;AuthorAssets.Save(project);ClosePreview();}
+            var targets=project.targets;int idx=Math.Max(0,targets.FindIndex(x=>x.id==targetId));
+            int next=EditorGUILayout.Popup("当前目标",idx,targets.Select(x=>x.body?x.body.name:"缺本体").ToArray());
+            var t=targets[next];if(t.id!=targetId){targetId=t.id;ClosePreview();job=null;}
+            extra=(GameObject)EditorGUILayout.ObjectField("增加本体",extra,typeof(GameObject),false);
+            if(extra&&GUILayout.Button("加入目标列表"))Act(()=>{targetId=AuthorService.AddTarget(project,extra).id;extra=null;ClosePreview();});
+            if(t.body!=project.sourceBody)DrawProfiles(t);
+            string validation=AuthorService.Validate(project,t);
+            EditorGUILayout.HelpBox(validation.Length>0?validation:t.body==project.sourceBody?"原生支持 · 作者 / MA":"Profile 可用 · MochiFitter",validation.Length>0?MessageType.Warning:MessageType.Info);
+            using(new EditorGUI.DisabledScope(validation.Length>0)){
+                if(GUILayout.Button("生成当前目标并预览"))Act(()=>{ClosePreview();job=AuthorService.StartBuild(project,t);openAfter=true;});
+                if(targets.Count>1&&GUILayout.Button("依次生成全部目标"))Act(()=>{foreach(var target in targets){var queued=AuthorService.StartBuild(project,target);if(target==t)job=queued;}openAfter=true;});
+            }
+            if(targets.Count>1)foreach(var target in targets){var last=AuthorService.LastFor(target);if(last!=null)EditorGUILayout.LabelField(target.body.name,last.state.ToString());}
+            if(job!=null){EditorGUILayout.LabelField(job.state+"  "+job.issue,EditorStyles.wordWrappedLabel);if(job.progress<1&&GUILayout.Button("取消生成"))AuthorService.Cancel(job);}
+            if(AuthorService.RecoveryPending && GUILayout.Button("恢复上次有效衣装"))Act(AuthorService.Recover);
+            if(!string.IsNullOrEmpty(t.waitingJob)){
+                EditorGUILayout.LabelField("待转换作业 "+t.waitingJob,EditorStyles.wordWrappedMiniLabel);
+                if(GUILayout.Button("打开官方 MochiFitter"))Act(()=>AuthorBridge.FitterType.GetMethod("ShowWindow").Invoke(null,null));
+                manual=(GameObject)EditorGUILayout.ObjectField("本次转换结果",manual,typeof(GameObject),false);
+                if(manual&&GUILayout.Button("接收选定结果并继续"))Act(()=>{job=AuthorService.AcceptManualOutput(project,t,t.waitingJob,manual);openAfter=true;});
+            }
+            ExtraControls(t);
+            if(!string.IsNullOrEmpty(message))EditorGUILayout.HelpBox(message,MessageType.Info);
+            EditorGUILayout.EndScrollView();
+            EditorGUILayout.BeginVertical();
+            if(GUILayout.Button("打开当前衣装预览"))Act(()=>ShowPreview(t));
+            if(preview!=null){
+                var n=GUILayout.Toolbar(pose,new[]{"自然站姿","双臂前伸","举臂"});if(n!=pose)Act(()=>{preview.SetPose(poses[n]);pose=n;});
+                var rect=GUILayoutUtility.GetRect(100,360,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
+                var ev=Event.current;
+                if(ev.type==EventType.Repaint){var tex=preview.Render(rect);if(tex)GUI.DrawTexture(rect,tex,ScaleMode.ScaleToFit);}
+                if(rect.Contains(ev.mousePosition)){if(ev.type==EventType.MouseDrag){preview.Orbit(ev.delta);ev.Use();Repaint();}else if(ev.type==EventType.ScrollWheel){preview.Zoom(ev.delta.y);ev.Use();Repaint();}}
+            }
+            EditorGUILayout.EndVertical();EditorGUILayout.EndHorizontal();
+        }
+        partial void ExtraControls(AuthorTarget t);
+        void DrawProfiles(AuthorTarget t)
+        {
+            EditorGUI.BeginChangeCheck();t.sourceProfileName=EditorGUILayout.TextField("来源 Profile 本体名",t.sourceProfileName);
+            t.targetProfileName=EditorGUILayout.TextField("目标 Profile 本体名",t.targetProfileName);
+            t.reverseProfile=(TextAsset)EditorGUILayout.ObjectField("来源反向 Profile",t.reverseProfile,typeof(TextAsset),false);
+            t.forwardProfile=(TextAsset)EditorGUILayout.ObjectField("目标正向 Profile",t.forwardProfile,typeof(TextAsset),false);
+            t.conversionOptions=EditorGUILayout.TextField("官方转换选项记录",t.conversionOptions);
+            if(EditorGUI.EndChangeCheck()){AuthorAssets.Save(project);ClosePreview();}
+        }
+    }
+}
