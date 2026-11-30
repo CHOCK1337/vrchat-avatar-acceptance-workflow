@@ -55,6 +55,46 @@ namespace AvatarWorkbench.Authoring.Tests
             Assert.That(AuthorFastMaterialGuard.Decide(before, after).status, Is.EqualTo(AuthorFastMaterialStatus.Unsupported));
         }
 
+        [Test]
+        public void FileChecksumMatchesManagedSha256AcrossBufferBoundaries()
+        {
+            var file = System.IO.Path.GetTempFileName();
+            try
+            {
+                var random = new System.Random(581);
+                foreach (int size in new[] { 0, 3, 65535, 65536, 65537, 196625 })
+                {
+                    var bytes = new byte[size];
+                    random.NextBytes(bytes);
+                    System.IO.File.WriteAllBytes(file, bytes);
+                    string expected;
+                    using (var sha = System.Security.Cryptography.SHA256.Create())
+                        expected = System.BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+                    Assert.That(AuthorAssets.FileHash(file), Is.EqualTo(expected), "Size " + size);
+                }
+            }
+            finally { System.IO.File.Delete(file); }
+        }
+
+        [Test]
+        public void FileChecksumRereadsContentEvenWithTheSameFileSizeAndTimestamp()
+        {
+            var file = System.IO.Path.GetTempFileName();
+            try
+            {
+                var data = new byte[65539];
+                System.IO.File.WriteAllBytes(file, data);
+                var stamp = System.IO.File.GetLastWriteTimeUtc(file);
+                var original = AuthorAssets.FileHash(file);
+                data[data.Length - 1] = 231;
+                System.IO.File.WriteAllBytes(file, data);
+                System.IO.File.SetLastWriteTimeUtc(file, stamp);
+                Assert.That(System.IO.File.GetLastWriteTimeUtc(file), Is.EqualTo(stamp));
+                Assert.That(AuthorAssets.FileHash(file), Is.Not.EqualTo(original));
+            }
+            finally { System.IO.File.Delete(file); }
+        }
+
         static AuthorFastMaterialGuard.Receipt Snapshot(float shadow) => new AuthorFastMaterialGuard.Receipt
         {
             version = 1, sourceKey = "previous-source", route = "profiles", mapping = "known-slot", geometry = "mesh",

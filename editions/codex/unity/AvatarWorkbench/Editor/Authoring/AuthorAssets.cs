@@ -48,7 +48,7 @@ namespace AvatarWorkbench.Authoring
         }
         internal static string FileHash(string path)
         {
-            using (var sha = SHA256.Create()) using (var stream = File.OpenRead(path)) return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+            using (var stream = File.OpenRead(path)) return BitConverter.ToString(AuthorFileHash.Compute(stream)).Replace("-", "").ToLowerInvariant();
         }
         internal static string Dep(Object obj) => obj ? ObjectId(obj) + "/" + AssetDatabase.GetAssetDependencyHash(AssetPath(obj)) : "-";
         internal static string Version(Type type)
