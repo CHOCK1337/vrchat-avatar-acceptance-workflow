@@ -1,5 +1,8 @@
+using System;
+using System.IO;
 using System.Text;
 using NUnit.Framework;
+using UnityEngine;
 
 namespace AvatarWorkbench.Authoring.Tests
 {
@@ -93,6 +96,56 @@ namespace AvatarWorkbench.Authoring.Tests
                 Assert.That(AuthorAssets.FileHash(file), Is.Not.EqualTo(original));
             }
             finally { System.IO.File.Delete(file); }
+        }
+
+        [Test]
+        public void LockedBaselineKeepsOriginalReceiptAndCanBeRecordedAfterRelease()
+        {
+            if (Application.platform != RuntimePlatform.WindowsEditor)
+                Assert.Ignore("用于验证 Windows 原子替换和文件共享。");
+
+            string folder = Path.Combine(Path.GetTempPath(), "AWBaseline-" + Guid.NewGuid().ToString("N"));
+            string path = Path.Combine(folder, "baseline.json");
+            try
+            {
+                var original = Snapshot(.4375f);
+                var updated = Snapshot(.5625f);
+                Assert.That(AuthorFastMaterialGuard.StoreReceipt(path, original).Status, Is.EqualTo(AuthorBaselineRecordStatus.Recorded));
+                var bytes = File.ReadAllBytes(path);
+                var timestamp = File.GetLastWriteTimeUtc(path);
+
+                using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    var result = AuthorFastMaterialGuard.StoreReceipt(path, updated);
+                    Assert.That(result.Status, Is.EqualTo(AuthorBaselineRecordStatus.ReceiptBusy));
+                    Assert.That(result.Message, Does.Contain("被占用").And.Contain("重试"));
+                    CollectionAssert.AreEqual(bytes, File.ReadAllBytes(path));
+                    Assert.That(File.GetLastWriteTimeUtc(path), Is.EqualTo(timestamp));
+                    Assert.That(Directory.GetFiles(folder, "*.tmp"), Is.Empty);
+                }
+
+                Assert.That(AuthorFastMaterialGuard.StoreReceipt(path, updated).Status, Is.EqualTo(AuthorBaselineRecordStatus.Recorded));
+                Assert.That(JsonUtility.FromJson<AuthorFastMaterialGuard.Receipt>(File.ReadAllText(path)).shadow, Is.EqualTo(updated.shadow));
+                Assert.That(Directory.GetFiles(folder, "*.tmp"), Is.Empty);
+            }
+            finally
+            {
+                if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            }
+        }
+
+        [Test]
+        public void UnwritableBaselinePathReportsWriteFailure()
+        {
+            var file = Path.GetTempFileName();
+            try
+            {
+                var result = AuthorFastMaterialGuard.StoreReceipt(Path.Combine(file, "baseline.json"), Snapshot(.4375f));
+                Assert.That(result.Status, Is.EqualTo(AuthorBaselineRecordStatus.WriteFailed));
+                Assert.That(result.Message, Does.Contain("写入权限"));
+                Assert.That(new FileInfo(file).Length, Is.Zero);
+            }
+            finally { File.Delete(file); }
         }
 
         static AuthorFastMaterialGuard.Receipt Snapshot(float shadow) => new AuthorFastMaterialGuard.Receipt

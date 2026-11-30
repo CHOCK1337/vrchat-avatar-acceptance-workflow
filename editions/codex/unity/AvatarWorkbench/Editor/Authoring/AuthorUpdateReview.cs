@@ -22,6 +22,23 @@ namespace AvatarWorkbench.Authoring
         public int imageSlot;
     }
 
+    public enum AuthorBaselineRecordStatus
+    {
+        Unsupported, Recorded, EditorBusy, NeedsCurrentBuild, NeedsReview, ReadFailed, ReceiptBusy, WriteFailed
+    }
+
+    public readonly struct AuthorBaselineRecordResult
+    {
+        public AuthorBaselineRecordStatus Status { get; }
+        public string Message { get; }
+
+        internal AuthorBaselineRecordResult(AuthorBaselineRecordStatus status, string message)
+        {
+            Status = status;
+            Message = message;
+        }
+    }
+
     public static class AuthorUpdateReview
     {
         static readonly Dictionary<string, AuthorUpdateReport> reports = new Dictionary<string, AuthorUpdateReport>();
@@ -47,42 +64,15 @@ namespace AvatarWorkbench.Authoring
             return JsonUtility.FromJson<AuthorUpdateReport>(JsonUtility.ToJson(report));
         }
 
-        static void ReplaceReport(string temp,string dest)
-        {
-            for(int attempt=0;;attempt++)
-            {
-                try{File.Replace(temp,dest,null);return;}
-                catch(IOException ex) when (ex.HResult==unchecked((int)0x80070497) ||
-                    ex.HResult==unchecked((int)0x80070020) || ex.HResult==unchecked((int)0x80070021))
-                {
-                    // Windows may briefly lock review.json while indexing a newly generated candidate.
-                    if(attempt>=2 || !File.Exists(dest) || !File.Exists(temp))
-                        throw new IOException("更新记录仍被占用，请重试。 "+ex.Message,ex.HResult);
-                    System.Threading.Thread.Sleep(attempt==0?15:35);
-                }
-            }
-        }
-
         static void Store(AuthorProject p,AuthorTarget t,AuthorUpdateReport report)
         {
-            var dir=Folder(p,t);
-            Directory.CreateDirectory(dir);
-            var dest=dir+"/review.json";
-            var temp=dest+"."+Guid.NewGuid().ToString("N")+".tmp";
-            var data=JsonUtility.ToJson(report,true);
             try
             {
-                File.WriteAllText(temp,data);
-                if(File.Exists(dest))ReplaceReport(temp,dest);else File.Move(temp,dest);
+                AuthorAssets.WriteAtomicText(Folder(p,t)+"/review.json",JsonUtility.ToJson(report,true));
             }
-            catch(Exception writeError) when (writeError is IOException || writeError is UnauthorizedAccessException)
+            catch(IOException error) when (AuthorAssets.IsFileBusy(error))
             {
-                try{File.Delete(temp);}
-                catch(Exception cleanupError) when (cleanupError is IOException || cleanupError is UnauthorizedAccessException)
-                {
-                    throw new IOException(writeError.Message+" 临时文件清理失败。",new AggregateException(writeError,cleanupError));
-                }
-                throw;
+                throw new IOException("更新记录仍被占用，请重试。 "+error.Message,error.HResult);
             }
             reports[Key(p,t)]=report;
         }
@@ -93,7 +83,10 @@ namespace AvatarWorkbench.Authoring
             return AuthorService.QueueReview(p,t);
         }
 
-        public static bool SeedFastMaterial(AuthorProject p,AuthorTarget t)
+        public static bool SeedFastMaterial(AuthorProject p,AuthorTarget t) =>
+            RecordFastMaterialBaseline(p,t).Status==AuthorBaselineRecordStatus.Recorded;
+
+        public static AuthorBaselineRecordResult RecordFastMaterialBaseline(AuthorProject p,AuthorTarget t)
         {
             AuthorService.RequireEditable(p,t);
             return AuthorFastMaterialGuard.Seed(p,t);

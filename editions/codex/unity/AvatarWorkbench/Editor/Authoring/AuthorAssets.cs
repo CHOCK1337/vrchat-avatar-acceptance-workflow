@@ -50,6 +50,46 @@ namespace AvatarWorkbench.Authoring
         {
             using (var stream = File.OpenRead(path)) return BitConverter.ToString(AuthorFileHash.Compute(stream)).Replace("-", "").ToLowerInvariant();
         }
+        internal static bool IsFileBusy(IOException error) =>
+            error.HResult == unchecked((int)0x80070497) ||
+            error.HResult == unchecked((int)0x80070020) ||
+            error.HResult == unchecked((int)0x80070021);
+
+        internal static void WriteAtomicText(string destination, string contents)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(destination));
+            var temporary = destination + "." + Id() + ".tmp";
+            try
+            {
+                File.WriteAllText(temporary, contents);
+                if (File.Exists(destination)) ReplaceText(temporary, destination);
+                else File.Move(temporary, destination);
+            }
+            catch (Exception writeError) when (writeError is IOException || writeError is UnauthorizedAccessException)
+            {
+                try { File.Delete(temporary); }
+                catch (Exception cleanupError) when (cleanupError is IOException || cleanupError is UnauthorizedAccessException)
+                {
+                    throw new IOException(writeError.Message + " 临时文件清理失败。", new AggregateException(writeError, cleanupError));
+                }
+                throw;
+            }
+        }
+
+        static void ReplaceText(string temporary, string destination)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                try { File.Replace(temporary, destination, null); return; }
+                catch (IOException error) when (attempt < 2 && IsFileBusy(error) &&
+                    File.Exists(destination) && File.Exists(temporary))
+                {
+                    // Indexers may briefly open files without delete sharing on Windows.
+                    System.Threading.Thread.Sleep(attempt == 0 ? 15 : 35);
+                }
+            }
+        }
+
         internal static string Dep(Object obj) => obj ? ObjectId(obj) + "/" + AssetDatabase.GetAssetDependencyHash(AssetPath(obj)) : "-";
         internal static string Version(Type type)
         {

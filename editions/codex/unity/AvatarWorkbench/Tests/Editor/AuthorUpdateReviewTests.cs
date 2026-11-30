@@ -110,6 +110,7 @@ namespace AvatarWorkbench.Authoring.Tests
         {
             Assert.That(AuthorFastMaterialGuard.SupportsTarget(project,Target),Is.False);
             Assert.That(AuthorUpdateReview.SeedFastMaterial(project,Target),Is.False);
+            Assert.That(AuthorUpdateReview.RecordFastMaterialBaseline(project,Target).Status,Is.EqualTo(AuthorBaselineRecordStatus.Unsupported));
             Shadow(.6f);
             var j=Run(AuthorUpdateReview.PrepareFastMaterial(project,Target));
             Assert.That(j.state,Is.EqualTo(BuildState.AwaitingCommit),j.issue);

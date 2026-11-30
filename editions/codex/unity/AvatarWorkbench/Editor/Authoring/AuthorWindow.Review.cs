@@ -17,10 +17,13 @@ namespace AvatarWorkbench.Authoring
         Texture2D reviewImage;
         string reviewImageFile;
         long reviewImageStamp;
+        AuthorTarget baselineNoticeTarget;
+        AuthorBaselineRecordResult lastBaselineRecord;
 
         // Acceptance and GUI share these exact commands.
         internal void PrepareUpdate(AuthorTarget t)
         {
+            baselineNoticeTarget=null;
             ClosePreview();
             job=AuthorUpdateReview.Prepare(project,t);
             openAfter=true; compareUpdate=true; reviewImageTab=1; focusPath=null;
@@ -47,18 +50,27 @@ namespace AvatarWorkbench.Authoring
             EditorGUILayout.LabelField("Glitch／Salt，仅支持已验证的阴影强度。先记录有效转换，再修改源材质。",EditorStyles.wordWrappedMiniLabel);
             using(new EditorGUI.DisabledScope(!valid || (job!=null && job.progress<1)))
             {
-                if(GUILayout.Button("记录当前有效转换"))Act(()=>{
-                    message=AuthorUpdateReview.SeedFastMaterial(project,t)
-                        ?"已记录当前有效转换，可更新源材质的阴影强度。"
-                        :"请先生成并确认一个有效的 Glitch／Salt 衣装版本。";
-                });
+                if(GUILayout.Button("记录当前有效转换"))Act(()=>RecordMaterialBaseline(t));
                 if(GUILayout.Button("快速材质更新 · 试用"))Act(()=>PrepareMaterialUpdate(t,true));
                 if(GUILayout.Button("重新执行完整转换"))Act(()=>PrepareMaterialUpdate(t,false));
             }
+            if(baselineNoticeTarget==t)
+                EditorGUILayout.HelpBox(lastBaselineRecord.Message,
+                    lastBaselineRecord.Status==AuthorBaselineRecordStatus.Recorded?MessageType.Info:MessageType.Warning);
+        }
+
+        internal AuthorBaselineRecordResult RecordMaterialBaseline(AuthorTarget t)
+        {
+            baselineNoticeTarget=null;
+            lastBaselineRecord=AuthorUpdateReview.RecordFastMaterialBaseline(project,t);
+            baselineNoticeTarget=t;
+            message="";
+            return lastBaselineRecord;
         }
 
         internal void PrepareMaterialUpdate(AuthorTarget t,bool quick)
         {
+            baselineNoticeTarget=null;
             ClosePreview();
             job=quick?AuthorUpdateReview.PrepareFastMaterial(project,t):AuthorUpdateReview.PrepareFullConversion(project,t);
             openAfter=false;compareUpdate=true;reviewImageTab=1;focusPath=null;message="";

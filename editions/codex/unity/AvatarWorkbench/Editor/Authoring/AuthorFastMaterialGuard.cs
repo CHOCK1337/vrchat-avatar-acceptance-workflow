@@ -111,27 +111,79 @@ namespace AvatarWorkbench.Authoring
             "Library/AvatarWorkbenchAuthor/FastMaterial/" + AuthorAssets.SafeId(project.productId) +
             "/" + AuthorAssets.SafeId(target.id) + ".json";
 
-        internal static bool Seed(AuthorProject project, AuthorTarget target)
+        internal static AuthorBaselineRecordResult Seed(AuthorProject project, AuthorTarget target)
         {
-            if (!SupportsTarget(project, target)) return false;
+            if (!SupportsTarget(project, target))
+                return new AuthorBaselineRecordResult(AuthorBaselineRecordStatus.Unsupported,
+                    "快速更新试用只开放给现有 Glitch／Chiffon → Salt 样例。");
+            if (EditorApplication.isCompiling || EditorApplication.isUpdating)
+                return new AuthorBaselineRecordResult(AuthorBaselineRecordStatus.EditorBusy,
+                    "Unity 正在编译或导入资产。完成后请再点「记录当前有效转换」。");
+
+            Receipt snapshot;
             try
             {
-                if (!AuthorService.IsCurrent(project, target) || string.IsNullOrEmpty(target.convertedFor) ||
-                    target.convertedFor != AuthorAssets.SourceKey(project, target)) return false;
+                var validation = AuthorService.Validate(project, target);
+                if (!string.IsNullOrEmpty(validation))
+                    return new AuthorBaselineRecordResult(AuthorBaselineRecordStatus.NeedsReview, validation);
+
+                var manifestInput = AuthorAssets.ReadManifest(project, target)?.input;
+                if (!target.converted || string.IsNullOrEmpty(target.convertedFor) || string.IsNullOrEmpty(manifestInput))
+                    return new AuthorBaselineRecordResult(AuthorBaselineRecordStatus.NeedsCurrentBuild,
+                        "先接回一次完整转换并提交候选，再记录基线。");
+
+                var sourceKey = AuthorAssets.SourceKey(project, target);
+                if (target.convertedFor != sourceKey || !AuthorAssets.Current(project, target))
+                    return ChangedBuild();
+
                 var result = Inspect(project, target);
-                if (result.snapshot == null || !AuthorService.IsCurrent(project, target)) return false;
-                var path = ReceiptPath(project, target);
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                var temp = path + ".tmp";
-                File.WriteAllText(temp, JsonUtility.ToJson(result.snapshot, true));
-                if (File.Exists(path)) File.Replace(temp, path, null);
-                else File.Move(temp, path);
-                return true;
+                snapshot = result.snapshot;
+                if (snapshot == null)
+                {
+                    var status = result.failure.status switch
+                    {
+                        AuthorFastMaterialStatus.Unsupported => AuthorBaselineRecordStatus.Unsupported,
+                        AuthorFastMaterialStatus.NeedsBaseline => AuthorBaselineRecordStatus.NeedsCurrentBuild,
+                        _ => AuthorBaselineRecordStatus.NeedsReview
+                    };
+                    return new AuthorBaselineRecordResult(status, result.failure.reason);
+                }
+                if (snapshot.sourceKey != sourceKey || snapshot.sourceKey != target.convertedFor ||
+                    snapshot.manifestInput != manifestInput || !AuthorAssets.Current(project, target))
+                    return ChangedBuild();
             }
-            catch (IOException) { return false; }
-            catch (UnauthorizedAccessException) { return false; }
-            catch (InvalidOperationException) { return false; }
-            catch (ArgumentException) { return false; }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException ||
+                error is InvalidOperationException || error is ArgumentException)
+            {
+                return new AuthorBaselineRecordResult(AuthorBaselineRecordStatus.ReadFailed,
+                    "无法读取输入或上次成品。请检查文件是否被占用、刷新资产后重试。\n" + error.Message);
+            }
+
+            return StoreReceipt(ReceiptPath(project, target), snapshot);
+        }
+
+        static AuthorBaselineRecordResult ChangedBuild() =>
+            new AuthorBaselineRecordResult(AuthorBaselineRecordStatus.NeedsCurrentBuild,
+                "当前输入或成品与上次生成记录不同。已有基线时可直接尝试快速材质更新。需要新基线时，请先核对并提交当前输入的生成结果。");
+
+        internal static AuthorBaselineRecordResult StoreReceipt(string path, Receipt snapshot)
+        {
+            try
+            {
+                AuthorAssets.WriteAtomicText(path, JsonUtility.ToJson(snapshot, true));
+                return new AuthorBaselineRecordResult(AuthorBaselineRecordStatus.Recorded,
+                    "已记录当前有效转换，可以修改源材质的阴影强度。");
+            }
+            catch (IOException error) when (AuthorAssets.IsFileBusy(error))
+            {
+                return new AuthorBaselineRecordResult(AuthorBaselineRecordStatus.ReceiptBusy,
+                    "基线文件被占用，本次未保存。请关闭占用文件的程序后重试，原记录仍可使用。\n" + path);
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+            {
+                return new AuthorBaselineRecordResult(AuthorBaselineRecordStatus.WriteFailed,
+                    "无法保存基线。请检查工程 Library 的写入权限和磁盘空间后重试。\n" + error.Message);
+            }
         }
 
         internal static AuthorFastMaterialDecision Check(AuthorProject project, AuthorTarget target)
