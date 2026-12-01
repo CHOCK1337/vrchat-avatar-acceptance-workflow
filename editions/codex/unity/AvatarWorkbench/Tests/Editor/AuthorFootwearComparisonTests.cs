@@ -37,6 +37,26 @@ namespace AvatarWorkbench.Authoring.Tests
             Assert.That(AuthorFootwearReview.FitImage(gui,400,800), Is.EqualTo(new Rect(83,20,150,300)));
         }
 
+        [Test] public void SimultaneousHidingFindsPixelsMaskedBySimilarLookingLayers()
+        {
+            var foreground = new Color32(220,210,200,255);
+            var background = new Color32(32,32,32,255);
+            var frame = new[] { foreground, foreground, foreground, foreground };
+            var single = new bool[4];
+            AuthorFootwearReview.TallyChanges(frame, new[] { foreground, background, foreground, foreground },
+                null, single, false, out _);
+            AuthorFootwearReview.TallyChanges(frame, new[] { foreground, foreground, background, foreground },
+                null, single, false, out _);
+            var overlay = new Color32[4];
+            int count = AuthorFootwearReview.TallyChanges(frame, new[] { background, background, background, foreground },
+                overlay, single, true, out var onlyTogether);
+            Assert.AreEqual(3, count);
+            Assert.AreEqual(1, onlyTogether);
+            Assert.Greater(overlay[0].a, 0);
+            Assert.AreEqual(0, overlay[3].a);
+            CollectionAssert.AreEqual(new[] { false, true, true, false }, single);
+        }
+
         [Test] public void PixelThresholdUsesAnyRgbChannelAndMarksTheSameLocations()
         {
             var full = new[]{new Color32(20,30,40,255),new Color32(10,10,10,255),new Color32(0,0,0,255)};

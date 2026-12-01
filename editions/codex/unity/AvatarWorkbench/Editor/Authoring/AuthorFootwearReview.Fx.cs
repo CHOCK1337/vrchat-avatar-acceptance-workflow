@@ -92,7 +92,9 @@ namespace AvatarWorkbench.Authoring
             for (int i=0;i<parts.Length;i++) parts[i].enabled = enabledAtBuild[i];
             for (int i=0;i<feet.Length;i++) feet[i].rotation = rest[i];
             selectedToggle=index; selectedValue=value;
+            RestoreTrialBeforeFx();
             EvaluateFx();
+            CaptureTrialAfterFx();
             enabledAtBuild=parts.Select(r=>r.enabled).ToArray();
             rest=feet.Select(f=>f.rotation).ToArray();
             RefreshFrame();

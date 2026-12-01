@@ -116,6 +116,7 @@ namespace AvatarWorkbench.Authoring
             if (GUILayout.Button("打开预览并手动调整")) PrefabStageUtility.OpenPrefab(AssetDatabase.GetAssetPath(saved));
             if (report.status != "Manual" && GUILayout.Button("打开构建后菜单与衣片预览"))
                 GetWindow<AuthorFootwearReview>("衣装复核").Open(saved, null, saved.name);
+            if (GUILayout.Button("调整闭合鞋头")) AuthorToeCoverageVariantWindow.Open(saved);
             if (!string.IsNullOrWhiteSpace(report.menuLabel)) EditorGUILayout.LabelField("整衣开关",
                 report.menuLabel + (report.builtMenuVerified ? "（构建后已验证）" : "（待验证）"));
             details = EditorGUILayout.Foldout(details, "查看逐衣片结果和装配说明", true);

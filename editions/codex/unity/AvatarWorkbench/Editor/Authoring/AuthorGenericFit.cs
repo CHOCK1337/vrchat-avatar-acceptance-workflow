@@ -236,6 +236,32 @@ namespace AvatarWorkbench.Authoring
                 anchors[node] = binding.Bone;
                 extraPoses[node] = binding.Map;
             }
+
+            // A rigid helper outside all skin chains can be relative to the outfit's skeleton container.
+            // Only accept a direct leaf of the garment root or of the single identified hips' structural ancestors.
+            internal bool IsRigidRootHelper(Transform node)
+            {
+                if (!node || !node.IsChildOf(Garment) || node == Garment || node.childCount != 0 ||
+                    bindings.ContainsKey(node) || SourceBone(node)) return false;
+                var hips = Target.Human[HumanBodyBones.Hips];
+                var mapped = bindings.Where(p => p.Key.IsChildOf(Garment) && p.Value.Bone == hips)
+                    .Select(p => p.Key).ToArray();
+                if (!IsRigidRootSibling(Garment,node,mapped)) return false;
+                for (var p=node;p && p!=Garment.parent;p=p.parent)
+                {
+                    if (anchors.ContainsKey(p) || extraPoses.ContainsKey(p)) return false;
+                    if (p.GetComponents<Component>().Any(c => c is IConstraint || c &&
+                        (c.GetType().Namespace ?? "").StartsWith("VRC.SDK3.Dynamics.Constraint",StringComparison.Ordinal))) return false;
+                }
+                return true;
+            }
+
+            internal static bool IsRigidRootSibling(Transform garment,Transform node,Transform[] hips)
+            {
+                if (!garment || !node || node==garment || !node.IsChildOf(garment) || node.childCount!=0 ||
+                    hips.Length!=1 || !hips[0] || !hips[0].IsChildOf(garment)) return false;
+                return node!=hips[0] && (node.parent==garment || node.parent!=hips[0] && hips[0].IsChildOf(node.parent));
+            }
         }
 
         internal struct Binding

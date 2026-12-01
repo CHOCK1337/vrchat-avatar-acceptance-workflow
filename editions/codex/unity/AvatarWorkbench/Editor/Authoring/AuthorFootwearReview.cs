@@ -33,7 +33,7 @@ namespace AvatarWorkbench.Authoring
         Vector2 scroll;
         static readonly string[] Modes = { "完整穿搭", "隐藏所选脚／袜", "只看所选鞋靴" };
         static readonly string[] Roles = { "不隔离", "脚／袜", "鞋靴" };
-        static readonly string[] Views = { "正面", "斜侧" };
+        static readonly string[] Views = { "正面", "斜侧", "鞋底" };
 
         internal static void OpenSaved(GameObject body, GameObject outfit)
         {
@@ -243,13 +243,14 @@ namespace AvatarWorkbench.Authoring
         void SetCamera()
         {
             if (surfaceMarker != null && surfaceMarker.WorldPoint != center) surfaceMarker = null;
-            float yaw = angle == 0 ? 0 : 58f;
-            if (preview.Pivot != center || !Mathf.Approximately(preview.Distance,distance*zoom) || !Mathf.Approximately(preview.Yaw,yaw))
+            float yaw = angle == 0 ? 0 : angle == 1 ? 58f : 22f;
+            float pitch = angle == 2 ? 56f : -7f;
+            if (preview.Pivot != center || !Mathf.Approximately(preview.Distance,distance*zoom) || !Mathf.Approximately(preview.Yaw,yaw) || !Mathf.Approximately(preview.Pitch,pitch))
                 InvalidateComparison(true);
             preview.Pivot = center;
             preview.Distance = distance * zoom;
             preview.Yaw = yaw;
-            preview.Pitch = -7f;
+            preview.Pitch = pitch;
             preview.Dirty = true;
         }
 
@@ -297,6 +298,7 @@ namespace AvatarWorkbench.Authoring
                 }
             }
             EditorGUI.BeginChangeCheck();
+            DrawTrialState();
             mode = GUILayout.Toolbar(mode, Modes);
             using (new EditorGUI.DisabledScope(feet.Length == 0)) flex = EditorGUILayout.ToggleLeft("双踝上弯 24°", flex);
             if (EditorGUI.EndChangeCheck()) RefreshFrame();
@@ -334,6 +336,7 @@ namespace AvatarWorkbench.Authoring
             drawnPixels = default; drawnViewport = default;
             if (requested == this) requested = null;
             waiting = null; expected = null; surfaceMarker = null;
+            ForgetTrial();
             if (graph.IsValid()) graph.Destroy();
             toggles = Array.Empty<WorkbenchMenuControl>(); parameters = null; defaults = null;
             preview.Dispose();

@@ -15,6 +15,7 @@ namespace AvatarWorkbench.Authoring
     internal sealed class FootwearComparison
     {
         public RectInt region;
+        public int allHiddenChanged = -1, onlyWhenHiddenTogether;
         public readonly List<FootwearDifference> rows = new List<FootwearDifference>();
     }
 
@@ -32,6 +33,7 @@ namespace AvatarWorkbench.Authoring
         Vector2 drawnViewport;
         Vector2 compareScroll;
         internal const int PixelThreshold = 8;
+        const int AllLayersOverlay = -2;
 
         // IMGUI coordinates start at the top left. ReadPixels uses texture pixels from the bottom left.
         internal static RectInt ToReadback(Rect normalized, int width, int height)
@@ -60,16 +62,29 @@ namespace AvatarWorkbench.Authoring
             image.width * normalized.width, image.height * normalized.height);
 
         internal static int CountChanged(Color32[] before, Color32[] after, Color32[] overlay = null)
+            => TallyChanges(before, after, overlay, null, false, out _);
+
+        // Each individual mask contributes to the union. A group pixel can differ only after all layers disappear.
+        internal static int TallyChanges(Color32[] before, Color32[] after, Color32[] overlay,
+            bool[] individualUnion, bool comparingGroup, out int groupOnly)
         {
             if (before.Length != after.Length || (overlay != null && overlay.Length != before.Length))
                 throw new ArgumentException("选区像素数量不同。");
+            if ((individualUnion != null && individualUnion.Length != before.Length) || (comparingGroup && individualUnion == null))
+                throw new ArgumentException("选区与逐层差异记录不一致。");
+            groupOnly = 0;
             int count = 0;
             for (int i = 0; i < before.Length; i++)
             {
                 var a = before[i]; var b = after[i];
                 bool changed = Math.Abs(a.r-b.r) >= PixelThreshold || Math.Abs(a.g-b.g) >= PixelThreshold ||
                     Math.Abs(a.b-b.b) >= PixelThreshold;
-                if (changed) count++;
+                if (changed)
+                {
+                    count++;
+                    if (comparingGroup) { if (!individualUnion[i]) groupOnly++; }
+                    else if (individualUnion != null) individualUnion[i] = true;
+                }
                 if (overlay != null) overlay[i] = changed ? new Color32(255,76,31,210) : default;
             }
             return count;
@@ -141,6 +156,8 @@ namespace AvatarWorkbench.Authoring
             {
                 buffer = new Texture2D(dimensions.x,dimensions.y,TextureFormat.RGB24,false) { hideFlags = HideFlags.HideAndDontSave };
                 var original = ReadRegion(viewport,region,buffer,dimensions);
+                var layers = parts.Where((renderer, i) => roles[i] == 1 && Shown(renderer)).ToArray();
+                var individualUnion = layers.Length > 1 ? new bool[original.Length] : null;
                 foreach (int i in Enumerable.Range(0,parts.Length).Where(index => roles[index] == 1))
                 {
                     var part = parts[i];
@@ -151,17 +168,24 @@ namespace AvatarWorkbench.Authoring
                     part.enabled = false;
                     try { hidden = ReadRegion(viewport,region,buffer,dimensions); }
                     finally { part.enabled = true; }
-                    int changed = CountChanged(original,hidden);
-                    row.changed = changed;
-                    if (i == overlayPart || (overlayPart < 0 && shownOverlay < 0 && changed > 0))
+                    bool show = i == overlayPart || (overlayPart == -1 && shownOverlay < 0);
+                    var mask = show ? new Color32[original.Length] : null;
+                    row.changed = TallyChanges(original, hidden, mask, individualUnion, false, out _);
+                    if (show && row.changed > 0) SetDifferenceOverlay(mask, region, i);
+                }
+                if (layers.Length > 1)
+                {
+                    Color32[] hidden;
+                    try
                     {
-                        var mask = new Color32[original.Length];
-                        CountChanged(original, hidden, mask);
-                        differenceOverlay = new Texture2D(region.width,region.height,TextureFormat.RGBA32,false)
-                            { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
-                        differenceOverlay.SetPixels32(mask); differenceOverlay.Apply(false,false);
-                        shownOverlay = i;
+                        foreach (var layer in layers) layer.enabled = false;
+                        hidden = ReadRegion(viewport, region, buffer, dimensions);
                     }
+                    finally { foreach (var layer in layers) if (layer) layer.enabled = true; }
+                    bool show = overlayPart == AllLayersOverlay || (overlayPart == -1 && shownOverlay == -1);
+                    var mask = show ? new Color32[original.Length] : null;
+                    report.allHiddenChanged = TallyChanges(original, hidden, mask, individualUnion, true, out report.onlyWhenHiddenTogether);
+                    if (show && report.allHiddenChanged > 0) SetDifferenceOverlay(mask, region, AllLayersOverlay);
                 }
                 var restored = ReadRegion(viewport,region,buffer,dimensions);
                 fullFrameRestored = true;
@@ -182,6 +206,15 @@ namespace AvatarWorkbench.Authoring
                 if (!fullFrameRestored) preview.Dirty = true;
                 Repaint();
             }
+        }
+
+        void SetDifferenceOverlay(Color32[] mask, RectInt region, int layer)
+        {
+            differenceOverlay = new Texture2D(region.width, region.height, TextureFormat.RGBA32, false)
+                { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+            differenceOverlay.SetPixels32(mask);
+            differenceOverlay.Apply(false, false);
+            shownOverlay = layer;
         }
 
         void InvalidateComparison(bool clearRegion)
@@ -270,6 +303,13 @@ namespace AvatarWorkbench.Authoring
             EditorGUILayout.LabelField("选区 " + region.width + " × " + region.height + " 像素 · RGB 任一通道差值 ≥ " + PixelThreshold,
                 EditorStyles.miniLabel);
             EditorGUILayout.LabelField("橙色标记隐藏部件后的画面变化。鞋口与镂空处的正常露肤也可能出现差异。",EditorStyles.wordWrappedMiniLabel);
+            if (comparison.allHiddenChanged >= 0)
+            {
+                EditorGUILayout.LabelField($"同时隐藏脚和内层：{comparison.allHiddenChanged} 像素，其中 {comparison.onlyWhenHiddenTogether} 像素只在同时隐藏时改变。", EditorStyles.wordWrappedMiniLabel);
+                using (new EditorGUI.DisabledScope(comparison.allHiddenChanged == 0 || shownOverlay == AllLayersOverlay))
+                    if (GUILayout.Button(shownOverlay == AllLayersOverlay ? "正在显示多层差异" : "查看多层差异"))
+                    { requestedOverlay = AllLayersOverlay; compareRequested = true; Repaint(); }
+            }
             compareScroll = EditorGUILayout.BeginScrollView(compareScroll,GUILayout.Height(Mathf.Min(86,comparison.rows.Count*22+6)));
             foreach (var row in comparison.rows)
             {
