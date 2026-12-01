@@ -22,11 +22,19 @@ namespace AvatarWorkbench.Authoring
             internal long[] Before;
         }
 
+        sealed class ContactRegression
+        {
+            internal Action Replay;
+            internal Renderer Opponent;
+            internal Transform Chain;
+        }
+
         internal sealed class Result
         {
             internal Mesh ProcessedMesh;
             internal long[] BodyCounts;
             internal AuthorGarmentFitBuild.HandCheck[] Checks;
+            internal int RestoredVertices;
         }
 
         internal static Result Refine(Animator rig, Animator authored, SkinnedMeshRenderer garment, SkinnedMeshRenderer body,
@@ -79,6 +87,30 @@ namespace AvatarWorkbench.Authoring
                 return counts.Concat(new[] { HandCount(left, AuthorHandPoses.Left), HandCount(right, AuthorHandPoses.Right) }).ToArray();
             }
 
+            void RestorePose(int mode)
+            {
+                AuthorFitLimbClearance.RestoreWeights(garment, weights);
+                pose(mode);
+            }
+
+            void RecordRegressions(List<ContactRegression> found, Action replay, long[] before, long[] after)
+            {
+                for (int i = 0; i < before.Length; i++)
+                {
+                    if (after[i] <= before[i]) continue;
+                    if (i <= layers.Length)
+                    {
+                        found.Add(new ContactRegression { Replay = replay, Opponent = i == 0 ? body : layers[i - 1] });
+                    }
+                    else if (after[0] <= before[0])
+                    {
+                        // When the whole body regresses its map already includes both hands.
+                        var hand = i == layers.Length + 1 ? left : right;
+                        found.Add(new ContactRegression { Replay = replay, Opponent = body, Chain = hand });
+                    }
+                }
+            }
+
             try
             {
                 var baselineBounds = garment.localBounds;
@@ -95,8 +127,7 @@ namespace AvatarWorkbench.Authoring
                 var reviewed = new long[AuthorFitBuiltReview.PoseNames.Length][];
                 for (int i = 0; i < reviewed.Length; i++)
                 {
-                    AuthorFitLimbClearance.RestoreWeights(garment, weights);
-                    pose(i);
+                    RestorePose(i);
                     reviewed[i] = Measure(layers);
                 }
                 var rawPoses = AuthorFitClearance.PrepareAuthored(authored, originalGarment, originalBody);
@@ -121,26 +152,53 @@ namespace AvatarWorkbench.Authoring
                     if (AuthorFitClearance.Repair(rig, garment, body, checkpoint, SearchPoses, area).Steps == 0) return result;
                 }
                 finally { garment.localBounds = baselineBounds; }
-                var applied = trial.vertices;
+                var proposed = trial.vertices;
+                var applied = proposed;
                 var indices = rawBaseline.Indices.SelectMany(slot => slot).ToArray();
-                if (!AuthorFitClearance.Safe(rawBaseline, trial, applied, indices)) return result;
                 var after = new long[samples.Length][];
-                for (int i = 0; i < samples.Length; i++)
+                var bodyCounts = new long[reviewed.Length];
+                var rollback = new AuthorFitContactRollback(rawBaseline.Positions, rawBaseline.Indices);
+                int restored = 0;
+                for (int attempt = 0; ; attempt++)
                 {
-                    after[i] = Inspect(samples[i]);
-                    if (!AuthorFitLocalPatch.LayersPreserved(samples[i].Before, after[i])) return result;
+                    if (!AuthorFitClearance.Safe(rawBaseline, trial, applied, indices)) return result;
+                    var regressions = new List<ContactRegression>();
+                    for (int i = 0; i < samples.Length; i++)
+                    {
+                        var sample = samples[i];
+                        after[i] = Inspect(sample);
+                        RecordRegressions(regressions, () => SampleHand(sample.Grip, sample.Shape), sample.Before, after[i]);
+                    }
+                    for (int i = 0; i < reviewed.Length; i++)
+                    {
+                        int mode = i;
+                        RestorePose(mode);
+                        var counts = Measure(layers);
+                        RecordRegressions(regressions, () => RestorePose(mode), reviewed[mode], counts);
+                        bodyCounts[mode] = counts[0];
+                    }
+                    if (regressions.Count == 0) break;
+                    if (attempt == 3) return result;
+                    bool found = false;
+                    foreach (var entry in regressions)
+                    {
+                        checkpoint?.Invoke();
+                        garment.sharedMesh = trial;
+                        entry.Replay();
+                        var moved = AuthorSurfaceIntersection.ContactCountsByFace(garment, entry.Opponent, entry.Chain);
+                        garment.sharedMesh = original;
+                        entry.Replay();
+                        var previous = AuthorSurfaceIntersection.ContactCountsByFace(garment, entry.Opponent, entry.Chain);
+                        found |= rollback.Protect(previous, moved);
+                    }
+                    if (!found) return result;
+                    applied = rollback.Restore(proposed, out int count);
+                    if (count <= restored) return result;
+                    restored = count;
+                    garment.sharedMesh = trial;
+                    trial.vertices = applied;
                 }
                 if (after.Sum(s => s[0]) >= samples.Sum(s => s.Before[0])) return result;
-
-                var bodyCounts = new long[reviewed.Length];
-                AuthorFitLimbClearance.RestoreWeights(garment, weights);
-                for (int i = 0; i < reviewed.Length; i++)
-                {
-                    pose(i);
-                    var counts = Measure(layers);
-                    if (!AuthorFitLocalPatch.LayersPreserved(reviewed[i], counts)) return result;
-                    bodyCounts[i] = counts[0];
-                }
 
                 rawTrial = Object.Instantiate(raw);
                 rawTrial.vertices = applied;
@@ -149,10 +207,19 @@ namespace AvatarWorkbench.Authoring
                 if (!AuthorFitLocalPatch.LayersPreserved(initialRaw, rawPoses.Measure(checkpoint))) return result;
                 AuthorFitShading.Transport(rawTrial, rawBaseline.Positions, applied, indices);
                 rawTrial.RecalculateBounds();
+                if (restored > 0)
+                {
+                    // Undo the shading changes from the rejected proposal before applying this version.
+                    UnityEditor.EditorUtility.CopySerialized(original, trial);
+                    trial.vertices = applied;
+                    AuthorFitShading.Transport(trial, rawBaseline.Positions, applied, indices);
+                    trial.RecalculateBounds();
+                }
                 UnityEditor.EditorUtility.CopySerialized(rawTrial, raw);
                 result.ProcessedMesh = trial;
                 result.BodyCounts = bodyCounts;
                 result.Checks = samples.Select((s, i) => Describe(s, after[i])).ToArray();
+                result.RestoredVertices = restored;
                 return result;
             }
             finally

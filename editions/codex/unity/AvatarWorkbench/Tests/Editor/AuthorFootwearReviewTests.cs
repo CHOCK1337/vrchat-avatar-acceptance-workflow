@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
@@ -7,6 +8,25 @@ namespace AvatarWorkbench.Authoring.Tests
 {
     public sealed class AuthorFootwearReviewTests
     {
+        [Test]
+        public void HandContactRollbackLeavesOtherFacesAloneAndKeepsSeamsTogether()
+        {
+            var previous = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.zero,
+                Vector3.back, new Vector3(1, 0, -1), new Vector3(0, 1, -1) };
+            var faces = new[] { new[] { 4, 5, 6 }, new[] { 0, 1, 2 } };
+            var rollback = new AuthorFitContactRollback(previous, faces);
+            var known = new Dictionary<(int, int), long> { [(0, 0)] = 1 };
+            var proposal = previous.Select(p => p + Vector3.forward * .03f).ToArray();
+            Assert.That(rollback.Protect(known, new Dictionary<(int, int), long> { [(0, 0)] = 2, [(1, 0)] = 1 }), Is.True);
+            var partlyRestored = rollback.Restore(proposal, out int restored);
+            Assert.That(restored, Is.EqualTo(4));
+            Assert.That(partlyRestored.Take(4), Is.EqualTo(previous.Take(4)));
+            Assert.That(partlyRestored.Skip(4), Is.EqualTo(proposal.Skip(4)));
+            Assert.That(rollback.Protect(known, new Dictionary<(int, int), long> { [(0, 0)] = 2 }), Is.True);
+            Assert.That(rollback.Restore(proposal, out restored), Is.EqualTo(previous));
+            Assert.That(restored, Is.EqualTo(previous.Length));
+        }
+
         [Test]
         public void GripRepairScopeRespectsDominantHandWeightsOnEitherSide()
         {

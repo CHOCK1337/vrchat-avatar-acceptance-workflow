@@ -280,6 +280,7 @@ namespace AvatarWorkbench.Authoring
                     if (hand != null)
                     {
                         row.handChecks = hand.Checks;
+                        row.handRestoredVertices = hand.RestoredVertices;
                         if (hand.ProcessedMesh)
                         {
                             owned.Add(hand.ProcessedMesh);

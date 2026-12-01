@@ -548,7 +548,23 @@ namespace AvatarWorkbench.Authoring
             return Build(faces, order, axes, 0, faces.Length, token);
         }
 
-        static Result Scan(Surface first, Surface second, CancellationToken token, bool captureFirstFaces = false)
+        internal static Dictionary<(int Slot, int Triangle), long> ContactCountsByFace(
+            SkinnedMeshRenderer first, Renderer second, Transform firstChain)
+        {
+            Validate(first, -1, second, -1);
+            var moving = Capture(first, -1);
+            if (firstChain)
+            {
+                SelectBoneVertices(first, firstChain, false, null, out var inside, out _, out _);
+                moving.VertexMask = inside;
+            }
+            var counts = new Dictionary<(int Slot, int Triangle), long>();
+            Scan(moving, Capture(second, -1), CancellationToken.None, faceCounts: counts);
+            return counts;
+        }
+
+        static Result Scan(Surface first, Surface second, CancellationToken token, bool captureFirstFaces = false,
+            Dictionary<(int Slot, int Triangle), long> faceCounts = null)
         {
             Vector3 origin = first.ToWorld.MultiplyPoint3x4(Vector3.zero);
             var result = new Result();
@@ -592,7 +608,9 @@ namespace AvatarWorkbench.Authoring
             foreach (var face in a)
             {
                 long collisions = Visit(tree, face, b, order, samples, token);
-                if (collisions > 0) result.FirstContacts?.Add((face.Slot, face.Triangle));
+                if (collisions == 0) continue;
+                result.FirstContacts?.Add((face.Slot, face.Triangle));
+                faceCounts?.Add((face.Slot, face.Triangle), collisions);
             }
             samples.Finish();
             return result;

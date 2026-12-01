@@ -39,6 +39,7 @@ namespace AvatarWorkbench.Authoring
             public long[] builtBefore, builtAfter;
             public bool builtCorrection;
             public HandCheck[] handChecks;
+            public int handRestoredVertices;
             [NonSerialized] internal AuthorMeshFold.Snapshot correctionBaseline;
             public int turned, collapsed, shapeCount, targetBoneSlots, garmentBoneSlots;
             public bool needsReview;

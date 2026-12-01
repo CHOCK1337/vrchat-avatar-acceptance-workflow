@@ -33,7 +33,11 @@ namespace AvatarWorkbench.Authoring
                 var report = JsonUtility.FromJson<AuthorGarmentFitBuild.FitReport>(JsonUtility.ToJson(basis));
                 if (report.parts.Any(part => part.handChecks?.Length > 0))
                 {
-                    foreach (var part in report.parts) part.handChecks = null;
+                    foreach (var part in report.parts)
+                    {
+                        part.handChecks = null;
+                        part.handRestoredVertices = 0;
+                    }
                     report.status = "NeedsReview";
                     report.notes.Add("此候选已更改原穿搭。请在预览中重新核对手势和手部形态。");
                 }

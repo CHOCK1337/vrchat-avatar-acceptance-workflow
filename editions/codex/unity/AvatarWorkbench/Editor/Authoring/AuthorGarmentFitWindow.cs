@@ -155,6 +155,9 @@ namespace AvatarWorkbench.Authoring
                     EditorGUILayout.LabelField($"手部复核 {part.handChecks.Length} 组 · 最多交面 " +
                         $"{part.handChecks.Max(frame => frame.before)} → {part.handChecks.Max(frame => frame.after)}。",
                         EditorStyles.wordWrappedLabel);
+                    if (part.handRestoredVertices > 0)
+                        EditorGUILayout.LabelField($"已撤回新增交面附近 {part.handRestoredVertices} 个手部顶点的改动。",
+                            EditorStyles.wordWrappedLabel);
                 }
                 if (!AuthorGarmentFitReportReview.CanOpen(report, part)) continue;
                 using (new EditorGUILayout.HorizontalScope())
