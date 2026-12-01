@@ -25,6 +25,7 @@ namespace AvatarWorkbench.Authoring
         Transform[] feet;
         Quaternion[] rest;
         Vector3 center;
+        AuthorSurfaceIntersection.Sample surfaceMarker;
         float distance, zoom = 1f;
         int mode, angle;
         bool flex;
@@ -209,6 +210,7 @@ namespace AvatarWorkbench.Authoring
 
         internal void RefreshFrame()
         {
+            surfaceMarker = null;
             InvalidateComparison(false);
             if (!copy) return;
             error = null;
@@ -238,6 +240,7 @@ namespace AvatarWorkbench.Authoring
 
         void SetCamera()
         {
+            if (surfaceMarker != null && surfaceMarker.WorldPoint != center) surfaceMarker = null;
             float yaw = angle == 0 ? 0 : 58f;
             if (preview.Pivot != center || !Mathf.Approximately(preview.Distance,distance*zoom) || !Mathf.Approximately(preview.Yaw,yaw))
                 InvalidateComparison(true);
@@ -246,6 +249,29 @@ namespace AvatarWorkbench.Authoring
             preview.Yaw = yaw;
             preview.Pitch = -7f;
             preview.Dirty = true;
+        }
+
+        internal void FocusIntersection(AuthorSurfaceIntersection.Sample sample)
+        {
+            if (!this || !copy) return;
+            if (sample == null) { surfaceMarker = null; Repaint(); return; }
+            center = sample.WorldPoint;
+            zoom = 1f;
+            distance = Mathf.Max(.09f, Vector3.Distance(sample.WorldStart, sample.WorldEnd) * 3f);
+            SetCamera();
+            surfaceMarker = sample;
+            Focus();
+            Repaint();
+        }
+
+        void DrawSurfaceMarker(Rect viewport)
+        {
+            if (surfaceMarker == null || Event.current.type != EventType.Repaint || !preview.ReadyAt(viewport)) return;
+            // The review camera orbits its pivot. The selected segment midpoint is at screen centre.
+            var mid = viewport.center;
+            var color = new Color(1f, .43f, .08f);
+            EditorGUI.DrawRect(new Rect(mid.x - 7f, mid.y - 1f, 14f, 2f), color);
+            EditorGUI.DrawRect(new Rect(mid.x - 1f, mid.y - 7f, 2f, 14f), color);
         }
 
         void OnGUI()
@@ -279,6 +305,9 @@ namespace AvatarWorkbench.Authoring
             if (!string.IsNullOrEmpty(error)) EditorGUILayout.HelpBox(error, MessageType.Info);
             var rect = GUILayoutUtility.GetRect(140, 200, GUILayout.ExpandWidth(true), GUILayout.Height(Mathf.Clamp(position.height * .43f, 110, 500)));
             DrawComparisonFrame(rect);
+            DrawSurfaceMarker(rect);
+            if (GUILayout.Button("检查此预览的两层网格"))
+                AuthorSurfaceIntersectionWindow.OpenPreview(copy, parts, FocusIntersection);
             DrawComparisonPanel();
             search = EditorGUILayout.TextField("筛选构建后的部件", search);
             scroll = EditorGUILayout.BeginScrollView(scroll);
@@ -301,7 +330,7 @@ namespace AvatarWorkbench.Authoring
             InvalidateComparison(true);
             drawnPixels = default; drawnViewport = default;
             if (requested == this) requested = null;
-            waiting = null; expected = null;
+            waiting = null; expected = null; surfaceMarker = null;
             if (graph.IsValid()) graph.Destroy();
             toggles = Array.Empty<WorkbenchMenuControl>(); parameters = null; defaults = null;
             preview.Dispose();
