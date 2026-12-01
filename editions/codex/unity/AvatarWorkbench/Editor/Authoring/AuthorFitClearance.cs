@@ -90,6 +90,13 @@ namespace AvatarWorkbench.Authoring
         internal static long MeasureAuthored(Animator target, SkinnedMeshRenderer garment, SkinnedMeshRenderer body)
             => Measure(new Poses(target).Each, garment, body, null);
 
+        internal static long[] MeasureAuthoredPoses(Animator target, SkinnedMeshRenderer garment, SkinnedMeshRenderer body)
+        {
+            var counts = new List<long>();
+            new Poses(target).Each(() => counts.Add(AuthorSurfaceIntersection.Check(garment, -1, body, -1).CrossingPairs));
+            return counts.ToArray();
+        }
+
         internal static bool Safe(AuthorMeshFold.Snapshot baseline, Mesh mesh, Vector3[] trial, int[] faces)
         {
             var neutral = AuthorMeshFold.Compare(baseline, mesh);

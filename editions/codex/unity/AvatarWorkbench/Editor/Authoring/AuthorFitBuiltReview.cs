@@ -181,6 +181,42 @@ namespace AvatarWorkbench.Authoring
                         }
                     }
                     finally { part.sharedMesh = original; DestroyImmediate(trial); Pose(0); }
+
+                    if (!row.builtCorrection)
+                    {
+                        var layers = builtOutfit.GetComponentsInChildren<Renderer>(true)
+                            .Where(r => r != part && Visible(r) && AuthorSurfaceIntersection.MeshOf(r)).ToArray();
+                        var affine = AuthorFitLimbClearance.Fit(authored, raw, body, part, builtBody, layers, Pose, row.builtBefore,
+                            () => progress?.Invoke("核对衣片、身体和相邻衣层 " + part.name, .938f));
+                        if (affine != null)
+                        {
+                            try
+                            {
+                                var fold = AuthorMeshFold.Compare(row.correctionBaseline, affine.Mesh);
+                                if (fold.Turned + fold.Collapsed == 0)
+                                {
+                                    var weights = AuthorFitLimbClearance.ShapeWeights(raw);
+                                    UnityEditor.EditorUtility.CopySerialized(affine.Mesh, raw.sharedMesh);
+                                    AuthorFitLimbClearance.RestoreWeights(raw, weights);
+                                    AuthorSkinnedBounds.ExpandToPose(raw);
+                                    var visibleWeights = AuthorFitLimbClearance.ShapeWeights(part);
+                                    part.sharedMesh = affine.ProcessedMesh;
+                                    AuthorFitLimbClearance.RestoreWeights(part, visibleWeights);
+                                    owned.Add(affine.ProcessedMesh);
+                                    affine.ProcessedMesh = null;
+                                    row.builtAfter = affine.Counts;
+                                    row.builtCorrection = true;
+                                    row.summary += $" 已按 {affine.Segments} 个独立骨段调整衣片位置与宽度，保留形态帧。";
+                                }
+                            }
+                            finally
+                            {
+                                DestroyImmediate(affine.Mesh);
+                                if (affine.ProcessedMesh) DestroyImmediate(affine.ProcessedMesh);
+                                Pose(0);
+                            }
+                        }
+                    }
                 }
                 if (row.builtAfter.Any(n => n != 0)) { row.needsReview = true; report.status = "NeedsReview"; }
                 row.summary += " 构建后身体交面 " + string.Join(" / ", row.builtAfter) + "。";
