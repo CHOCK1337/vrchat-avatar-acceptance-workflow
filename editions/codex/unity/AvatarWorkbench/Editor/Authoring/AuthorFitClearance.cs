@@ -16,7 +16,8 @@ namespace AvatarWorkbench.Authoring
             internal string Summary;
         }
 
-        internal static Result Repair(Animator target, SkinnedMeshRenderer garmentPart, SkinnedMeshRenderer targetBody, Action checkpoint = null, Action<Action> sampledPoses = null)
+        internal static Result Repair(Animator target, SkinnedMeshRenderer garmentPart, SkinnedMeshRenderer targetBody,
+            Action checkpoint = null, Action<Action> sampledPoses = null, bool[] adjustable = null)
         {
             if (!target || !garmentPart || !targetBody || garmentPart == targetBody)
                 throw new ArgumentException("请指定目标角色、独立衣片和身体表面。");
@@ -42,7 +43,7 @@ namespace AvatarWorkbench.Authoring
             var skin = AuthorMeshFold.Capture(targetBody.sharedMesh);
             var current = before.Positions;
             var faces = before.Indices.SelectMany(slot => slot).ToArray();
-            var chart = new Neighbours(current, faces, mesh);
+            var chart = new Neighbours(current, faces, mesh, adjustable);
             var reach = Vector3.Distance(target.GetBoneTransform(HumanBodyBones.Hips).position,
                 target.GetBoneTransform(HumanBodyBones.Head).position);
             if (reach <= Mathf.Epsilon) throw new InvalidOperationException("目标胸腰高度为零，无法计算避让距离。");
@@ -55,7 +56,7 @@ namespace AvatarWorkbench.Authoring
                 {
                     var directions = new Vector3[current.Length];
                     var depths = new float[current.Length];
-                    poses(() => { checkpoint?.Invoke(); Collect(garmentPart, targetBody, before.Indices, skin.Indices, reach, directions, depths); });
+                    poses(() => { checkpoint?.Invoke(); Collect(garmentPart, targetBody, before.Indices, skin.Indices, reach, directions, depths, adjustable); });
                     var field = chart.Spread(directions, depths);
                     var accepted = false;
                     for (var step = 1f; step >= .125f; step *= .5f)
@@ -165,7 +166,7 @@ namespace AvatarWorkbench.Authoring
         }
 
         static void Collect(SkinnedMeshRenderer garment, SkinnedMeshRenderer body, int[][] clothFaces,
-            int[][] bodyFaces, float reach, Vector3[] directions, float[] depths)
+            int[][] bodyFaces, float reach, Vector3[] directions, float[] depths, bool[] adjustable)
         {
             var hits = AuthorSurfaceIntersection.Check(garment, -1, body, -1);
             if (hits.CrossingPairs == 0) return;
@@ -187,6 +188,7 @@ namespace AvatarWorkbench.Authoring
                 var surface = new AuthorFitBodySurface(worldSkin, worldNormals, bodyFaces, radius);
                 for (var i = 0; i < cloth.Length; i++)
                 {
+                    if (adjustable != null && !adjustable[i]) continue;
                     var p = garment.transform.TransformPoint(cloth[i]);
                     if (!surface.Nearest(p, radius, out var signed, out var normal) || signed >= 0) continue;
                     var distance = Mathf.Min(reach * .05f, reach * .005f - signed);
@@ -208,6 +210,7 @@ namespace AvatarWorkbench.Authoring
                     for (var k = 0; k < 3; k++)
                     {
                         var i = face[hit.FirstTriangle * 3 + k];
+                        if (adjustable != null && !adjustable[i]) continue;
                         var vertex = garment.transform.TransformPoint(cloth[i]);
                         var distance = Mathf.Clamp(reach * .005f - Vector3.Dot(vertex - p, n), reach * .001f, reach * .035f);
                         if (distance <= depths[i]) continue;
@@ -251,7 +254,8 @@ namespace AvatarWorkbench.Authoring
         {
             readonly int[] groups;
             readonly HashSet<int>[] links;
-            internal Neighbours(Vector3[] positions, int[] faces, Mesh mesh)
+            readonly bool[] locked;
+            internal Neighbours(Vector3[] positions, int[] faces, Mesh mesh, bool[] adjustable)
             {
                 var nodes = new Dictionary<(Vector3, int), int>();
                 groups = new int[positions.Length];
@@ -264,6 +268,10 @@ namespace AvatarWorkbench.Authoring
                     groups[i] = group;
                 }
                 links = Enumerable.Range(0, nodes.Count).Select(_ => new HashSet<int>()).ToArray();
+                locked = new bool[nodes.Count];
+                if (adjustable != null)
+                    for (int i = 0; i < groups.Length; i++)
+                        if (!adjustable[i]) locked[groups[i]] = true;
                 for (var i = 0; i < faces.Length; i += 3)
                 for (var k = 0; k < 3; k++)
                 {
@@ -275,7 +283,7 @@ namespace AvatarWorkbench.Authoring
             // Reduce movement only around faces that would fold. Keep seams and distant corrections together.
             internal Vector3[] Propose(Vector3[] current, Vector3[] offsets, float step, Vector3[] baseline, int[] faces)
             {
-                var fractions = Enumerable.Repeat(step, links.Length).ToArray();
+                var fractions = locked.Select(fixedVertex => fixedVertex ? 0f : step).ToArray();
                 var next = new Vector3[current.Length];
                 var unsafeGroups = new HashSet<int>();
                 for (var pass = 0; pass <= 10; pass++)
@@ -303,14 +311,14 @@ namespace AvatarWorkbench.Authoring
                 for (var i = 0; i < groups.Length; i++)
                 {
                     var g = groups[i];
-                    if (depths[i] > depth[g]) { depth[g] = depths[i]; delta[g] = offsets[i]; }
+                    if (!locked[g] && depths[i] > depth[g]) { depth[g] = depths[i]; delta[g] = offsets[i]; }
                 }
                 for (var pass = 0; pass < 3; pass++)
                 {
                     var next = (Vector3[])delta.Clone();
                     for (var i = 0; i < links.Length; i++)
                     {
-                        if (links[i].Count == 0) continue;
+                        if (locked[i] || links[i].Count == 0) continue;
                         var average = Vector3.zero;
                         foreach (var j in links[i]) average += delta[j];
                         average /= links[i].Count;

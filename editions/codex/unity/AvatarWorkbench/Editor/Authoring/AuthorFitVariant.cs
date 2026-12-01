@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -30,6 +31,12 @@ namespace AvatarWorkbench.Authoring
 
                 var path = folder + "/Preview.prefab";
                 var report = JsonUtility.FromJson<AuthorGarmentFitBuild.FitReport>(JsonUtility.ToJson(basis));
+                if (report.parts.Any(part => part.handChecks?.Length > 0))
+                {
+                    foreach (var part in report.parts) part.handChecks = null;
+                    report.status = "NeedsReview";
+                    report.notes.Add("此候选已更改原穿搭。请在预览中重新核对手势和手部形态。");
+                }
                 apply(clone, folder, report);
                 var candidate = PrefabUtility.SaveAsPrefabAsset(clone, path);
                 if (!candidate) throw new IOException("无法保存衣装候选。");

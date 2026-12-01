@@ -38,9 +38,16 @@ namespace AvatarWorkbench.Authoring
             public long before = -1, after = -1;
             public long[] builtBefore, builtAfter;
             public bool builtCorrection;
+            public HandCheck[] handChecks;
             [NonSerialized] internal AuthorMeshFold.Snapshot correctionBaseline;
             public int turned, collapsed, shapeCount, targetBoneSlots, garmentBoneSlots;
             public bool needsReview;
+        }
+
+        [Serializable] internal sealed class HandCheck
+        {
+            public string pose, shape;
+            public long before, after, leftBefore, leftAfter, rightBefore, rightAfter;
         }
 
         [Serializable] internal sealed class SourceShape

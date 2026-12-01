@@ -150,6 +150,12 @@ namespace AvatarWorkbench.Authoring
                 var part = report.parts[index];
                 EditorGUILayout.LabelField(string.IsNullOrEmpty(part.path) ? "（衣装根节点）" : part.path, EditorStyles.boldLabel);
                 EditorGUILayout.LabelField(part.summary, EditorStyles.wordWrappedLabel);
+                if (part.handChecks != null && part.handChecks.Length != 0)
+                {
+                    EditorGUILayout.LabelField($"手部复核 {part.handChecks.Length} 组 · 最多交面 " +
+                        $"{part.handChecks.Max(frame => frame.before)} → {part.handChecks.Max(frame => frame.after)}。",
+                        EditorStyles.wordWrappedLabel);
+                }
                 if (!AuthorGarmentFitReportReview.CanOpen(report, part)) continue;
                 using (new EditorGUILayout.HorizontalScope())
                     for (int pose = 0; pose < AuthorFitBuiltReview.PoseNames.Length; pose++)

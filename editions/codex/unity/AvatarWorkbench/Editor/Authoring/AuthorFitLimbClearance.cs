@@ -457,7 +457,7 @@ namespace AvatarWorkbench.Authoring
             if (shading) target.bounds = bounds;
         }
 
-        static bool SameShapeFrames(Mesh a, Mesh b)
+        internal static bool SameShapeFrames(Mesh a, Mesh b)
         {
             if (a.vertexCount != b.vertexCount || a.blendShapeCount != b.blendShapeCount) return false;
             var left = new Vector3[a.vertexCount];

@@ -16,6 +16,9 @@ namespace AvatarWorkbench.Authoring
         AuthorGarmentFitBuild.FitReport fitReport;
         string reportPoseLabel;
         AuthorSurfaceIntersectionWindow reportInspection;
+        AuthorHandPoses reportHands;
+        AuthorParentFollow reportHandParents;
+        int reportGrip;
         bool ReviewingReport => reportGarment && reportBody;
         static readonly string[] ReportModes = { "完整穿搭", "隐藏身体", "只看衣片", "只看这两层" };
         static readonly string[] LayerModes = { "完整穿搭", "隐藏所选层", "只看衣片", "只看这两层" };
@@ -73,6 +76,8 @@ namespace AvatarWorkbench.Authoring
                 window.roles[Array.IndexOf(window.parts, window.reportBody)] = 1;
                 window.roles[Array.IndexOf(window.parts, window.reportGarment)] = 2;
                 window.reportPoseLabel = $"{AuthorFitBuiltReview.PoseNames[pose]} · {menu} · 报告记录 {part.builtAfter[pose]} 对交面";
+                window.reportHands = AuthorHandPoses.Capture(rig, window.reportGarment);
+                if (window.reportHands != null) window.reportHandParents = new AuthorParentFollow(rig.transform);
                 window.FrameMotionSurface(window.reportGarment.bounds);
                 window.RefreshFrame();
                 window.Show();
@@ -89,7 +94,7 @@ namespace AvatarWorkbench.Authoring
             reportInspection.ShapeLinks = shapeLinks;
             reportInspection.FrameMotionSurface = FrameMotionSurface;
             reportInspection.ShowContactArea = PreviewContactArea;
-            if (reportOpponent == reportBody && reportCandidate)
+            if (reportGrip == 0 && reportOpponent == reportBody && reportCandidate)
                 reportInspection.BindFitCollider(reportCandidate, fitReport, reportOutfit, reportGarment, reportBody, reportCandidateHash);
             reportInspection.BeginFocused(reportGarment, reportOpponent);
         }
@@ -108,12 +113,37 @@ namespace AvatarWorkbench.Authoring
             fitReport = null;
             reportPart = null;
             reportPoseLabel = null;
+            reportHands = null;
+            reportHandParents = null;
+            reportGrip = 0;
+        }
+
+        void ChangeReportGrip(int grip)
+        {
+            StopLocalPatch(null);
+            StopOriginalLayerScan(null);
+            ClearLayerToggle(null);
+            AuthorSurfaceIntersectionWindow.PreviewChanging(copy);
+            reportGrip = grip;
+            reportHands.Apply(grip);
+            reportHandParents.Apply();
+            foreach (var skin in reportOutfit.GetComponentsInChildren<SkinnedMeshRenderer>().Where(Shown))
+                AuthorSkinnedBounds.ExpandPreviewPose(skin);
+            AuthorSkinnedBounds.ExpandPreviewPose(reportBody);
+            RefreshFrame();
+            OpenReportIntersection();
         }
 
         void DrawReportControls()
         {
             EditorGUILayout.LabelField(reportPoseLabel, EditorStyles.wordWrappedLabel);
-            DrawLocalPatch();
+            if (reportHands != null)
+            {
+                var options = Enumerable.Range(0, AuthorHandPoses.Both + 1).Where(side => (side & reportHands.Sides) == side).ToArray();
+                int nextGrip = EditorGUILayout.Popup("手势", Array.IndexOf(options, reportGrip), options.Select(AuthorHandPoses.Label).ToArray());
+                if (options[nextGrip] != reportGrip) ChangeReportGrip(options[nextGrip]);
+            }
+            if (reportGrip == 0) DrawLocalPatch();
             DrawOriginalLayers();
             int next = GUILayout.Toolbar(mode, reportOpponent == reportBody ? ReportModes : LayerModes);
             if (next != mode)

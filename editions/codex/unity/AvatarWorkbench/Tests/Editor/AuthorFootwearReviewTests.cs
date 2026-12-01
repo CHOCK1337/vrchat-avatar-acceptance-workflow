@@ -8,6 +8,43 @@ namespace AvatarWorkbench.Authoring.Tests
     public sealed class AuthorFootwearReviewTests
     {
         [Test]
+        public void GripRepairScopeRespectsDominantHandWeightsOnEitherSide()
+        {
+            var root = new GameObject("Avatar");
+            var mesh = new Mesh();
+            try
+            {
+                Transform Add(string name, Transform parent)
+                {
+                    var child = new GameObject(name).transform;
+                    child.SetParent(parent, false);
+                    return child;
+                }
+                var left = Add("Left hand", root.transform);
+                var right = Add("Right hand", root.transform);
+                var renderer = root.AddComponent<SkinnedMeshRenderer>();
+                renderer.bones = new[] { Add("Left digit", left), Add("Right digit", right), root.transform };
+                mesh.vertices = new Vector3[4];
+                mesh.bindposes = Enumerable.Repeat(Matrix4x4.identity, 3).ToArray();
+                mesh.boneWeights = new[]
+                {
+                    new BoneWeight { boneIndex0 = 0, weight0 = .6f, boneIndex1 = 2, weight1 = .4f },
+                    new BoneWeight { boneIndex0 = 1, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 0, weight0 = .5f, boneIndex1 = 2, weight1 = .5f },
+                    new BoneWeight { boneIndex0 = 2, weight0 = 1f }
+                };
+                renderer.sharedMesh = mesh;
+                Assert.That(AuthorFitGripReview.HandVertices(renderer, left, right),
+                    Is.EqualTo(new[] { AuthorHandPoses.Left, AuthorHandPoses.Right, 0, 0 }));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(mesh);
+            }
+        }
+
+        [Test]
         public void GeneratedBoundsIncludeBentAndExtendedPosesWithoutChangingTheReviewRig()
         {
             var avatar = new GameObject("Avatar");

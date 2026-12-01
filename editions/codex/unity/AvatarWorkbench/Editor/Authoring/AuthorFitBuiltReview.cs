@@ -170,7 +170,10 @@ namespace AvatarWorkbench.Authoring
                     continue;
                 }
                 row.builtBefore = row.builtAfter = Counts(part);
-                if (bodyNeedsReview || parents.HasUnsampledParentFor(part) || authoredParents.HasUnsampledParentFor(raw))
+                var layers = builtOutfit.GetComponentsInChildren<Renderer>(true)
+                    .Where(r => r != part && Visible(r) && AuthorSurfaceIntersection.MeshOf(r)).ToArray();
+                bool poseReliable = !bodyNeedsReview && !parents.HasUnsampledParentFor(part) && !authoredParents.HasUnsampledParentFor(raw);
+                if (!poseReliable)
                 {
                     row.needsReview = true;
                     report.status = "NeedsReview";
@@ -234,8 +237,6 @@ namespace AvatarWorkbench.Authoring
 
                     if (!row.builtCorrection)
                     {
-                        var layers = builtOutfit.GetComponentsInChildren<Renderer>(true)
-                            .Where(r => r != part && Visible(r) && AuthorSurfaceIntersection.MeshOf(r)).ToArray();
                         var affine = AuthorFitLimbClearance.Fit(authored, raw, body, part, builtBody, layers, Pose, row.builtBefore,
                             () => progress?.Invoke("核对衣片、身体和相邻衣层 " + part.name, .938f));
                         if (affine != null)
@@ -269,6 +270,26 @@ namespace AvatarWorkbench.Authoring
                                 if (affine.ProcessedMesh) DestroyImmediate(affine.ProcessedMesh);
                                 Pose(0);
                             }
+                        }
+                    }
+                }
+                if (poseReliable && report.builtMenuVerified)
+                {
+                    var hand = AuthorFitGripReview.Refine(rig, authored, part, builtBody, raw, body, layers, Pose,
+                        parents.Apply, () => progress?.Invoke("复核握拳、手部形态和衣层 " + part.name, .945f));
+                    if (hand != null)
+                    {
+                        row.handChecks = hand.Checks;
+                        if (hand.ProcessedMesh)
+                        {
+                            owned.Add(hand.ProcessedMesh);
+                            row.builtAfter = hand.BodyCounts;
+                            row.builtCorrection = true;
+                        }
+                        if (row.handChecks.Any(check => check.after != 0))
+                        {
+                            row.needsReview = true;
+                            report.status = "NeedsReview";
                         }
                     }
                 }
