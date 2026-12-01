@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -232,37 +231,8 @@ namespace AvatarWorkbench.Authoring
             before.Length == after.Length && movingBefore > 0 && movingAfter >= movingBefore &&
             !after.Where((n, i) => n > before[i]).Any() && after.Sum() < before.Sum();
 
-        internal GameObject SaveVariant(GameObject source, AuthorGarmentFitBuild.FitReport basis, string summary)
-        {
-            if (!AuthorGarmentFitReportReview.Matches(source, basis)) throw new InvalidOperationException("原报告已失效。");
-            var sandbox = EditorSceneManager.NewPreviewScene();
-            string folder = null;
-            try
-            {
-                var clone = (GameObject)PrefabUtility.InstantiatePrefab(source, sandbox);
-                Apply(clone);
-                var sourceFolder = Path.GetDirectoryName(AssetDatabase.GetAssetPath(source)).Replace('\\', '/');
-                var unique = AssetDatabase.GenerateUniqueAssetPath(sourceFolder + "/ColliderTrial");
-                var id = AssetDatabase.CreateFolder(sourceFolder, Path.GetFileName(unique));
-                folder = AssetDatabase.GUIDToAssetPath(id);
-                if (string.IsNullOrEmpty(folder)) throw new InvalidOperationException("无法创建碰撞体候选文件夹。");
-                var path = folder + "/Preview.prefab";
-                var candidate = PrefabUtility.SaveAsPrefabAsset(clone, path);
-                if (!candidate) throw new InvalidOperationException("碰撞体候选保存失败。");
-                var report = JsonUtility.FromJson<AuthorGarmentFitBuild.FitReport>(JsonUtility.ToJson(basis));
-                report.preview = path;
-                report.previewId = AuthorAssets.ObjectId(candidate);
-                report.notes.Add(Description + "。动骨试测 " + summary + "。请重开候选检查其他姿势。");
-                File.WriteAllText(folder + "/" + AuthorGarmentFitBuild.ReportName, JsonUtility.ToJson(report, true));
-                AssetDatabase.ImportAsset(folder + "/" + AuthorGarmentFitBuild.ReportName);
-                return candidate;
-            }
-            catch
-            {
-                if (!string.IsNullOrEmpty(folder)) AssetDatabase.DeleteAsset(folder);
-                throw;
-            }
-            finally { EditorSceneManager.ClosePreviewScene(sandbox); }
-        }
+        internal GameObject SaveVariant(GameObject source, AuthorGarmentFitBuild.FitReport basis, string summary) =>
+            AuthorFitVariant.Save(source, basis, "ColliderTrial", Apply,
+                Description + "。动骨试测 " + summary + "。请重开候选检查其他姿势。");
     }
 }

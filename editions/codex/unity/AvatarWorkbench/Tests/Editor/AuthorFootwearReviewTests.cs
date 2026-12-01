@@ -118,5 +118,26 @@ namespace AvatarWorkbench.Authoring.Tests
                     Assert.That(AuthorFootwearReview.Visible(true, role, mode), Is.EqualTo(expected));
                 }
         }
+
+        [Test]
+        public void LayerToggleMustRestoreTheSelectedLayerWithoutTakingOverTheOthers()
+        {
+            AuthorFitLayerToggle.Readback Frames(params bool[] layer) => new AuthorFitLayerToggle.Readback {
+                Target = 1,
+                RenderPaths = new[] { "Body", "Underlay", "Tail", "Dress" },
+                Menus = new[] { "Dress toggle" },
+                Worn = new[] { true, false, true, false, true },
+                Visible = layer.Select((shown, i) => new[] { true, shown, true, i % 2 == 0 }).ToArray(),
+            };
+            var original = Frames(true, true, true, true, true);
+            var trial = Frames(false, true, false, true, false);
+            Assert.DoesNotThrow(() => AuthorFitLayerToggle.ValidateReadback(original, trial));
+
+            trial.Visible[3][1] = false;
+            Assert.Throws<System.InvalidOperationException>(() => AuthorFitLayerToggle.ValidateReadback(original, trial));
+            trial.Visible[3][1] = true;
+            trial.Visible[2][2] = false;
+            Assert.Throws<System.InvalidOperationException>(() => AuthorFitLayerToggle.ValidateReadback(original, trial));
+        }
     }
 }

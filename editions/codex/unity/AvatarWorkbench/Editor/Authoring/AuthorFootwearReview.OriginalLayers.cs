@@ -143,6 +143,7 @@ namespace AvatarWorkbench.Authoring
                 StopOriginalLayerScan("所选部件当前不可见。请重新检查当前穿搭。");
                 return;
             }
+            if (reportOpponent != renderer) ClearLayerToggle(null);
             roles[Array.IndexOf(parts, reportOpponent)] = 0;
             reportOpponent = renderer;
             roles[index] = 1;
@@ -183,7 +184,10 @@ namespace AvatarWorkbench.Authoring
                 if (GUILayout.Button("定位所选层与衣片的交线")) SelectReportOpponent(matches[layerChoice].Renderer);
             }
             if (reportOpponent != reportBody)
+            {
                 EditorGUILayout.LabelField("当前对照　" + OriginalLayerPath(Array.IndexOf(parts, reportOpponent)), EditorStyles.wordWrappedMiniLabel);
+                DrawLayerToggle();
+            }
             if (!originalLayers.Any(layer => layer.Error != null)) return;
             showLayerErrors = EditorGUILayout.Foldout(showLayerErrors, "查看未测量的部件", true);
             if (showLayerErrors)

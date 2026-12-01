@@ -90,6 +90,7 @@ namespace AvatarWorkbench.Authoring
         void ForgetReport()
         {
             StopOriginalLayerScan(null);
+            ClearLayerToggle(null);
             if (reportInspection) reportInspection.ReleasePreview(copy);
             reportInspection = null;
             reportGarment = reportBody = null;
