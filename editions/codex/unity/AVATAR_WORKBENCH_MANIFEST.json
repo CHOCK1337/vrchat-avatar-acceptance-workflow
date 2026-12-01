@@ -238,7 +238,13 @@
     "Editor/Authoring/AuthorShapeLinks.cs": "79a8fda1c19586afecdbc4f2be20ad9d82c5d23cb878910c8d934f3cbc96238d",
     "Editor/Authoring/AuthorShapeLinks.cs.meta": "e5ee9e067acf2899a03ba8e186a310dbb90f948d271cf4874e4c599546a59b18",
     "Tests/Editor/AuthorShapeLinksTests.cs": "3b746ee31edcbbe99e72d00f8781aa0fc6c5c744947344d58dce4426203820b8",
-    "Tests/Editor/AuthorShapeLinksTests.cs.meta": "1de6e1faee50bed938d8a7eb2b7a305dfa884f322ed21c8cf8e9bc7c9f78188c"
+    "Tests/Editor/AuthorShapeLinksTests.cs.meta": "1de6e1faee50bed938d8a7eb2b7a305dfa884f322ed21c8cf8e9bc7c9f78188c",
+    "Editor/Authoring/AuthorMeshFold.cs": "7c83d98149fdd8a5390f5611cca442ac79da78272889bd2819a8372ad660e5c6",
+    "Editor/Authoring/AuthorMeshFold.cs.meta": "af5dd13e6fc96669af750b8e27c871f39d7ae47eb05f551d9703928a293f623f",
+    "Editor/Authoring/AuthorMeshFoldWindow.cs": "03c45ba454db1ac9fcd965442963019aabfdeae19f3c513c9f27c3047872f39b",
+    "Editor/Authoring/AuthorMeshFoldWindow.cs.meta": "e75187bd5ea4dca1b9340db370070714a2fc40def8cf6d375a5f5bca84881058",
+    "Tests/Editor/AuthorMeshFoldTests.cs": "83278fed75c12921a3ddd02bcf291329bcad7c222a2af651bcfe3b416c41b4ba",
+    "Tests/Editor/AuthorMeshFoldTests.cs.meta": "2f3858ee79c16d4584aac3b879f5527d884226488ae2f0a07bc05dcf17fc7e90"
   },
   "baseline_files": {
     "BOOTH_NOTICE.md": [
