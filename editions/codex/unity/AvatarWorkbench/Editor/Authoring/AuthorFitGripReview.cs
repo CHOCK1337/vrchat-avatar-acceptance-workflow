@@ -19,14 +19,14 @@ namespace AvatarWorkbench.Authoring
         {
             internal int Grip;
             internal ShapeState Shape;
-            internal long[] Before;
+            internal Measurement Before;
         }
 
-        sealed class ContactRegression
+        sealed class Measurement
         {
-            internal Action Replay;
-            internal Renderer Opponent;
-            internal Transform Chain;
+            internal Dictionary<(int Slot, int Triangle), long>[] Contacts;
+            internal long[] Layers, Regions;
+            internal long Body => Layers[0];
         }
 
         internal sealed class Result
@@ -48,6 +48,9 @@ namespace AvatarWorkbench.Authoring
             var right = rig.GetBoneTransform(HumanBodyBones.RightHand);
             var original = garment.sharedMesh;
             var raw = originalGarment.sharedMesh;
+            var geometry = AuthorMeshFold.Capture(original);
+            var regions = AuthorHandContactRegions.Create(rig, garment, geometry.Indices, hands.Sides);
+            var opponents = new Renderer[] { body }.Concat(layers).ToArray();
             var handVertices = HandVertices(garment, left, right);
             var shapes = Shapes(garment, handVertices, hands.Sides);
             var rawWeights = AuthorFitLimbClearance.ShapeWeights(originalGarment);
@@ -66,25 +69,22 @@ namespace AvatarWorkbench.Authoring
                 AuthorFitLimbClearance.RestoreWeights(garment, shape.Weights);
             }
 
-            long[] Measure(Renderer[] opponents)
+            Measurement Measure()
             {
                 checkpoint?.Invoke();
-                var counts = new long[opponents.Length + 1];
-                counts[0] = AuthorSurfaceIntersection.Check(garment, -1, body, -1).CrossingPairs;
-                for (int i = 0; i < opponents.Length; i++)
-                    counts[i + 1] = AuthorSurfaceIntersection.Check(garment, -1, opponents[i], -1).CrossingPairs;
-                return counts;
+                var contacts = opponents.Select(other => AuthorSurfaceIntersection.ContactCountsByFace(garment, other)).ToArray();
+                return new Measurement
+                {
+                    Contacts = contacts,
+                    Layers = contacts.Select(layer => layer.Values.Sum()).ToArray(),
+                    Regions = regions.CountPairs(contacts[0])
+                };
             }
 
-            long HandCount(Transform hand, int side) => (hands.Sides & side) == 0 ? 0 :
-                AuthorSurfaceIntersection.CheckMotionAsync(garment, -1, body, -1, hand, System.Threading.CancellationToken.None)
-                    .GetAwaiter().GetResult().CrossingPairs;
-
-            long[] Inspect(Sample sample)
+            Measurement Inspect(Sample sample)
             {
                 SampleHand(sample.Grip, sample.Shape);
-                var counts = Measure(layers);
-                return counts.Concat(new[] { HandCount(left, AuthorHandPoses.Left), HandCount(right, AuthorHandPoses.Right) }).ToArray();
+                return Measure();
             }
 
             void RestorePose(int mode)
@@ -93,42 +93,43 @@ namespace AvatarWorkbench.Authoring
                 pose(mode);
             }
 
-            void RecordRegressions(List<ContactRegression> found, Action replay, long[] before, long[] after)
+            bool ProtectRegressions(Measurement before, Measurement after, AuthorFitContactRollback rollback)
             {
-                for (int i = 0; i < before.Length; i++)
+                bool passed = true;
+                for (int layer = 0; layer < before.Layers.Length; layer++)
                 {
-                    if (after[i] <= before[i]) continue;
-                    if (i <= layers.Length)
-                    {
-                        found.Add(new ContactRegression { Replay = replay, Opponent = i == 0 ? body : layers[i - 1] });
-                    }
-                    else if (after[0] <= before[0])
-                    {
-                        // When the whole body regresses its map already includes both hands.
-                        var hand = i == layers.Length + 1 ? left : right;
-                        found.Add(new ContactRegression { Replay = replay, Opponent = body, Chain = hand });
-                    }
+                    if (after.Layers[layer] <= before.Layers[layer]) continue;
+                    rollback.Protect(before.Contacts[layer], after.Contacts[layer]);
+                    passed = false;
                 }
+                for (int region = 0; region < regions.Count; region++)
+                {
+                    if (after.Regions[region] <= before.Regions[region]) continue;
+                    int scope = region;
+                    rollback.Protect(before.Contacts[0], after.Contacts[0], face => regions.Includes(scope, face));
+                    passed = false;
+                }
+                return passed;
             }
 
             try
             {
                 var baselineBounds = garment.localBounds;
                 foreach (var sample in samples) sample.Before = Inspect(sample);
-                result.Checks = samples.Select(s => Describe(s, s.Before)).ToArray();
-                if (samples.All(s => s.Before[0] == 0) || !raw.isReadable || !original.isReadable) return result;
-                var rawBaseline = AuthorMeshFold.Capture(raw);
-                if (!AuthorMeshFold.SameGeometry(rawBaseline, original) || !AuthorFitLimbClearance.SameShapeFrames(raw, original))
+                result.Checks = samples.Select(s => Describe(s, s.Before, regions)).ToArray();
+                if (samples.All(s => s.Before.Body == 0) || !raw.isReadable || !original.isReadable) return result;
+                var rawBaseline = raw == original ? geometry : AuthorMeshFold.Capture(raw);
+                if (raw != original && (!AuthorMeshFold.SameGeometry(rawBaseline, original) || !AuthorFitLimbClearance.SameShapeFrames(raw, original)))
                     return result;
 
                 // The most crowded sampled closure supplies the extra shape pose for the solve.
                 // Every sampled posture and independent shape endpoint is still checked before accepting it.
-                var strongest = samples.Where(s => s.Grip == hands.Sides).OrderByDescending(s => s.Before[0]).First();
-                var reviewed = new long[AuthorFitBuiltReview.PoseNames.Length][];
+                var strongest = samples.Where(s => s.Grip == hands.Sides).OrderByDescending(s => s.Before.Body).First();
+                var reviewed = new Measurement[AuthorFitBuiltReview.PoseNames.Length];
                 for (int i = 0; i < reviewed.Length; i++)
                 {
                     RestorePose(i);
-                    reviewed[i] = Measure(layers);
+                    reviewed[i] = Measure();
                 }
                 var rawPoses = AuthorFitClearance.PrepareAuthored(authored, originalGarment, originalBody);
                 var initialRaw = rawPoses.Measure(checkpoint);
@@ -155,50 +156,35 @@ namespace AvatarWorkbench.Authoring
                 var proposed = trial.vertices;
                 var applied = proposed;
                 var indices = rawBaseline.Indices.SelectMany(slot => slot).ToArray();
-                var after = new long[samples.Length][];
+                var after = new Measurement[samples.Length];
                 var bodyCounts = new long[reviewed.Length];
                 var rollback = new AuthorFitContactRollback(rawBaseline.Positions, rawBaseline.Indices);
                 int restored = 0;
                 for (int attempt = 0; ; attempt++)
                 {
                     if (!AuthorFitClearance.Safe(rawBaseline, trial, applied, indices)) return result;
-                    var regressions = new List<ContactRegression>();
+                    bool passed = true;
                     for (int i = 0; i < samples.Length; i++)
                     {
                         var sample = samples[i];
                         after[i] = Inspect(sample);
-                        RecordRegressions(regressions, () => SampleHand(sample.Grip, sample.Shape), sample.Before, after[i]);
+                        passed &= ProtectRegressions(sample.Before, after[i], rollback);
                     }
                     for (int i = 0; i < reviewed.Length; i++)
                     {
-                        int mode = i;
-                        RestorePose(mode);
-                        var counts = Measure(layers);
-                        RecordRegressions(regressions, () => RestorePose(mode), reviewed[mode], counts);
-                        bodyCounts[mode] = counts[0];
+                        RestorePose(i);
+                        var measurement = Measure();
+                        passed &= ProtectRegressions(reviewed[i], measurement, rollback);
+                        bodyCounts[i] = measurement.Body;
                     }
-                    if (regressions.Count == 0) break;
+                    if (passed) break;
                     if (attempt == 3) return result;
-                    bool found = false;
-                    foreach (var entry in regressions)
-                    {
-                        checkpoint?.Invoke();
-                        garment.sharedMesh = trial;
-                        entry.Replay();
-                        var moved = AuthorSurfaceIntersection.ContactCountsByFace(garment, entry.Opponent, entry.Chain);
-                        garment.sharedMesh = original;
-                        entry.Replay();
-                        var previous = AuthorSurfaceIntersection.ContactCountsByFace(garment, entry.Opponent, entry.Chain);
-                        found |= rollback.Protect(previous, moved);
-                    }
-                    if (!found) return result;
                     applied = rollback.Restore(proposed, out int count);
                     if (count <= restored) return result;
                     restored = count;
-                    garment.sharedMesh = trial;
                     trial.vertices = applied;
                 }
-                if (after.Sum(s => s[0]) >= samples.Sum(s => s.Before[0])) return result;
+                if (after.Sum(s => s.Body) >= samples.Sum(s => s.Before.Body)) return result;
 
                 rawTrial = Object.Instantiate(raw);
                 rawTrial.vertices = applied;
@@ -218,7 +204,7 @@ namespace AvatarWorkbench.Authoring
                 UnityEditor.EditorUtility.CopySerialized(rawTrial, raw);
                 result.ProcessedMesh = trial;
                 result.BodyCounts = bodyCounts;
-                result.Checks = samples.Select((s, i) => Describe(s, after[i])).ToArray();
+                result.Checks = samples.Select((s, i) => Describe(s, after[i], regions)).ToArray();
                 result.RestoredVertices = restored;
                 return result;
             }
@@ -234,13 +220,20 @@ namespace AvatarWorkbench.Authoring
             }
         }
 
-        static AuthorGarmentFitBuild.HandCheck Describe(Sample sample, long[] final)
+        static AuthorGarmentFitBuild.HandCheck Describe(Sample sample, Measurement final, AuthorHandContactRegions regions)
             => new AuthorGarmentFitBuild.HandCheck
             {
                 pose = AuthorHandPoses.Label(sample.Grip), shape = sample.Shape.Label,
-                before = sample.Before[0], after = final[0],
-                leftBefore = sample.Before[sample.Before.Length - 2], leftAfter = final[final.Length - 2],
-                rightBefore = sample.Before[sample.Before.Length - 1], rightAfter = final[final.Length - 1]
+                before = sample.Before.Body, after = final.Body,
+                leftBefore = sample.Before.Regions[AuthorHandContactRegions.Left], leftAfter = final.Regions[AuthorHandContactRegions.Left],
+                rightBefore = sample.Before.Regions[AuthorHandContactRegions.Right], rightAfter = final.Regions[AuthorHandContactRegions.Right],
+                fingers = Enumerable.Range(AuthorHandContactRegions.FirstFinger, regions.Count - AuthorHandContactRegions.FirstFinger)
+                    .Where(regions.HasFaces)
+                    .Select(i => new AuthorGarmentFitBuild.FingerCheck
+                    {
+                        bone = AuthorHandContactRegions.FingerBone(i).ToString(), label = AuthorHandContactRegions.FingerName(i),
+                        before = sample.Before.Regions[i], after = final.Regions[i]
+                    }).ToArray()
             };
 
         internal static int[] HandVertices(SkinnedMeshRenderer garment, Transform left, Transform right)

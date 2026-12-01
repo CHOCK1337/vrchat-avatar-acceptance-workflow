@@ -548,18 +548,11 @@ namespace AvatarWorkbench.Authoring
             return Build(faces, order, axes, 0, faces.Length, token);
         }
 
-        internal static Dictionary<(int Slot, int Triangle), long> ContactCountsByFace(
-            SkinnedMeshRenderer first, Renderer second, Transform firstChain)
+        internal static Dictionary<(int Slot, int Triangle), long> ContactCountsByFace(Renderer first, Renderer second)
         {
             Validate(first, -1, second, -1);
-            var moving = Capture(first, -1);
-            if (firstChain)
-            {
-                SelectBoneVertices(first, firstChain, false, null, out var inside, out _, out _);
-                moving.VertexMask = inside;
-            }
             var counts = new Dictionary<(int Slot, int Triangle), long>();
-            Scan(moving, Capture(second, -1), CancellationToken.None, faceCounts: counts);
+            Scan(Capture(first, -1), Capture(second, -1), CancellationToken.None, faceCounts: counts);
             return counts;
         }
 
@@ -604,15 +597,20 @@ namespace AvatarWorkbench.Authoring
             if (kept == 0) return result;
             if (kept != b.Length) Array.Resize(ref b, kept);
             var tree = IndexFaces(b, token, out var order);
-            var samples = new SampleGrid(result, Vector3.Max(low, tree.Low), Vector3.Min(high, tree.High), origin);
+            var samples = faceCounts == null
+                ? new SampleGrid(result, Vector3.Max(low, tree.Low), Vector3.Min(high, tree.High), origin) : null;
             foreach (var face in a)
             {
                 long collisions = Visit(tree, face, b, order, samples, token);
                 if (collisions == 0) continue;
                 result.FirstContacts?.Add((face.Slot, face.Triangle));
-                faceCounts?.Add((face.Slot, face.Triangle), collisions);
+                if (faceCounts != null)
+                {
+                    faceCounts.Add((face.Slot, face.Triangle), collisions);
+                    result.CrossingPairs += collisions;
+                }
             }
-            samples.Finish();
+            samples?.Finish();
             return result;
         }
     }

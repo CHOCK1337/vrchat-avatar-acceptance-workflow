@@ -158,6 +158,12 @@ namespace AvatarWorkbench.Authoring
                     if (part.handRestoredVertices > 0)
                         EditorGUILayout.LabelField($"已撤回新增交面附近 {part.handRestoredVertices} 个手部顶点的改动。",
                             EditorStyles.wordWrappedLabel);
+                    var worstFinger = part.handChecks.Where(check => check.fingers != null)
+                        .SelectMany(check => check.fingers.Select(finger => (Check: check, Finger: finger)))
+                        .OrderByDescending(row => row.Finger.after).FirstOrDefault();
+                    if (worstFinger.Finger != null && worstFinger.Finger.after > 0)
+                        EditorGUILayout.LabelField($"单指残留最多的是{worstFinger.Finger.label} · {worstFinger.Check.pose} · " +
+                            $"{worstFinger.Check.shape} · {worstFinger.Finger.after} 对。", EditorStyles.wordWrappedLabel);
                 }
                 if (!AuthorGarmentFitReportReview.CanOpen(report, part)) continue;
                 using (new EditorGUILayout.HorizontalScope())

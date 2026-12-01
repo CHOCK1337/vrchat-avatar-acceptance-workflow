@@ -9,6 +9,45 @@ namespace AvatarWorkbench.Authoring.Tests
     public sealed class AuthorFootwearReviewTests
     {
         [Test]
+        public void HandContactRegionsReferToCompleteTrianglesInTheirOriginalSlots()
+        {
+            var root = new GameObject("Avatar");
+            var mesh = new Mesh();
+            try
+            {
+                Transform Child(string name, Transform parent)
+                {
+                    var t = new GameObject(name).transform;
+                    t.SetParent(parent);
+                    return t;
+                }
+                var left = Child("LeftHand", root.transform);
+                var index = Child("Index", left);
+                var tip = Child("IndexTip", index);
+                var right = Child("RightHand", root.transform);
+                var skin = root.AddComponent<SkinnedMeshRenderer>();
+                skin.bones = new[] { left, index, tip, right };
+                mesh.vertices = new Vector3[9];
+                mesh.bindposes = Enumerable.Repeat(Matrix4x4.identity, 4).ToArray();
+                BoneWeight Bound(int bone) => new BoneWeight { boneIndex0 = bone, weight0 = 1f };
+                mesh.boneWeights = new[] { Bound(1), Bound(2), Bound(2), Bound(1), Bound(0), Bound(0), Bound(3), Bound(3), Bound(3) };
+                skin.sharedMesh = mesh;
+                var parts = new[] { new[] { 0, 1, 2, 3, 4, 5 }, new[] { 6, 7, 8 } };
+                var regions = new AuthorHandContactRegions(skin, parts, new[] { new[] { left }, new[] { right }, new[] { index, tip } });
+                var hits = new Dictionary<(int, int), long> { [(0, 0)] = 7, [(0, 1)] = 11, [(1, 0)] = 5 };
+                Assert.That(regions.CountPairs(hits), Is.EqualTo(new long[] { 18, 5, 7 }));
+                Assert.That(regions.Includes(2, (0, 0)), Is.True);
+                Assert.That(regions.Includes(2, (0, 1)), Is.False);
+                Assert.That(regions.Includes(2, (1, 0)), Is.False);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(mesh);
+            }
+        }
+
+        [Test]
         public void HandContactRollbackLeavesOtherFacesAloneAndKeepsSeamsTogether()
         {
             var previous = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.zero,

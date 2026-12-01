@@ -49,6 +49,13 @@ namespace AvatarWorkbench.Authoring
         {
             public string pose, shape;
             public long before, after, leftBefore, leftAfter, rightBefore, rightAfter;
+            public FingerCheck[] fingers;
+        }
+
+        [Serializable] internal sealed class FingerCheck
+        {
+            public string bone, label;
+            public long before, after;
         }
 
         [Serializable] internal sealed class SourceShape
