@@ -1,0 +1,103 @@
+
+using System;
+using UnityEditor;
+using UnityEngine;
+
+namespace AvatarWorkbench.Authoring
+{
+    internal sealed partial class AuthorFootwearReview
+    {
+        bool CanCompareGarment => ReviewingReport && (mode == 0 || mode == 3);
+
+        internal static (int bodyChanged, int garmentOverlap) TallyGarmentOverlap(
+            Color32[] original, Color32[] noBody, Color32[] neither, Color32[] mask)
+        {
+            if (original.Length != noBody.Length || original.Length != neither.Length || original.Length != mask.Length)
+                throw new ArgumentException("选区像素数量不同。");
+            int bodyChanged = 0, overlap = 0;
+            for (int i = 0; i < original.Length; i++)
+            {
+                if (!PixelsDiffer(original[i], noBody[i])) continue;
+                bodyChanged++;
+                // Removal of just the body exposes the selected garment at this pixel only if
+                // removal of that garment in the same frame changes it again.
+                if (!PixelsDiffer(noBody[i], neither[i])) continue;
+                mask[i] = new Color32(255, 76, 31, 210);
+                overlap++;
+            }
+            return (bodyChanged, overlap);
+        }
+
+        FootwearComparison CompareGarmentRegion(Rect normalized, Rect viewport)
+        {
+            if (!CanCompareGarment || !Shown(reportBody) || !Shown(reportGarment))
+            {
+                compareMessage = "切回完整穿搭或仅显示这两层，再比较身体与衣片。";
+                return null;
+            }
+            if (!preview.ReadyAt(viewport))
+            {
+                compareMessage = "请等原材质画面显示后再比较。";
+                return null;
+            }
+            var size = preview.PixelSize;
+            var region = ToReadback(normalized, size.x, size.y);
+            if (region.width <= 0 || region.height <= 0)
+            {
+                compareMessage = "先用鼠标框选要核对的区域。";
+                return null;
+            }
+            var buffer = new Texture2D(size.x, size.y, TextureFormat.RGB24, false) { hideFlags = HideFlags.HideAndDontSave };
+            try
+            {
+                var original = ReadRegion(viewport, region, buffer, size);
+                Color32[] noBody, neither;
+                reportBody.enabled = false;
+                try
+                {
+                    noBody = ReadRegion(viewport, region, buffer, size);
+                    reportGarment.enabled = false;
+                    try { neither = ReadRegion(viewport, region, buffer, size); }
+                    finally { reportGarment.enabled = true; }
+                }
+                finally { reportBody.enabled = true; }
+                var restored = ReadRegion(viewport, region, buffer, size);
+                if (CountChanged(original, restored) != 0)
+                    throw new InvalidOperationException("恢复显示后画面仍在变化，请重新检查该姿势。");
+                var mask = new Color32[original.Length];
+                var counts = TallyGarmentOverlap(original, noBody, neither, mask);
+                if (counts.garmentOverlap > 0) SetDifferenceOverlay(mask, region, 0);
+                return comparison = new FootwearComparison {
+                    region = region, bodyChanged = counts.bodyChanged, garmentOverlap = counts.garmentOverlap
+                };
+            }
+            catch (Exception ex)
+            {
+                InvalidateComparison(false);
+                compareMessage = ex.GetBaseException().Message;
+                preview.Dirty = true;
+                return null;
+            }
+            finally { DestroyImmediate(buffer); Repaint(); }
+        }
+
+        void DrawGarmentComparisonPanel()
+        {
+            if (!CanCompareGarment) return;
+            if (selectedRegion.width <= 0 || selectedRegion.height <= 0)
+                EditorGUILayout.LabelField("拖框圈出衣片上需要复核的位置。", EditorStyles.wordWrappedMiniLabel);
+            using (new EditorGUI.DisabledScope(selectedRegion.width <= 0 || selectedRegion.height <= 0))
+                if (GUILayout.Button("比较被身体挡住的衣片"))
+                {
+                    compareRequested = true;
+                    Repaint();
+                }
+            if (!string.IsNullOrEmpty(compareMessage)) EditorGUILayout.HelpBox(compareMessage, MessageType.Info);
+            if (comparison == null) return;
+            EditorGUILayout.LabelField($"选区 {comparison.region.width} × {comparison.region.height} 像素 · 隐藏身体后出现衣片 {comparison.garmentOverlap} 像素",
+                EditorStyles.wordWrappedMiniLabel);
+            EditorGUILayout.LabelField("橙色标出隐藏身体后才看到的所选衣片。结合交线、侧面与原衣装外观判断。",
+                EditorStyles.wordWrappedMiniLabel);
+        }
+    }
+}

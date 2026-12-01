@@ -8,6 +8,7 @@ namespace AvatarWorkbench.Authoring
 {
     internal static class AuthorFitBuiltReview
     {
+        internal static readonly string[] PoseNames = { "FX 原姿势", "站立", "抬臂", "屈膝" };
         internal static void Apply(GameObject avatar, GameObject outfit, SkinnedMeshRenderer body,
             AuthorGarmentFitBuild.FitReport report, Action<string, float> progress)
         {
@@ -71,9 +72,10 @@ namespace AvatarWorkbench.Authoring
         {
             if (!copy) throw new InvalidOperationException(error ?? "构建副本失效。");
             string Relative(Transform child, Transform root) => UnityEditor.AnimationUtility.CalculateTransformPath(child, root);
-            var builtOutfit = copy.transform.Find(Relative(outfit.transform, authoredAvatar.transform));
-            var builtBody = copy.transform.Find(Relative(body.transform, authoredAvatar.transform))?.GetComponent<SkinnedMeshRenderer>();
-            if (!builtOutfit || !builtBody) throw new InvalidOperationException("构建改变了衣装或身体路径，请在预览中指定实际部件。");
+            var roots = AuthorReviewLocations.Find(copy.transform, Relative(outfit.transform, authoredAvatar.transform), out var match);
+            var builtOutfit = roots[0];
+            var builtBody = AuthorGarmentFitReportReview.At(copy.transform, Relative(body.transform, authoredAvatar.transform));
+            if (match != ReviewLocationMatch.Exact || !builtBody) throw new InvalidOperationException("构建改变了衣装或身体路径，请在预览中指定实际部件。");
             var rig = copy.GetComponent<Animator>();
             var authored = authoredAvatar.GetComponent<Animator>();
             var ownedParts = builtOutfit.GetComponentsInChildren<SkinnedMeshRenderer>(true);
@@ -88,7 +90,7 @@ namespace AvatarWorkbench.Authoring
                     progress?.Invoke("检查构建后衣装开关", .91f);
                     SampleToggle(i, 1); var off = ownedParts.Count(Visible); var bodyOff = Visible(builtBody);
                     SampleToggle(i, 2); var on = ownedParts.Count(Visible);
-                    if (off == 0 && on > 0 && bodyOff && Visible(builtBody))
+                    if (off == 0 && on > 0 && bodyOff && Visible(builtBody) && toggleNames.Count(n => n == toggleNames[i]) == 1)
                     {
                         report.builtMenuVerified = true;
                         report.menuLabel = toggleNames[i];
@@ -112,12 +114,12 @@ namespace AvatarWorkbench.Authoring
             }
             void EveryPose(Action sample)
             {
-                try { for (int i = 0; i < 4; i++) { Pose(i); sample(); } }
+                try { for (int i = 0; i < AuthorFitBuiltReview.PoseNames.Length; i++) { Pose(i); sample(); } }
                 finally { Pose(0); }
             }
             long[] Counts(SkinnedMeshRenderer part)
             {
-                var values = new long[4];
+                var values = new long[AuthorFitBuiltReview.PoseNames.Length];
                 for (int i = 0; i < values.Length; i++)
                 {
                     progress?.Invoke("逐姿检查 " + part.name, .93f);
@@ -131,14 +133,12 @@ namespace AvatarWorkbench.Authoring
             report.notes.Add("构建后依次检查 FX、站立、抬臂、屈膝。逐片计数以实际穿着、所选身体与当前形态为准。");
             foreach (var row in report.parts)
             {
-                var rawNode = string.IsNullOrEmpty(row.path) ? outfit.transform : outfit.transform.Find(row.path);
-                var node = string.IsNullOrEmpty(row.path) ? builtOutfit : builtOutfit.Find(row.path);
-                var raw = rawNode ? rawNode.GetComponent<SkinnedMeshRenderer>() : null;
-                var part = node ? node.GetComponent<SkinnedMeshRenderer>() : null;
+                var raw = AuthorGarmentFitReportReview.At(outfit.transform, row.path);
+                var part = AuthorGarmentFitReportReview.At(builtOutfit, row.path);
                 if (!raw || !Visible(part) || !Visible(builtBody))
                 {
                     row.needsReview = true; report.status = "NeedsReview";
-                    row.summary += " 构建后部件或身体不可见，请手动定位。";
+                    row.summary += " 构建后部件或身体无法唯一定位或当前不可见，请手动定位。";
                     continue;
                 }
                 row.builtBefore = row.builtAfter = Counts(part);

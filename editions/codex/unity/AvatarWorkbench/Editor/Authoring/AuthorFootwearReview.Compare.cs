@@ -16,6 +16,7 @@ namespace AvatarWorkbench.Authoring
     {
         public RectInt region;
         public int allHiddenChanged = -1, onlyWhenHiddenTogether;
+        public int bodyChanged, garmentOverlap;
         public readonly List<FootwearDifference> rows = new List<FootwearDifference>();
     }
 
@@ -61,6 +62,9 @@ namespace AvatarWorkbench.Authoring
             image.x + image.width * normalized.x, image.y + image.height * normalized.y,
             image.width * normalized.width, image.height * normalized.height);
 
+        static bool PixelsDiffer(Color32 a, Color32 b) =>
+            Math.Abs(a.r-b.r) >= PixelThreshold || Math.Abs(a.g-b.g) >= PixelThreshold || Math.Abs(a.b-b.b) >= PixelThreshold;
+
         internal static int CountChanged(Color32[] before, Color32[] after, Color32[] overlay = null)
             => TallyChanges(before, after, overlay, null, false, out _);
 
@@ -76,9 +80,7 @@ namespace AvatarWorkbench.Authoring
             int count = 0;
             for (int i = 0; i < before.Length; i++)
             {
-                var a = before[i]; var b = after[i];
-                bool changed = Math.Abs(a.r-b.r) >= PixelThreshold || Math.Abs(a.g-b.g) >= PixelThreshold ||
-                    Math.Abs(a.b-b.b) >= PixelThreshold;
+                bool changed = PixelsDiffer(before[i], after[i]);
                 if (changed)
                 {
                     count++;
@@ -141,6 +143,7 @@ namespace AvatarWorkbench.Authoring
         {
             InvalidateComparison(false);
             selectedRegion = normalizedTopLeft;
+            if (ReviewingReport) return CompareGarmentRegion(normalizedTopLeft, viewport);
             compareMessage = ComparisonUnavailable(normalizedTopLeft,viewport);
             if (compareMessage != null) return null;
             var dimensions = preview.PixelSize;
@@ -252,7 +255,7 @@ namespace AvatarWorkbench.Authoring
                 }
             }
             int control = GUIUtility.GetControlID(FocusType.Passive,viewport);
-            if (mode != 0 || !string.IsNullOrEmpty(error) || drawnPixels.x <= 0) return;
+            if ((mode != 0 && !CanCompareGarment) || !string.IsNullOrEmpty(error) || drawnPixels.x <= 0) return;
             var image = FitImage(viewport,drawnPixels.x,drawnPixels.y);
             if (image.width <= 0 || image.height <= 0) return;
             if (ev.type == EventType.MouseDown && ev.button == 0 && image.Contains(ev.mousePosition))
@@ -289,6 +292,7 @@ namespace AvatarWorkbench.Authoring
 
         void DrawComparisonPanel()
         {
+            if (ReviewingReport) { DrawGarmentComparisonPanel(); return; }
             if (mode != 0) return;
             if (selectedRegion.width <= 0 || selectedRegion.height <= 0)
                 EditorGUILayout.LabelField("在完整穿搭上拖框，圈出要核对的鞋面。",EditorStyles.miniLabel);

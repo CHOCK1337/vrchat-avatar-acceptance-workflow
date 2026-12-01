@@ -1,0 +1,120 @@
+
+using System;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace AvatarWorkbench.Authoring.Tests
+{
+    public sealed class AuthorGarmentReportReviewTests
+    {
+        string folder;
+        GameObject sceneAvatar;
+        Mesh garmentMesh, bodyMesh;
+        AuthorGarmentFitBuild.FitReport report;
+        AuthorGarmentFitBuild.PartReport row;
+
+        [SetUp]
+        public void CreateCandidate()
+        {
+            folder = "Assets/AWFitReport-" + Guid.NewGuid().ToString("N");
+            AuthorAssets.Folder(folder);
+            garmentMesh = NewMesh("Part");
+            bodyMesh = NewMesh("Body");
+            sceneAvatar = new GameObject("Avatar");
+            Part(sceneAvatar.transform, "Actual Body", bodyMesh);
+            var outfit = new GameObject("Actual Outfit").transform;
+            outfit.SetParent(sceneAvatar.transform, false);
+            Part(outfit, "Sleeve", garmentMesh);
+            report = new AuthorGarmentFitBuild.FitReport {
+                targetBody = "Actual Body", status = "NeedsReview", preview = folder + "/Preview.prefab"
+            };
+            row = new AuthorGarmentFitBuild.PartReport {
+                path = "Sleeve", meshAsset = AssetDatabase.GetAssetPath(garmentMesh), builtAfter = new long[] { 0, 2, 3, 2 }
+            };
+        }
+
+        [TearDown]
+        public void RemoveCandidate()
+        {
+            if (sceneAvatar) Object.DestroyImmediate(sceneAvatar);
+            AssetDatabase.DeleteAsset(folder);
+        }
+
+        Mesh NewMesh(string name)
+        {
+            var mesh = new Mesh { vertices = new[] { Vector3.zero, Vector3.up, Vector3.right }, triangles = new[] { 0, 1, 2 } };
+            AssetDatabase.CreateAsset(mesh, folder + "/" + name + ".asset");
+            return mesh;
+        }
+
+        static void Part(Transform parent, string label, Mesh mesh)
+        {
+            var child = new GameObject(label);
+            child.transform.SetParent(parent, false);
+            child.AddComponent<SkinnedMeshRenderer>().sharedMesh = mesh;
+        }
+
+        [Test]
+        public void LegacyReportBindsRecordedGeneratedMeshAndRefusesAnotherPreview()
+        {
+            report.version = 1;
+            var good = PrefabUtility.SaveAsPrefabAsset(sceneAvatar, report.preview);
+            var binding = AuthorGarmentFitReportReview.Resolve(good, report, row);
+            Assert.AreEqual("Actual Outfit", binding.outfit.name);
+            Assert.AreEqual(garmentMesh, binding.garment.sharedMesh);
+            Assert.AreEqual(bodyMesh, binding.body.sharedMesh);
+            AuthorAssets.Folder(folder + "/Other");
+            var unrelated = PrefabUtility.SaveAsPrefabAsset(sceneAvatar, folder + "/Other/Preview.prefab");
+            Assert.Throws<InvalidOperationException>(() => AuthorGarmentFitReportReview.Resolve(unrelated, report, row));
+        }
+
+        [Test]
+        public void PersistentReportFollowsMoveAndRejectsDuplicatePath()
+        {
+            var original = PrefabUtility.SaveAsPrefabAsset(sceneAvatar, report.preview);
+            report.previewId = AuthorAssets.ObjectId(original);
+            report.targetBodyMeshId = AuthorAssets.ObjectId(bodyMesh);
+            report.outfitPath = "Actual Outfit";
+            row.candidateMeshId = AuthorAssets.ObjectId(garmentMesh);
+            string moved = folder + "/Renamed.prefab";
+            Assert.IsEmpty(AssetDatabase.MoveAsset(report.preview, moved));
+            Assert.IsEmpty(AssetDatabase.MoveAsset(row.meshAsset, folder + "/RenamedPiece.asset"));
+            var restored = AssetDatabase.LoadAssetAtPath<GameObject>(moved);
+            Assert.AreEqual("Sleeve", AuthorGarmentFitReportReview.Resolve(restored, report, row).garment.name);
+            Part(sceneAvatar.transform.Find("Actual Outfit"), "Sleeve", NewMesh("Other"));
+            PrefabUtility.SaveAsPrefabAsset(sceneAvatar, moved);
+            Assert.Throws<InvalidOperationException>(() =>
+                AuthorGarmentFitReportReview.Resolve(AssetDatabase.LoadAssetAtPath<GameObject>(moved), report, row));
+        }
+    }
+
+    public sealed class AuthorGarmentReportComparisonTests
+    {
+        [Test]
+        public void GarmentOverlapIgnoresOpenGapAndFabricAlreadyVisible()
+        {
+            Color32 skin = new Color32(255, 200, 200, 255);
+            Color32 cloth = new Color32(90, 20, 30, 255);
+            Color32 background = new Color32(20, 15, 30, 255);
+            var mask = new Color32[3];
+            var counts = AuthorFootwearReview.TallyGarmentOverlap(new[] { skin, skin, cloth },
+                new[] { cloth, background, cloth }, new[] { background, background, background }, mask);
+            Assert.AreEqual(2, counts.bodyChanged);
+            Assert.AreEqual(1, counts.garmentOverlap);
+            Assert.Greater(mask[0].a, 0);
+            Assert.AreEqual(0, mask[1].a);
+            Assert.AreEqual(0, mask[2].a);
+        }
+
+        [Test]
+        public void VerifiedMenuRequiresUniqueFullRoute()
+        {
+            const string exact = "服装 › 绷带";
+            Assert.AreEqual(1, AuthorGarmentFitReportReview.MenuIndex(new[] { "原菜单 › 绷带", exact }, exact));
+            Assert.Throws<InvalidOperationException>(() => AuthorGarmentFitReportReview.MenuIndex(new[] { exact }, "绷带"));
+            Assert.Throws<InvalidOperationException>(() => AuthorGarmentFitReportReview.MenuIndex(new[] { exact, exact }, exact));
+        }
+    }
+}

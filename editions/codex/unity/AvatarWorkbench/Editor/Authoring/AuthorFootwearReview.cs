@@ -216,12 +216,13 @@ namespace AvatarWorkbench.Authoring
             InvalidateComparison(false);
             if (!copy) return;
             error = null;
-            if (mode != 0 && !roles.Contains(mode))
+            if (!ReviewingReport && mode != 0 && !roles.Contains(mode))
             {
                 error = mode == 1 ? "请先把对应部件标为「脚／袜」。" : "请先把对应部件标为「鞋靴」。";
                 return;
             }
-            for (int i = 0; i < parts.Length; i++) parts[i].enabled = Visible(enabledAtBuild[i], roles[i], mode);
+            for (int i = 0; i < parts.Length; i++)
+                parts[i].enabled = mode == 3 ? enabledAtBuild[i] && roles[i] != 0 : Visible(enabledAtBuild[i], roles[i], mode);
             for (int i = 0; i < feet.Length; i++)
                 feet[i].rotation = flex ? Quaternion.AngleAxis(-24f, copy.transform.right) * rest[i] : rest[i];
             if (!parts.Any(r=>r.enabled && r.gameObject.activeInHierarchy))
@@ -229,7 +230,7 @@ namespace AvatarWorkbench.Authoring
                 error = "这个显示组合没有可见部件。可以切换菜单，或重新选择鞋靴。";
                 return;
             }
-            if (feet.Length == 0)
+            if (!ReviewingReport && feet.Length == 0)
             {
                 var chosen = parts.Where((r,i) => roles[i] == 2).ToArray();
                 if (chosen.Length == 0) { error = "本体缺少足部骨骼映射。请在部件列表中指定鞋靴以确定机位。"; return; }
@@ -243,8 +244,8 @@ namespace AvatarWorkbench.Authoring
         void SetCamera()
         {
             if (surfaceMarker != null && surfaceMarker.WorldPoint != center) surfaceMarker = null;
-            float yaw = angle == 0 ? 0 : angle == 1 ? 58f : 22f;
-            float pitch = angle == 2 ? 56f : -7f;
+            float yaw = angle == 0 ? 0 : angle == 1 ? 58f : ReviewingReport ? (angle == 2 ? -58f : 180f) : 22f;
+            float pitch = !ReviewingReport && angle == 2 ? 56f : -7f;
             if (preview.Pivot != center || !Mathf.Approximately(preview.Distance,distance*zoom) || !Mathf.Approximately(preview.Yaw,yaw) || !Mathf.Approximately(preview.Pitch,pitch))
                 InvalidateComparison(true);
             preview.Pivot = center;
@@ -273,6 +274,22 @@ namespace AvatarWorkbench.Authoring
             // The review camera orbits its pivot. The selected segment midpoint is at screen centre.
             var mid = viewport.center;
             var color = new Color(1f, .43f, .08f);
+            var pixels = preview.PixelSize;
+            var image = FitImage(viewport, pixels.x, pixels.y);
+            var a = preview.Project(surfaceMarker.WorldStart);
+            var b = preview.Project(surfaceMarker.WorldEnd);
+            if (a.z > 0 && b.z > 0)
+            {
+                Vector3 Point(Vector3 p) => new Vector3(image.x + p.x * image.width, image.y + (1f - p.y) * image.height);
+                GUI.BeginGroup(viewport);
+                Handles.BeginGUI();
+                try
+                {
+                    var offset = (Vector3)viewport.position;
+                    using (new Handles.DrawingScope(color)) Handles.DrawAAPolyLine(3f, Point(a) - offset, Point(b) - offset);
+                }
+                finally { Handles.EndGUI(); GUI.EndGroup(); }
+            }
             EditorGUI.DrawRect(new Rect(mid.x - 7f, mid.y - 1f, 14f, 2f), color);
             EditorGUI.DrawRect(new Rect(mid.x - 1f, mid.y - 7f, 2f, 14f), color);
         }
@@ -287,7 +304,7 @@ namespace AvatarWorkbench.Authoring
                 return;
             }
             EditorGUILayout.LabelField("NDMF 原生蒙皮 · " + fxInfo, EditorStyles.miniLabel);
-            if (toggles.Length > 0)
+            if (!ReviewingReport && toggles.Length > 0)
             {
                 showMenu = EditorGUILayout.Foldout(showMenu, "试切换实际菜单", true);
                 if (showMenu)
@@ -297,22 +314,30 @@ namespace AvatarWorkbench.Authoring
                     if (index != selectedToggle || value != selectedValue) SampleToggle(index, index != selectedToggle ? 0 : value);
                 }
             }
+            if (ReviewingReport) DrawReportControls();
+            else
+            {
+                EditorGUI.BeginChangeCheck();
+                DrawTrialState();
+                mode = GUILayout.Toolbar(mode, Modes);
+                using (new EditorGUI.DisabledScope(feet.Length == 0)) flex = EditorGUILayout.ToggleLeft("双踝上弯 24°", flex);
+                if (EditorGUI.EndChangeCheck()) RefreshFrame();
+            }
             EditorGUI.BeginChangeCheck();
-            DrawTrialState();
-            mode = GUILayout.Toolbar(mode, Modes);
-            using (new EditorGUI.DisabledScope(feet.Length == 0)) flex = EditorGUILayout.ToggleLeft("双踝上弯 24°", flex);
-            if (EditorGUI.EndChangeCheck()) RefreshFrame();
-            EditorGUI.BeginChangeCheck();
-            angle = GUILayout.Toolbar(angle, Views);
+            angle = GUILayout.Toolbar(angle, ReviewingReport ? ReportViews : Views);
             zoom = EditorGUILayout.Slider("镜头距离", zoom, .45f, 2.5f);
             if (EditorGUI.EndChangeCheck()) SetCamera();
             if (!string.IsNullOrEmpty(error)) EditorGUILayout.HelpBox(error, MessageType.Info);
             var rect = GUILayoutUtility.GetRect(140, 200, GUILayout.ExpandWidth(true), GUILayout.Height(Mathf.Clamp(position.height * .43f, 110, 500)));
             DrawComparisonFrame(rect);
             DrawSurfaceMarker(rect);
-            if (GUILayout.Button("检查此预览的两层网格"))
-                OpenSurfaceReview();
+            if (GUILayout.Button(ReviewingReport ? "定位两层之间的交线" : "检查此预览的两层网格"))
+            {
+                if (ReviewingReport) OpenReportIntersection();
+                else OpenSurfaceReview();
+            }
             DrawComparisonPanel();
+            if (ReviewingReport) return;
             search = EditorGUILayout.TextField("筛选构建后的部件", search);
             scroll = EditorGUILayout.BeginScrollView(scroll);
             for (int i = 0; i < parts.Length; i++)
@@ -337,6 +362,7 @@ namespace AvatarWorkbench.Authoring
             if (requested == this) requested = null;
             waiting = null; expected = null; surfaceMarker = null;
             ForgetTrial();
+            ForgetReport();
             if (graph.IsValid()) graph.Destroy();
             toggles = Array.Empty<WorkbenchMenuControl>(); parameters = null; defaults = null;
             preview.Dispose();

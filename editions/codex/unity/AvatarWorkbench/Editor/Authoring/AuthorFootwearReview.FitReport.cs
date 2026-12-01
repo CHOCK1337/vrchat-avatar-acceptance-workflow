@@ -1,0 +1,104 @@
+
+using System;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+
+namespace AvatarWorkbench.Authoring
+{
+    internal sealed partial class AuthorFootwearReview
+    {
+        SkinnedMeshRenderer reportGarment, reportBody;
+        string reportPoseLabel;
+        AuthorSurfaceIntersectionWindow reportInspection;
+        bool ReviewingReport => reportGarment && reportBody;
+        static readonly string[] ReportModes = { "完整穿搭", "隐藏身体", "只看衣片", "只看这两层" };
+        static readonly string[] ReportViews = { "正面", "斜侧", "反向斜侧", "背面" };
+
+        internal static AuthorFootwearReview OpenFitReport(GameObject candidate, AuthorGarmentFitBuild.FitReport report,
+            AuthorGarmentFitBuild.PartReport part, int pose)
+        {
+            if (pose < 0 || pose >= AuthorFitBuiltReview.PoseNames.Length) throw new ArgumentOutOfRangeException(nameof(pose));
+            var binding = AuthorGarmentFitReportReview.Resolve(candidate, report, part);
+            var window = GetWindow<AuthorFootwearReview>("衣片复核");
+            window.Open(candidate, null, candidate.name + " › " + part.path);
+            if (!window.copy) throw new InvalidOperationException(window.error ?? "无法建立构建预览。");
+            try
+            {
+                string PathOf(Transform t) => AnimationUtility.CalculateTransformPath(t, candidate.transform);
+                window.reportGarment = AuthorGarmentFitReportReview.At(window.copy.transform, PathOf(binding.garment.transform));
+                window.reportBody = AuthorGarmentFitReportReview.At(window.copy.transform, PathOf(binding.body.transform));
+                var roots = AuthorReviewLocations.Find(window.copy.transform, PathOf(binding.outfit), out var match);
+                if (!window.ReviewingReport || match != ReviewLocationMatch.Exact ||
+                    !window.reportGarment.transform.IsChildOf(roots[0]) || window.reportBody.transform.IsChildOf(roots[0]))
+                    throw new InvalidOperationException("构建改变了衣片或身体的路径。可打开当前构建预览手动指定部件。");
+
+                string menu = "菜单默认";
+                if (report.builtMenuVerified)
+                {
+                    var owned = roots[0].GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                    int index = AuthorGarmentFitReportReview.MenuIndex(window.toggleNames ?? Array.Empty<string>(), report.menuLabel);
+                    window.SampleToggle(index, 1);
+                    if (owned.Any(Shown) || !Shown(window.reportBody))
+                        throw new InvalidOperationException("当前开关未能收起整件衣装并保持所选身体可见。请手动核对开关。");
+                    window.SampleToggle(index, 2);
+                    menu = report.menuLabel + " 已开启";
+                }
+                if (!Shown(window.reportGarment) || !Shown(window.reportBody))
+                    throw new InvalidOperationException("记录的菜单状态下有部件不可见。请从构建预览手动选择当前穿搭。");
+
+                var rig = window.copy.GetComponent<Animator>();
+                var authored = candidate.GetComponent<Animator>();
+                if (!rig || !authored || !rig.isHuman || !authored.isHuman)
+                    throw new InvalidOperationException("当前构建缺少报告姿势需要的人形骨架。可在候选中手动复核。");
+                AuthorFitBuiltReview.SetPose(rig, authored, pose);
+                window.rest = window.feet.Select(f => f.rotation).ToArray();
+                window.roles[Array.IndexOf(window.parts, window.reportBody)] = 1;
+                window.roles[Array.IndexOf(window.parts, window.reportGarment)] = 2;
+                window.reportPoseLabel = $"{AuthorFitBuiltReview.PoseNames[pose]} · {menu} · 报告记录 {part.builtAfter[pose]} 对交面";
+                window.FrameMotionSurface(window.reportGarment.bounds);
+                window.RefreshFrame();
+                window.Show();
+                window.OpenReportIntersection();
+                return window;
+            }
+            catch { window.Clear(); throw; }
+        }
+
+        void OpenReportIntersection()
+        {
+            if (mode != 0 && mode != 3) { mode = 0; RefreshFrame(); }
+            reportInspection = AuthorSurfaceIntersectionWindow.OpenPreview(copy, parts, FocusIntersection);
+            reportInspection.ShapeLinks = shapeLinks;
+            reportInspection.FrameMotionSurface = FrameMotionSurface;
+            reportInspection.BeginFocused(reportGarment, reportBody);
+        }
+
+        void ForgetReport()
+        {
+            if (reportInspection) reportInspection.ReleasePreview(copy);
+            reportInspection = null;
+            reportGarment = reportBody = null;
+            reportPoseLabel = null;
+        }
+
+        void DrawReportControls()
+        {
+            EditorGUILayout.LabelField(reportPoseLabel, EditorStyles.wordWrappedLabel);
+            int next = GUILayout.Toolbar(mode, ReportModes);
+            if (next != mode)
+            {
+                var marker = surfaceMarker;
+                mode = next;
+                RefreshFrame();
+                if (CanCompareGarment) surfaceMarker = marker;
+            }
+            if (GUILayout.Button("查看整块衣片"))
+            {
+                if (reportInspection && reportInspection.TryMeasuredBounds(copy, reportGarment, reportBody, out var bounds))
+                    FrameMotionSurface(bounds);
+                else FrameMotionSurface(reportGarment.bounds);
+            }
+        }
+    }
+}

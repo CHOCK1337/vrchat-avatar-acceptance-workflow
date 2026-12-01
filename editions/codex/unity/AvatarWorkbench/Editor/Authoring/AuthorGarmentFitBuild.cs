@@ -17,7 +17,8 @@ namespace AvatarWorkbench.Authoring
         [Serializable]
         internal sealed class FitReport
         {
-            public int version = 1;
+            public int version = 2;
+            public string previewId, outfitPath, targetBodyMeshId;
             public string status, sourceAvatar, targetAvatar, garment, sourceBody, targetBody, preview;
             public string sourceAvatarId, targetAvatarId, garmentId;
             public string menuMode, menuLabel;
@@ -33,7 +34,7 @@ namespace AvatarWorkbench.Authoring
         [Serializable]
         internal sealed class PartReport
         {
-            public string path, sourceMesh, meshAsset, summary;
+            public string path, sourceMesh, meshAsset, candidateMeshId, summary;
             public long before = -1, after = -1;
             public long[] builtBefore, builtAfter;
             public bool builtCorrection;
@@ -178,6 +179,8 @@ namespace AvatarWorkbench.Authoring
                 var dstBody = BodyCopy(target, dst, targetBody);
                 var outfit = (GameObject)PrefabUtility.InstantiatePrefab(garment, dst.transform);
                 Unpack(outfit);
+                report.outfitPath = PathOf(outfit.transform, dst);
+                report.targetBodyMeshId = dstBody ? AuthorAssets.ObjectId(dstBody.sharedMesh) : "";
                 if (dst.transform.Cast<Transform>().Count(c => c.name == outfit.name) > 1)
                 {
                     if (!manual) throw new InvalidOperationException("目标已有同名衣装根节点 " + outfit.name + "。请创建手动副本，核对重复衣装和菜单路径。");
@@ -213,9 +216,11 @@ namespace AvatarWorkbench.Authoring
                     if (AssetDatabase.LoadAssetAtPath<Mesh>(path) != meshes[i])
                         throw new IOException("无法保存候选衣片网格：" + report.parts[i].path);
                     report.parts[i].meshAsset = path;
+                    report.parts[i].candidateMeshId = AuthorAssets.ObjectId(meshes[i]);
                 }
                 report.preview = folder + "/Preview.prefab";
                 AuthorBridge.Save(dst, report.preview);
+                report.previewId = AuthorAssets.ObjectId(AssetDatabase.LoadAssetAtPath<GameObject>(report.preview));
                 string reportPath = folder + "/" + ReportName;
                 File.WriteAllText(reportPath, JsonUtility.ToJson(report, true));
                 AssetDatabase.ImportAsset(reportPath, ImportAssetOptions.ForceSynchronousImport);

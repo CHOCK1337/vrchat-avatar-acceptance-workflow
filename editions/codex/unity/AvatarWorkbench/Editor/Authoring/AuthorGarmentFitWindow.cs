@@ -13,6 +13,7 @@ namespace AvatarWorkbench.Authoring
         [SerializeField] SkinnedMeshRenderer sourceBody, targetBody;
         [SerializeField] DefaultAsset outputFolder;
         [SerializeField] string message;
+        string reportMessage;
         GameObject sourceListOwner, targetListOwner;
         SkinnedMeshRenderer[] sourceParts, targetParts;
         AuthorGarmentFitBuild.FitReport report;
@@ -51,7 +52,11 @@ namespace AvatarWorkbench.Authoring
             if (EditorGUI.EndChangeCheck()) LoadReport();
             if (saved)
             {
-                if (report == null) EditorGUILayout.HelpBox("所选预览同目录须有生成时的 FitReport.json。", MessageType.Warning);
+                if (report == null)
+                {
+                    EditorGUILayout.HelpBox(reportMessage ?? "所选预览同目录须有生成时的 FitReport.json。", MessageType.Warning);
+                    if (GUILayout.Button("手动打开所选 Prefab")) PrefabStageUtility.OpenPrefab(AssetDatabase.GetAssetPath(saved));
+                }
                 else ShowReport();
             }
             EditorGUILayout.EndScrollView();
@@ -98,13 +103,31 @@ namespace AvatarWorkbench.Authoring
         void LoadReport()
         {
             report = null;
+            reportMessage = null;
             if (!saved) return;
             string path = AssetDatabase.GetAssetPath(saved);
             if (string.IsNullOrEmpty(path)) return;
             var text = AssetDatabase.LoadAssetAtPath<TextAsset>(Path.GetDirectoryName(path).Replace('\\', '/') + "/" + AuthorGarmentFitBuild.ReportName);
             if (!text) return;
-            var parsed = JsonUtility.FromJson<AuthorGarmentFitBuild.FitReport>(text.text);
-            if (parsed != null && !string.IsNullOrEmpty(parsed.preview) && Path.GetFileName(parsed.preview) == Path.GetFileName(path)) report = parsed;
+            try
+            {
+                var parsed = JsonUtility.FromJson<AuthorGarmentFitBuild.FitReport>(text.text);
+                if (AuthorGarmentFitReportReview.Matches(saved, parsed) && parsed.parts != null && parsed.parts.All(p => p != null) && parsed.notes != null)
+                    report = parsed;
+                else reportMessage = "当前报告与候选身份不匹配。请选择报告对应的 Prefab，或手动打开候选。";
+            }
+            catch (ArgumentException)
+            {
+                reportMessage = "无法读取这份适配报告，可直接手动打开候选。";
+            }
+        }
+
+        internal AuthorFootwearReview OpenReportPose(int partIndex, int pose)
+        {
+            LoadReport();
+            if (report == null || partIndex < 0 || partIndex >= report.parts.Count)
+                throw new InvalidOperationException(reportMessage ?? "该候选缺少对应衣片记录。");
+            return AuthorFootwearReview.OpenFitReport(saved, report, report.parts[partIndex], pose);
         }
 
         void ShowReport()
@@ -119,14 +142,23 @@ namespace AvatarWorkbench.Authoring
             if (GUILayout.Button("调整闭合鞋头")) AuthorToeCoverageVariantWindow.Open(saved);
             if (!string.IsNullOrWhiteSpace(report.menuLabel)) EditorGUILayout.LabelField("整衣开关",
                 report.menuLabel + (report.builtMenuVerified ? "（构建后已验证）" : "（待验证）"));
+            if (!string.IsNullOrEmpty(reportMessage)) EditorGUILayout.HelpBox(reportMessage, MessageType.Warning);
             details = EditorGUILayout.Foldout(details, "查看逐衣片结果和装配说明", true);
             if (!details) return;
-            foreach (var part in report.parts)
+            for (int index = 0; index < report.parts.Count; index++)
             {
+                var part = report.parts[index];
                 EditorGUILayout.LabelField(string.IsNullOrEmpty(part.path) ? "（衣装根节点）" : part.path, EditorStyles.boldLabel);
                 EditorGUILayout.LabelField(part.summary, EditorStyles.wordWrappedLabel);
-                if (part.builtAfter != null && part.builtAfter.Length > 0)
-                    EditorGUILayout.LabelField("构建后各姿势交面：" + string.Join("、", part.builtAfter), EditorStyles.wordWrappedLabel);
+                if (!AuthorGarmentFitReportReview.CanOpen(report, part)) continue;
+                using (new EditorGUILayout.HorizontalScope())
+                    for (int pose = 0; pose < AuthorFitBuiltReview.PoseNames.Length; pose++)
+                        if (GUILayout.Button($"{AuthorFitBuiltReview.PoseNames[pose]} · {part.builtAfter[pose]}"))
+                        {
+                            try { OpenReportPose(index, pose); }
+                            catch (InvalidOperationException ex) { reportMessage = ex.GetBaseException().Message; }
+                            GUIUtility.ExitGUI();
+                        }
             }
             foreach (var note in report.notes) EditorGUILayout.LabelField(note, EditorStyles.wordWrappedLabel);
         }

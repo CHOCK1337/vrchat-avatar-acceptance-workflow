@@ -21,7 +21,7 @@ namespace AvatarWorkbench.Authoring
         string message, capturedAt;
         PoseStamp leftPose, rightPose;
         double nextPoseCheck;
-        bool poseChanged;
+        bool poseChanged, focusFirst;
 
         // Ordinary matrices retain Unity's pose tolerance. Animated cut bones can contain
         // stable NaNs, which Unity's matrix equality otherwise reports as a change every tick.
@@ -113,6 +113,11 @@ namespace AvatarWorkbench.Authoring
             return window;
         }
 
+        internal void ReleasePreview(GameObject root)
+        {
+            if (root && root == previewRoot) UseScene();
+        }
+
         void UseScene()
         {
             Clear();
@@ -134,7 +139,7 @@ namespace AvatarWorkbench.Authoring
             leftPose = rightPose = null;
             result = null;
             message = null;
-            poseChanged = false;
+            poseChanged = focusFirst = false;
             index = 0;
             SceneView.RepaintAll();
         }
@@ -180,6 +185,12 @@ namespace AvatarWorkbench.Authoring
             Repaint();
         }
 
+        internal void BeginFocused(Renderer garment, Renderer body)
+        {
+            Begin(garment, -1, body, -1);
+            focusFirst = pending != null;
+        }
+
         void Update()
         {
             if (motion != null) { UpdateMotion(); return; }
@@ -189,7 +200,17 @@ namespace AvatarWorkbench.Authoring
                 pending = null;
                 cancel.Dispose(); cancel = null;
                 if (finished.IsFaulted) message = finished.Exception.GetBaseException().Message;
-                else if (!finished.IsCanceled) result = finished.Result;
+                else if (!finished.IsCanceled)
+                {
+                    result = finished.Result;
+                    if (focusFirst && result.Samples.Count != 0)
+                    {
+                        int best = Enumerable.Range(0, result.Samples.Count).OrderByDescending(i =>
+                            (result.Samples[i].WorldEnd - result.Samples[i].WorldStart).sqrMagnitude).First();
+                        FocusSample(best);
+                    }
+                }
+                focusFirst = false;
                 Repaint();
                 SceneView.RepaintAll();
             }
@@ -215,6 +236,15 @@ namespace AvatarWorkbench.Authoring
                 }
                 finally { Handles.zTest = oldDepth; }
             }
+        }
+
+        internal bool TryMeasuredBounds(GameObject root, Renderer garment, Renderer body, out Bounds bounds)
+        {
+            bounds = default;
+            if (previewRoot != root || first != garment || second != body || result == null || poseChanged ||
+                firstSlot != -1 || secondSlot != -1 || !leftPose.Current() || !rightPose.Current()) return false;
+            bounds = result.FirstWorldBounds;
+            return bounds.size.sqrMagnitude > 0;
         }
 
         internal bool FocusSample(int sampleIndex)
