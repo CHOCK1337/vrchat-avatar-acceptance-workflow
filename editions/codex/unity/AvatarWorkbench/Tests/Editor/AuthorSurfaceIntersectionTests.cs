@@ -131,6 +131,46 @@ namespace AvatarWorkbench.Authoring.Tests
             CollectionAssert.AreEqual(indices, mesh.triangles);
         }
 
+        [Test] public void PreparedCountsMatchAFullScanAndStopAtTheRejectionLimit()
+        {
+            var centers = new List<Vector3>();
+            for (int i = 0; i < 75; i++) centers.Add(Vector3.right * (i * .002f));
+            var garment = DisconnectedTriangles(Flat, centers);
+            var body = DisconnectedTriangles(Cross, centers);
+            var farLayer = Part(Flat);
+            farLayer.transform.position = new Vector3(0f, 0f, 4f);
+            root.transform.SetPositionAndRotation(new Vector3(18f, 11f, -31f), Quaternion.Euler(18, 34, 61));
+            root.transform.localScale = new Vector3(-2, .4f, 3);
+            var frame = new AuthorSurfaceIntersection.CountFrame(garment, body, farLayer);
+            var sample = frame.CaptureMoving();
+            var full = AuthorSurfaceIntersection.Check(garment, -1, body, -1);
+            Assert.That(full.CrossingPairs, Is.EqualTo(75));
+            Assert.That(sample(0, long.MaxValue), Is.EqualTo(full.CrossingPairs));
+            Assert.That(sample(0, 7), Is.EqualTo(7));
+            Assert.That(sample(0, 0), Is.Zero);
+            Assert.That(sample(1, long.MaxValue), Is.Zero);
+
+            var mesh = garment.GetComponent<MeshFilter>().sharedMesh;
+            var moved = mesh.vertices;
+            for (int i = 0; i < moved.Length; i++) moved[i] += Vector3.right * 2;
+            mesh.vertices = moved;
+            Assert.That(frame.CaptureMoving()(0, long.MaxValue), Is.Zero);
+            Assert.That(sample(0, long.MaxValue), Is.EqualTo(75), "a captured proposal is immutable");
+        }
+
+        [Test] public void PreparedCountsCaptureEachPoseAgainWhenTheOtherLayerMoves()
+        {
+            var garment = Part(Flat);
+            var body = Part(Cross);
+            var first = new AuthorSurfaceIntersection.CountFrame(garment, body);
+            body.transform.localPosition = Vector3.right * 3f;
+            var second = new AuthorSurfaceIntersection.CountFrame(garment, body);
+            Assert.That(first.CaptureMoving()(0, long.MaxValue), Is.EqualTo(1));
+            Assert.That(second.CaptureMoving()(0, long.MaxValue), Is.Zero);
+            garment.transform.localPosition = Vector3.up;
+            Assert.Throws<InvalidOperationException>(() => second.CaptureMoving());
+        }
+
         [Test] public void AtSampleLimitEveryCrossingKeepsItsOriginalOrder()
         {
             var centers = new List<Vector3>();

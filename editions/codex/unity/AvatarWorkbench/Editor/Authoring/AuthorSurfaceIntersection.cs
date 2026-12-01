@@ -9,7 +9,7 @@ using Object = UnityEngine.Object;
 
 namespace AvatarWorkbench.Authoring
 {
-    internal static class AuthorSurfaceIntersection
+    internal static partial class AuthorSurfaceIntersection
     {
         // In world-space metres. Shared edges and coplanar surfaces are not transverse crossings.
         const float Epsilon = .000001f;
@@ -514,22 +514,33 @@ namespace AvatarWorkbench.Authoring
             return true;
         }
 
-        static void Visit(Node node, Face a, Face[] faces, int[] order, SampleGrid samples, CancellationToken token)
+        static long Visit(Node node, Face a, Face[] faces, int[] order, SampleGrid samples, CancellationToken token,
+            long limit = long.MaxValue)
         {
             token.ThrowIfCancellationRequested();
-            if (!Overlap(a.Low, a.High, node.Low, node.High)) return;
+            if (!Overlap(a.Low, a.High, node.Low, node.High)) return 0;
             if (node.Left != null)
             {
-                Visit(node.Left, a, faces, order, samples, token);
-                Visit(node.Right, a, faces, order, samples, token);
-                return;
+                long left = Visit(node.Left, a, faces, order, samples, token, limit);
+                return left >= limit ? left : left + Visit(node.Right, a, faces, order, samples, token, limit - left);
             }
+            long hits = 0;
             for (int i = node.Start; i < node.Start + node.Count; i++)
             {
                 var b = faces[order[i]];
                 if (!Overlap(a.Low, a.High, b.Low, b.High) || !Crossing(a, b, out var start, out var end)) continue;
-                samples.Record(a, b, start, end);
+                samples?.Record(a, b, start, end);
+                if (++hits == limit) break;
             }
+            return hits;
+        }
+
+        static Node IndexFaces(Face[] faces, CancellationToken token, out int[] order)
+        {
+            order = new int[faces.Length];
+            for (int i = 0; i < order.Length; i++) order[i] = i;
+            var axes = new[] { new AxisComparer(faces, 0), new AxisComparer(faces, 1), new AxisComparer(faces, 2) };
+            return Build(faces, order, axes, 0, faces.Length, token);
         }
 
         static Result Scan(Surface first, Surface second, CancellationToken token)
@@ -570,10 +581,7 @@ namespace AvatarWorkbench.Authoring
             result.SecondWorldBounds.SetMinMax(origin + otherLow, origin + otherHigh);
             if (kept == 0) return result;
             if (kept != b.Length) Array.Resize(ref b, kept);
-            var order = new int[b.Length];
-            for (int i = 0; i < order.Length; i++) order[i] = i;
-            var axes = new[] { new AxisComparer(b, 0), new AxisComparer(b, 1), new AxisComparer(b, 2) };
-            var tree = Build(b, order, axes, 0, b.Length, token);
+            var tree = IndexFaces(b, token, out var order);
             var samples = new SampleGrid(result, Vector3.Max(low, tree.Low), Vector3.Min(high, tree.High), origin);
             foreach (var face in a) Visit(tree, face, b, order, samples, token);
             samples.Finish();

@@ -79,18 +79,25 @@ namespace AvatarWorkbench.Authoring
             var rawWeights = ShapeWeights(raw);
             var builtWeights = ShapeWeights(built);
             var snapshot = AuthorMeshFold.Capture(source);
+            var opponents = new Renderer[] { builtBody }.Concat(layers).ToArray();
+            var frames = new AuthorSurfaceIntersection.CountFrame[baseline.Length];
             var layerCounts = new long[baseline.Length, layers.Length];
             for (int i = 0; i < baseline.Length; i++)
             {
                 checkpoint?.Invoke();
                 pose(i);
-                for (int j = 0; j < layers.Length; j++) layerCounts[i, j] = Crossings(built, layers[j]);
+                frames[i] = new AuthorSurfaceIntersection.CountFrame(built, opponents);
+                if (layers.Length == 0) continue;
+                var count = frames[i].CaptureMoving();
+                for (int j = 0; j < layers.Length; j++) layerCounts[i, j] = count(j + 1, long.MaxValue);
             }
-            var rawBaseline = AuthorFitClearance.MeasureAuthoredPoses(rig, raw, body);
+            var rawPoses = AuthorFitClearance.PrepareAuthored(rig, raw, body);
+            var rawBaseline = rawPoses.Measure();
             var rawProbe = Object.Instantiate(source);
             var builtProbe = Object.Instantiate(processed);
             var adjustments = new Adjustment[segments.Length];
             var current = baseline;
+            var capturedTrials = new Func<int, long, long>[baseline.Length];
             try
             {
                 built.sharedMesh = builtProbe;
@@ -105,18 +112,19 @@ namespace AvatarWorkbench.Authoring
                         adjustments[i] = option;
                         Apply(processed, builtProbe, segments, owners, adjustments, false);
                         RestoreWeights(built, builtWeights);
-                        var counts = MeasureImprovement(floor, current.Sum(), p =>
+                        var counts = MeasureImprovement(floor, current.Sum(), (p, limit) =>
                         {
                             pose(p);
-                            return Crossings(built, builtBody);
+                            capturedTrials[p] = frames[p].CaptureMoving();
+                            return capturedTrials[p](0, limit);
                         });
                         if (counts == null) return false;
                         for (int p = 0; p < counts.Length; p++)
-                        {
-                            pose(p);
                             for (int j = 0; j < layers.Length; j++)
-                                if (Crossings(built, layers[j]) > layerCounts[p, j]) return true;
-                        }
+                            {
+                                long rejectAt = layerCounts[p, j] + 1;
+                                if (capturedTrials[p](j + 1, rejectAt) >= rejectAt) return true;
+                            }
                         Apply(source, rawProbe, segments, owners, adjustments, false);
                         var fold = AuthorMeshFold.Compare(snapshot, rawProbe);
                         if (fold.Collapsed + fold.Turned != 0) return false;
@@ -125,7 +133,7 @@ namespace AvatarWorkbench.Authoring
                         try
                         {
                             RestoreWeights(raw, rawWeights);
-                            authored = AuthorFitClearance.MeasureAuthoredPoses(rig, raw, body);
+                            authored = rawPoses.Measure();
                         }
                         finally
                         {
@@ -170,18 +178,16 @@ namespace AvatarWorkbench.Authoring
             }
         }
 
-        static long Crossings(Renderer first, Renderer second)
-            => AuthorSurfaceIntersection.Check(first, -1, second, -1).CrossingPairs;
-
-        internal static long[] MeasureImprovement(long[] floor, long best, Func<int, long> measure)
+        internal static long[] MeasureImprovement(long[] floor, long best, Func<int, long, long> measure)
         {
             var counts = new long[floor.Length];
             long total = 0;
             for (int i = 0; i < counts.Length; i++)
             {
-                var count = measure(i);
+                long rejectAt = Math.Min(floor[i], best - total - 1) + 1;
+                long count = measure(i, rejectAt);
+                if (count >= rejectAt) return null;
                 total += count;
-                if (count > floor[i] || total >= best) return null;
                 counts[i] = count;
             }
             return counts;

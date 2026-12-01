@@ -40,7 +40,8 @@ namespace AvatarWorkbench.Authoring
 
             try
             {
-                report.Before = report.After = Measure(poses, garmentPart, targetBody, checkpoint);
+                var fixedPoses = new PosedCounts(poses, garmentPart, targetBody, checkpoint);
+                report.Before = report.After = fixedPoses.Measure(checkpoint).Sum();
                 for (var pass = 0; pass < 5 && report.After > 0; pass++)
                 {
                     var directions = new Vector3[current.Length];
@@ -54,7 +55,7 @@ namespace AvatarWorkbench.Authoring
                         var trial = chart.Propose(current, field, step, before.Positions, faces);
                         mesh.vertices = trial;
                         if (!Safe(before, mesh, trial, faces)) continue;
-                        var hits = Measure(poses, garmentPart, targetBody, checkpoint);
+                        var hits = fixedPoses.Measure(checkpoint).Sum();
                         if (hits >= report.After) continue;
                         report.After = hits;
                         report.Steps++;
@@ -90,11 +91,36 @@ namespace AvatarWorkbench.Authoring
         internal static long MeasureAuthored(Animator target, SkinnedMeshRenderer garment, SkinnedMeshRenderer body)
             => Measure(new Poses(target).Each, garment, body, null);
 
-        internal static long[] MeasureAuthoredPoses(Animator target, SkinnedMeshRenderer garment, SkinnedMeshRenderer body)
+        internal static PosedCounts PrepareAuthored(Animator target, SkinnedMeshRenderer garment, SkinnedMeshRenderer body)
+            => new PosedCounts(new Poses(target).Each, garment, body, null);
+
+        internal sealed class PosedCounts
         {
-            var counts = new List<long>();
-            new Poses(target).Each(() => counts.Add(AuthorSurfaceIntersection.Check(garment, -1, body, -1).CrossingPairs));
-            return counts.ToArray();
+            readonly Action<Action> poses;
+            readonly List<AuthorSurfaceIntersection.CountFrame> frames = new List<AuthorSurfaceIntersection.CountFrame>();
+
+            internal PosedCounts(Action<Action> poses, Renderer garment, Renderer body, Action checkpoint)
+            {
+                this.poses = poses;
+                poses(() =>
+                {
+                    checkpoint?.Invoke();
+                    frames.Add(new AuthorSurfaceIntersection.CountFrame(garment, body));
+                });
+            }
+
+            internal long[] Measure(Action checkpoint = null)
+            {
+                var counts = new long[frames.Count];
+                int i = 0;
+                poses(() =>
+                {
+                    checkpoint?.Invoke();
+                    counts[i] = frames[i].CaptureMoving()(0, long.MaxValue);
+                    i++;
+                });
+                return counts;
+            }
         }
 
         internal static bool Safe(AuthorMeshFold.Snapshot baseline, Mesh mesh, Vector3[] trial, int[] faces)

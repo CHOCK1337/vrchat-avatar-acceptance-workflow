@@ -71,11 +71,16 @@ namespace AvatarWorkbench.Authoring.Tests
             var before = new long[] { 15, 7, 10 };
             var worse = new long[] { 8, 8, 9 };
             var better = new long[] { 14, 7, 6 };
-            Assert.IsNull(AuthorFitLimbClearance.MeasureImprovement(before, 32, i => worse[i]));
-            CollectionAssert.AreEqual(better, AuthorFitLimbClearance.MeasureImprovement(before, 32, i => better[i]));
-            Assert.IsNull(AuthorFitLimbClearance.MeasureImprovement(before, 27, i => better[i]));
+            Assert.IsNull(AuthorFitLimbClearance.MeasureImprovement(before, 32, (i, limit) => System.Math.Min(worse[i], limit)));
+            CollectionAssert.AreEqual(better, AuthorFitLimbClearance.MeasureImprovement(before, 32, (i, limit) => System.Math.Min(better[i], limit)));
+            Assert.IsNull(AuthorFitLimbClearance.MeasureImprovement(before, 27, (i, limit) => System.Math.Min(better[i], limit)));
             int poses = 0;
-            Assert.IsNull(AuthorFitLimbClearance.MeasureImprovement(before, 32, i => { poses++; return 16; }));
+            Assert.IsNull(AuthorFitLimbClearance.MeasureImprovement(before, 32, (i, limit) =>
+            {
+                poses++;
+                Assert.AreEqual(16, limit);
+                return limit;
+            }));
             Assert.AreEqual(1, poses);
         }
     }
