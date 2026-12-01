@@ -17,6 +17,8 @@ Read [codex-execution.md](references/codex-execution.md) at task start/resume. U
 Establish one visible working increment on a new preview/control path before expanding a batch. Verify actual garment meshes and source/processed/displayed candidate identity, restore only the body-hide values affected by the edit, and exercise real menu controls. Select the exact project/binding and preserve the latest effective requirements. For changed MA exclusive groups use the bounded probe, then check the actual controls and normal default view. Tool success and addressed feedback are not visual acceptance.
 
 ## Routine route
+
+For cross-body clothing, choose the fitting method and verify garment binding, motion and menu targets with [跨本体衣装适配](references/cross-body-fit.md).
 For workbench preview/menu validation, use [the verified preview entry](references/preview-api.md). Keep your consumer lease active but **idle** throughout temporary preview, settling and image capture; **busy** is for persistent Avatar edits and blocks preview controls/animation. Check both nested executionSuccess and the entry's ok/error; use exact candidate identity and inspect the returned original PNG. Do not probe private APIs or clear logs repeatedly.
 
 1. Identify selected resources and their actual dependencies, not the whole project. For batches, preflight all selected resources, then install serially into one candidate. Keep the author's usable control source/menu. Read [routes.md](references/routes.md) only for the relevant operation.
