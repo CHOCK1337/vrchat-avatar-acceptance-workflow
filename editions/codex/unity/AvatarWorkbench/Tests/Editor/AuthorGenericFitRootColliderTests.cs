@@ -6,6 +6,33 @@ namespace AvatarWorkbench.Authoring.Tests
     public sealed class AuthorGenericFitRootColliderTests
     {
         [Test]
+        public void AcceptsAColliderAtTheOnlyMappedSkeletonContainer()
+        {
+            var garment = new GameObject("Candidate");
+            try
+            {
+                Transform Child(Transform parent)
+                {
+                    var child = new GameObject("Node").transform;
+                    child.SetParent(parent, false);
+                    return child;
+                }
+                var armature = Child(garment.transform);
+                var hips = Child(armature);
+                var other = Child(garment.transform);
+                armature.localScale = Vector3.one * .01f;
+                var original = armature.localToWorldMatrix;
+                Assert.That(AuthorGenericFit.Plan.IsRigidSkeletonAncestor(garment.transform, armature, new[] { hips }), Is.True);
+                Assert.That(AuthorGenericFit.Plan.IsRigidSkeletonAncestor(garment.transform, other, new[] { hips }), Is.False);
+                Assert.That(AuthorGenericFit.Plan.IsRigidSkeletonAncestor(garment.transform, hips, new[] { hips }), Is.False);
+                Assert.That(AuthorGenericFit.Plan.IsRigidSkeletonAncestor(garment.transform, garment.transform, new[] { hips }), Is.False);
+                Assert.That(AuthorGenericFit.Plan.IsRigidSkeletonAncestor(garment.transform, armature, new[] { hips, Child(other) }), Is.False);
+                Assert.That(armature.localToWorldMatrix, Is.EqualTo(original));
+            }
+            finally { Object.DestroyImmediate(garment); }
+        }
+
+        [Test]
         public void AcceptsOnlyALeafAtTheVerifiedSkeletonRootWithoutChangingItsPose()
         {
             var garment=new GameObject("Candidate");

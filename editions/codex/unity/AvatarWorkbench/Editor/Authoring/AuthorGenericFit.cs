@@ -231,16 +231,16 @@ namespace AvatarWorkbench.Authoring
                 extraPoses[node] = binding.Map;
             }
 
-            // A rigid helper outside all skin chains can be relative to the outfit's skeleton container.
-            // Only accept a direct leaf of the garment root or of the single identified hips' structural ancestors.
+            // A collider can be relative to the stationary outfit skeleton container itself
+            // or to a leaf attached beside it. Neither case should drive a mapped joint.
             internal bool IsRigidRootHelper(Transform node)
             {
-                if (!node || !node.IsChildOf(Garment) || node == Garment || node.childCount != 0 ||
+                if (!node || !node.IsChildOf(Garment) || node == Garment ||
                     bindings.ContainsKey(node) || SourceBone(node)) return false;
                 var hips = Target.Human[HumanBodyBones.Hips];
                 var mapped = bindings.Where(p => p.Key.IsChildOf(Garment) && p.Value.Bone == hips)
                     .Select(p => p.Key).ToArray();
-                if (!IsRigidRootSibling(Garment,node,mapped)) return false;
+                if (!IsRigidRootSibling(Garment,node,mapped) && !IsRigidSkeletonAncestor(Garment,node,mapped)) return false;
                 for (var p=node;p && p!=Garment.parent;p=p.parent)
                 {
                     if (anchors.ContainsKey(p) || extraPoses.ContainsKey(p)) return false;
@@ -256,6 +256,10 @@ namespace AvatarWorkbench.Authoring
                     hips.Length!=1 || !hips[0] || !hips[0].IsChildOf(garment)) return false;
                 return node!=hips[0] && (node.parent==garment || node.parent!=hips[0] && hips[0].IsChildOf(node.parent));
             }
+
+            internal static bool IsRigidSkeletonAncestor(Transform garment, Transform node, Transform[] hips)
+                => garment && node && node != garment && node.IsChildOf(garment) &&
+                   hips.Length == 1 && hips[0] && node != hips[0] && hips[0].IsChildOf(node);
         }
 
         internal struct Binding
