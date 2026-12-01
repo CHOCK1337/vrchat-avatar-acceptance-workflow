@@ -159,6 +159,8 @@ namespace AvatarWorkbench.Authoring
             }
 
             report.notes.Add("构建后检查 FX、站立、抬臂、屈膝。每个姿势先同步单源、全权重、全轴的 Unity 父约束，再测交面。动骨和 VRChat 约束请单独复核。");
+            var clothingLayers = AuthorFitLayerClearance.VisibleLayers(builtOutfit);
+            var authoredLayers = AuthorFitLayerClearance.VisibleLayers(outfit.transform);
             foreach (var row in report.parts)
             {
                 var raw = AuthorGarmentFitReportReview.At(outfit.transform, row.path);
@@ -170,8 +172,7 @@ namespace AvatarWorkbench.Authoring
                     continue;
                 }
                 row.builtBefore = row.builtAfter = Counts(part);
-                var layers = builtOutfit.GetComponentsInChildren<Renderer>(true)
-                    .Where(r => r != part && Visible(r) && AuthorSurfaceIntersection.MeshOf(r)).ToArray();
+                var layers = clothingLayers.Where(r => r != part).ToArray();
                 bool poseReliable = !bodyNeedsReview && !parents.HasUnsampledParentFor(part) && !authoredParents.HasUnsampledParentFor(raw);
                 if (!poseReliable)
                 {
@@ -189,8 +190,10 @@ namespace AvatarWorkbench.Authoring
                     {
                         part.sharedMesh = trial;
                         Pose(0);
-                        AuthorFitClearance.Repair(rig, part, builtBody, () => progress?.Invoke("修正实际姿势 " + part.name, .935f), EveryPose);
-                        var next = Counts(part);
+                        Action checkpoint = () => progress?.Invoke("修正实际姿势与相邻衣层 " + part.name, .935f);
+                        var repair = AuthorFitClearance.Repair(rig, part, builtBody, checkpoint, EveryPose, layers: layers);
+                        if (repair.Steps == 0 && repair.LayerSummary != null) row.summary += " 构建后" + repair.LayerSummary.TrimStart();
+                        var next = repair.Steps == 0 ? row.builtBefore : Counts(part);
                         var points = trial.vertices;
                         var candidate = raw.sharedMesh;
                         var faces = row.correctionBaseline.Indices.SelectMany(slot => slot).ToArray();
@@ -204,6 +207,12 @@ namespace AvatarWorkbench.Authoring
                             {
                                 var neutralHits = AuthorFitClearance.MeasureAuthored(authored, raw, body);
                                 accepted = neutralHits <= row.after && AuthorFitClearance.Safe(row.correctionBaseline, candidate, points, faces);
+                                if (accepted && !AuthorFitClearance.PreservesAuthoredLayers(authored, raw, body,
+                                    authoredLayers.Where(r => r != raw).ToArray(), previous, points, checkpoint))
+                                {
+                                    accepted = false;
+                                    row.summary += " 实际姿势的修形在写回时增加了原衣装姿势的交面，保留写回前的几何。";
+                                }
                                 if (accepted)
                                 {
                                     var weights = Enumerable.Range(0, candidate.blendShapeCount).Select(raw.GetBlendShapeWeight).ToArray();
@@ -220,6 +229,7 @@ namespace AvatarWorkbench.Authoring
                                     }
                                     row.builtAfter = next;
                                     row.builtCorrection = true;
+                                    if (repair.LayerSummary != null) row.summary += " 构建后" + repair.LayerSummary.TrimStart();
                                 }
                             }
                             finally { if (!accepted) candidate.vertices = previous; }

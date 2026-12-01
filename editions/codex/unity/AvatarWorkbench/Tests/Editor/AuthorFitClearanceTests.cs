@@ -1,3 +1,7 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Object = UnityEngine.Object;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -18,6 +22,81 @@ namespace AvatarWorkbench.Authoring.Tests
             Assert.IsTrue(surface.Nearest(new Vector3(.1f,.1f,.018f), .04f, out var outside, out _));
             Assert.That(outside, Is.EqualTo(.018f).Within(1e-5f));
             Assert.IsFalse(surface.Nearest(new Vector3(.1f,.1f,.12f), .04f, out _, out _));
+        }
+
+        [TestCase(true, false)]
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        public void LayerConflictsInOnePoseRollBackWithoutDroppingBodyRelief(bool independentRelief, bool partialRelief)
+        {
+            var avatar = new GameObject("Review");
+            var meshes = new List<Mesh>();
+            try
+            {
+                MeshRenderer Surface(string name, params Vector3[] points)
+                {
+                    var piece = new GameObject(name);
+                    piece.transform.SetParent(avatar.transform, false);
+                    var mesh = new Mesh { vertices = points, triangles = Enumerable.Range(0, points.Length).ToArray() };
+                    meshes.Add(mesh);
+                    piece.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    return piece.AddComponent<MeshRenderer>();
+                }
+                Vector3[] Patch(float x) => new[] { new Vector3(x, 0, 0), new Vector3(x+1, 0, 0), new Vector3(x, 0, 1) };
+                Vector3[] Cross(float x, float y) => new[]
+                {
+                    new Vector3(x, y-.25f, -.2f), new Vector3(x, y+.25f, -.2f), new Vector3(x, y+.1f, .85f)
+                };
+
+                var fabric = independentRelief ? Patch(0).Concat(Patch(3)).ToArray() : Patch(0);
+                var garment = Surface("Inner", fabric);
+                var body = Surface("Body", independentRelief ? Cross(.4f, 0).Concat(Cross(3.4f, 0)).ToArray() : Cross(.4f, 0));
+                var layer = Surface("Outer", Cross(.35f, partialRelief ? .58f : .28f));
+                var mesh = meshes[0];
+                var initial = AuthorMeshFold.Capture(mesh);
+                var proposed = fabric.Select(p => p + Vector3.up * (partialRelief ? .6f : .38f)).ToArray();
+                void Poses(Action sample)
+                {
+                    try
+                    {
+                        layer.transform.localPosition = Vector3.up;
+                        sample();
+                        layer.transform.localPosition = Vector3.zero;
+                        sample();
+                    }
+                    finally { layer.transform.localPosition = Vector3.zero; }
+                }
+                Assert.That(AuthorSurfaceIntersection.Check(garment, -1, body, -1).CrossingPairs, Is.EqualTo(independentRelief ? 2 : 1));
+                mesh.vertices = proposed;
+                Assert.That(AuthorSurfaceIntersection.Check(garment, -1, body, -1).CrossingPairs, Is.Zero);
+                Assert.That(AuthorSurfaceIntersection.Check(garment, -1, layer, -1).CrossingPairs, Is.EqualTo(1));
+
+                var repaired = AuthorFitLayerClearance.KeepImprovement(garment, mesh, new Renderer[] { body, layer },
+                    Poses, initial, proposed, mesh.triangles, null);
+                Assert.That(repaired.Conflicts, Is.EqualTo(new[] { "Outer" }));
+                Assert.That(repaired.AdjustedVertices, Is.EqualTo(3));
+                Assert.That(AuthorSurfaceIntersection.Check(garment, -1, layer, -1).CrossingPairs, Is.Zero);
+                if (partialRelief)
+                {
+                    Assert.That(repaired.BodyCounts, Is.EqualTo(new long[] { 0, 0 }));
+                    Assert.That(mesh.vertices, Is.EqualTo(fabric.Select(p => p + Vector3.up * .3f)));
+                }
+                else if (independentRelief)
+                {
+                    Assert.That(repaired.BodyCounts, Is.EqualTo(new long[] { 1, 1 }));
+                    Assert.That(mesh.vertices, Is.EqualTo(fabric.Take(3).Concat(proposed.Skip(3))));
+                }
+                else
+                {
+                    Assert.That(repaired.BodyCounts, Is.Null);
+                    Assert.That(mesh.vertices, Is.EqualTo(fabric));
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(avatar);
+                foreach (var mesh in meshes) Object.DestroyImmediate(mesh);
+            }
         }
 
         [Test]

@@ -13,11 +13,12 @@ namespace AvatarWorkbench.Authoring
             internal long Before, After;
             internal int Turned, Collapsed, Steps;
             internal bool NeedsReview;
-            internal string Summary;
+            internal string Summary, LayerSummary;
         }
 
         internal static Result Repair(Animator target, SkinnedMeshRenderer garmentPart, SkinnedMeshRenderer targetBody,
-            Action checkpoint = null, Action<Action> sampledPoses = null, bool[] adjustable = null)
+            Action checkpoint = null, Action<Action> sampledPoses = null, bool[] adjustable = null,
+            Renderer[] layers = null)
         {
             if (!target || !garmentPart || !targetBody || garmentPart == targetBody)
                 throw new ArgumentException("请指定目标角色、独立衣片和身体表面。");
@@ -42,6 +43,8 @@ namespace AvatarWorkbench.Authoring
             var before = AuthorMeshFold.Capture(mesh);
             var skin = AuthorMeshFold.Capture(targetBody.sharedMesh);
             var current = before.Positions;
+            Vector3[] firstImprovement = null;
+            bool guardLayers = layers != null && layers.Length > 0;
             var faces = before.Indices.SelectMany(slot => slot).ToArray();
             var chart = new Neighbours(current, faces, mesh, adjustable);
             var reach = Vector3.Distance(target.GetBoneTransform(HumanBodyBones.Hips).position,
@@ -70,10 +73,56 @@ namespace AvatarWorkbench.Authoring
                         report.After = hits;
                         report.Steps++;
                         current = trial;
+                        if (guardLayers && firstImprovement == null) firstImprovement = trial;
                         accepted = true;
                         break;
                     }
                     if (!accepted) { mesh.vertices = current; break; }
+                }
+                if (report.Steps > 0 && guardLayers)
+                {
+                    // Hard contact anchors may fold a neighboring triangle. Keep the anchors
+                    // and reduce the adjacent displacement using the same fold-aware search.
+                    Vector3[] StabilizeRollback(Vector3[] points)
+                    {
+                        var offsets = points.Select((p, i) => p - before.Positions[i]).ToArray();
+                        for (var step = 1f; step >= .125f; step *= .5f)
+                        {
+                            checkpoint?.Invoke();
+                            var next = chart.Propose(before.Positions, offsets, step, before.Positions, faces);
+                            mesh.vertices = next;
+                            if (Safe(before, mesh, next, faces)) return next;
+                        }
+                        return null;
+                    }
+
+                    var opponents = new Renderer[] { targetBody }.Concat(layers).ToArray();
+                    var review = AuthorFitLayerClearance.KeepImprovement(garmentPart, mesh, opponents, poses,
+                        before, current, faces, checkpoint, StabilizeRollback);
+                    if (review.BodyCounts == null && report.Steps > 1)
+                    {
+                        var earlier = AuthorFitLayerClearance.KeepImprovement(garmentPart, mesh, opponents, poses,
+                            before, firstImprovement, faces, checkpoint, StabilizeRollback);
+                        if (earlier.BodyCounts != null)
+                        {
+                            report.Steps = 1;
+                            report.LayerSummary = " 衣层复核采用更早通过的轻度避让。";
+                            review = earlier;
+                        }
+                    }
+                    if (review.BodyCounts == null)
+                    {
+                        report.After = report.Before;
+                        report.Steps = 0;
+                        report.LayerSummary = " 衣层复核保留本次修形前的几何，需检查 " + string.Join("、", review.Conflicts) + "。";
+                    }
+                    else
+                    {
+                        report.After = review.BodyCounts.Sum();
+                        current = mesh.vertices;
+                        if (review.AdjustedVertices > 0)
+                            report.LayerSummary += $" 衣层复核为 {string.Join("、", review.Conflicts)} 限制 {review.AdjustedVertices} 个冲突顶点的位移，保留有效避让。";
+                    }
                 }
                 if (report.Steps > 0)
                 {
@@ -87,7 +136,7 @@ namespace AvatarWorkbench.Authoring
                 report.Turned = folded.Turned;
                 report.Collapsed = folded.Collapsed;
                 report.NeedsReview = report.After > 0 || report.Collapsed + report.Turned != 0;
-                report.Summary = $"两种骨姿、当前衣型的身体交面合计 {report.Before} → {report.After}，局部避让 {report.Steps} 次。新增折回 {report.Turned}，塌面 {report.Collapsed}。";
+                report.Summary = $"两种骨姿、当前衣型的身体交面合计 {report.Before} → {report.After}，局部避让 {report.Steps} 次。新增折回 {report.Turned}，塌面 {report.Collapsed}。" + report.LayerSummary;
                 return report;
             }
             catch
@@ -97,6 +146,11 @@ namespace AvatarWorkbench.Authoring
                 throw;
             }
         }
+
+        internal static bool PreservesAuthoredLayers(Animator target, SkinnedMeshRenderer garment, SkinnedMeshRenderer body,
+            Renderer[] layers, Vector3[] previous, Vector3[] proposed, Action checkpoint)
+            => layers.Length == 0 || AuthorFitLayerClearance.Preserves(garment, garment.sharedMesh, previous, proposed,
+                new Renderer[] { body }.Concat(layers).ToArray(), new Poses(target).Each, checkpoint);
 
         internal static long MeasureAuthored(Animator target, SkinnedMeshRenderer garment, SkinnedMeshRenderer body)
             => Measure(new Poses(target).Each, garment, body, null);

@@ -485,12 +485,13 @@ namespace AvatarWorkbench.Authoring
             plan.BindExtras();
             report.notes.AddRange(plan.Warnings);
             CheckPhysics(src, dst, sourceGarment, outfit, report);
+            for (int i = 0; i < outfitParts.Length; i++) fitted[i].Bind(outfitParts[i]);
+            var clothingLayers = AuthorFitLayerClearance.VisibleLayers(outfit.transform);
             for (int i = 0; i < outfitParts.Length; i++)
             {
                 var part = outfitParts[i];
                 var row = report.parts[i];
                 progress?.Invoke("检查衣片与目标身体 " + part.name, .35f + .55f * i / outfitParts.Length);
-                fitted[i].Bind(part);
                 row.correctionBaseline = AuthorMeshFold.Capture(part.sharedMesh);
                 if (part.bones.Any(b => b && !b.IsChildOf(dst.transform)) || (part.rootBone && !part.rootBone.IsChildOf(dst.transform)))
                     throw new InvalidOperationException("衣片仍引用目标副本外的骨骼：" + row.path);
@@ -503,7 +504,11 @@ namespace AvatarWorkbench.Authoring
                     Action checkpoint = null;
                     if (progress != null) checkpoint = () => progress("检查并调整穿插 " + part.name, .35f + .55f * i / outfitParts.Length);
                     AuthorFitClearance.Result check;
-                    try { check = AuthorFitClearance.Repair(dstAnimator, part, dstBody, checkpoint); }
+                    try
+                    {
+                        check = AuthorFitClearance.Repair(dstAnimator, part, dstBody, checkpoint,
+                            layers: clothingLayers.Where(r => r != part).ToArray());
+                    }
                     catch (Exception error) when (!(error is OperationCanceledException))
                     {
                         throw new InvalidOperationException("衣片 " + row.path + " 的穿插检查：" + error.Message, error);
@@ -531,7 +536,7 @@ namespace AvatarWorkbench.Authoring
             bool hasPlugins = outfit.GetComponentsInChildren<MonoBehaviour>(true).Any(c => c);
             if (hasPlugins) report.notes.Add("已保留衣装原有组件。请在编辑器构建中核对菜单、动骨及插件引用。");
             InstallWardrobe(dst, outfit, report);
-            report.notes.Add("衣片表中记录的是构建前两种姿势的交面。FX、衣型与菜单可改变最终显示，交面为零也请核对构建后的画面。");
+            report.notes.Add("衣片表记录构建前两种姿势的身体交面。局部避让逐姿核对同穿搭的可见三角衣片，发现新增交面时尝试恢复对应顶点。FX、衣型与菜单可改变最终显示，请核对构建后的画面。");
             report.status = rigid.Length > 0 || toggles.Issues.Count > 0 || hasPlugins || report.menuMode == "Manual" ||
                 report.menuMode == "ReviewExisting" || report.parts.Any(x => x.needsReview) ? "NeedsReview" : "Preview";
             AuthorFitBuiltReview.Apply(dst, outfit, dstBody, report, progress);
