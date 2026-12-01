@@ -20,8 +20,17 @@ namespace AvatarWorkbench.Authoring
                 case "status":return new JObject{["valid"]=AuthorService.Validate(p,t),["current"]=AuthorService.IsCurrent(p,t),
                     ["output"]=AssetDatabase.GetAssetPath(AuthorService.Output(p,t)),["waitingJob"]=t.waitingJob,["review"]=AuthorReview.Current(p,t)?.status??"NotRun"}.ToString();
                 case "start":job=AuthorService.StartBuild(p,t);break;
-                case "job":case "cancel":job=AuthorService.Job((string)request["job"]);if(job==null||job.project!=p||job.target!=t)throw new ArgumentException("未找到此目标的作业，重载后请查看 status。");
-                    if(op=="cancel")AuthorService.Cancel(job);break;
+                case "job":case "cancel":
+                    var jobId=(string)request["job"];
+                    if(op=="cancel"&&!string.IsNullOrEmpty(jobId)&&t.waitingJob==jobId)
+                    {
+                        job=AuthorService.StopWaitingForConversion(p,t,jobId);
+                        break;
+                    }
+                    job=AuthorService.Job(jobId);
+                    if(job==null||job.project!=p||job.target!=t)throw new ArgumentException("未找到此目标的作业，重载后请查看 status。");
+                    if(op=="cancel")AuthorService.Cancel(job);
+                    break;
                 case "accept":job=AuthorService.AcceptManualOutput(p,t,(string)request["job"],AssetDatabase.LoadAssetAtPath<GameObject>((string)request["prefab"]));break;
                 case "export":return new JObject{["package"]=AuthorExport.Export(p,t,(string)request["release"])}.ToString();
                 case "preview":AuthorWindow.Open();EditorWindow.GetWindow<AuthorWindow>().OpenProjectPreview(p,t.id);return "Preview";

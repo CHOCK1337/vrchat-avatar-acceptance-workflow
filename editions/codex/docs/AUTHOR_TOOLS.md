@@ -4,7 +4,7 @@
 
 1. 填衣装名称，选择原始衣装 Prefab 与原生对应的本体 Prefab，建立项目。需要额外的整衣开关时勾选「生成衣装菜单开关」。保留源衣装原有 MA 部件和菜单。
 2. 点击「生成候选并查看更新」，核对后点击「确认提交候选」。右侧显示实际本体与衣装，可以旋转、缩放并切换站姿、前伸和举臂。生成结果保存在 Assets/AvatarWorkbenchAuthor/Generated 下；商品根为 Outfit.prefab。
-3. 用「增加本体」加入新版本。跨本体需要 MochiFitter、原始反向和目标正向配置以及对应 FBX。填写 Profile 内的本体名，写下使用的转换选项。在官方窗口完成转换后，回到待转换作业，明确选择此次生成的衣装 Prefab，然后「接收选定结果并预览候选」。等待期间其他目标和用户编辑可继续。目标本体引用丢失时，可在原目标下重新关联本体，保留原有衣装和修正。
+3. 用「增加本体」加入新版本。跨本体需要 MochiFitter、原始反向和目标正向配置以及对应 FBX。填写 Profile 内的本体名，写下使用的转换选项。在官方窗口完成转换后，回到待转换作业，明确选择此次生成的衣装 Prefab，然后「接收选定结果并预览候选」。等待期间可切换到其他目标。转换暂时做不了时，点「停止等待结果」。右侧可打开已保存衣装的预览，或在 Project 面板定位 Prefab。来源有变时，旧成品使用只读预览，作者仍可在左侧「目标专属修正」记录调整。之后重新生成会建立新作业，并请作者重新选择这次的官方结果。官方窗口管理自己的转换进程。目标本体引用丢失时，可在原目标下重新关联本体，保留原有衣装和修正。
 4. 展开「目标专属修正」，选择衣装层级和属性。支持本地位移、旋转、缩放、已有形态键、材质槽、材质颜色及本工具管理的开关名称和默认值。位置和缩放用 x,y,z，旋转用 x,y,z,w，材质颜色用槽号与 Shader 属性名，例如 0:_Color。保存或清除后重新生成。
 颜色修正会记住所选槽的源材质和 Shader 属性。材质换序、网格替换，或旧条目缺少原绑定时，窗口保留作者值并列出需复核项。核对显示的对象、材质和源值后，可点「确认当前绑定并保留作者值」。路径缺失或重复时，先修正层级再重新生成。
 
@@ -13,7 +13,7 @@
 7. 输入如 1.0.0 的发行版本并导出。每个目标都有独立 Outfit.unitypackage、ExportManifest.json 和 INSTALL.txt。买家预装本体和声明依赖，导入包后把衣装拖到本体根下。同发行版本只复用同内容，升级请用新版本并保留原实例。
 8. 当前姿势可保存带输入与产物指纹的截图，作者可记录通过或有问题。客户端穿戴、菜单和动作需在 VRChat 登录后的本地测试头像上另行检验。
 
-自动化可在已选定的 UnityMCP 工程内通过公开的 AvatarWorkbench.Authoring.AuthorApi.Invoke(string json) 调用 start、job、cancel、status、accept、preview、export。参数 project 为项目资产路径，target 为持久 TargetId；start 返回 job，使用 job 查询结果。Ready 与 Reused 表示可读到实际输出。NeedsManualStep 的作业标识可在重开编辑器后从 status 取回。
+自动化可在已选定的 UnityMCP 工程内通过公开的 AvatarWorkbench.Authoring.AuthorApi.Invoke(string json) 调用 start、job、cancel、status、accept、preview、export。参数 project 为项目资产路径，target 为持久 TargetId；start 返回 job，使用 job 查询结果。Ready 与 Reused 表示可读到实际输出。NeedsManualStep 的作业标识可在重开编辑器后从 status 取回，并可将该标识传给 cancel 来停止等待。正式动作预览与导出仍要求当前版本有效。
 
 ## 在预览里修正和更新衣装
 

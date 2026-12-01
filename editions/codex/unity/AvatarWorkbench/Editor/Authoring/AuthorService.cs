@@ -97,7 +97,37 @@ namespace AvatarWorkbench.Authoring
         {
             return AcceptManual(p,t,jobId,outfit,true);
         }
-        public static void Cancel(BuildJob job){if(job!=null)job.cancelRequested=true;}
+        public static void Cancel(BuildJob job)
+        {
+            if(job==null)return;
+            if(job.state==BuildState.NeedsManualStep)StopWaitingForConversion(job.project,job.target,job.id);
+            else job.cancelRequested=true;
+        }
+        public static BuildJob StopWaitingForConversion(AuthorProject project,AuthorTarget target,string jobId)
+        {
+            RequireEditable(project,target);
+            if(string.IsNullOrEmpty(jobId)||target.waitingJob!=jobId)
+                throw new InvalidOperationException("等待记录已改变。请查看当前目标后再停止等待。");
+
+            ClearConversionWait(target);
+            AuthorAssets.Save(project);
+            var job=Job(jobId);
+            if(job==null||job.project!=project||job.target!=target)
+                job=new BuildJob{id=jobId,project=project,target=target};
+            job.cancelRequested=true;
+            job.state=BuildState.Cancelled;
+            job.progress=1;
+            job.issue=Output(project,target)
+                ?"已停止等待。可以查看上次衣装或重新生成候选。"
+                :"已停止等待。可以调整输入或重新生成候选。";
+            recent[jobId]=job;Last=job;
+            return job;
+        }
+        static void ClearConversionWait(AuthorTarget target)
+        {
+            target.waitingJob="";target.waitingFor="";
+            target.waitingSinceUtc=0;target.waitingReviewStartedUtc=0;target.waitingCheckMs=0;
+        }
         public static BuildJob AcceptManualOutput(AuthorProject p,AuthorTarget t,string jobId,GameObject outfit) => AcceptManual(p,t,jobId,outfit,false);
         static BuildJob AcceptManual(AuthorProject p,AuthorTarget t,string jobId,GameObject outfit,bool review)
         {
@@ -110,7 +140,7 @@ namespace AvatarWorkbench.Authoring
             var check=t.waitingCheckMs;
             if(review){t.reviewStartedUtc=started;t.reviewCheckMs=check;t.reviewConverted=outfit;t.reviewConvertedFor=t.waitingFor;t.reviewOfficialWaitMs=elapsed;t.reviewOfficialRunMs=runtime;}
             else{t.converted=outfit;t.convertedFor=t.waitingFor;t.reviewConverted=null;t.reviewConvertedFor="";}
-            t.waitingJob="";t.waitingFor="";t.waitingSinceUtc=0;t.waitingReviewStartedUtc=0;t.waitingCheckMs=0;
+            ClearConversionWait(t);
             AuthorAssets.Save(p);
             var job=StartBuild(p,t);recent.Remove(job.id);job.id=jobId;recent[jobId]=job;
             job.officialWaitMs=elapsed;job.officialRunMs=runtime;job.reviewOnly=review;
@@ -277,7 +307,7 @@ namespace AvatarWorkbench.Authoring
                 }
                 if(!string.IsNullOrEmpty(j.fastMaterialStamp)){
                     t.convertedFor=AuthorAssets.SourceKey(p,t);
-                    t.waitingJob="";t.waitingFor="";t.waitingSinceUtc=0;t.waitingReviewStartedUtc=0;t.waitingCheckMs=0;
+                    ClearConversionWait(t);
                 }
                 if(usingDraft || !string.IsNullOrEmpty(j.fastMaterialStamp)){
                     t.reviewConverted=null;t.reviewConvertedFor="";

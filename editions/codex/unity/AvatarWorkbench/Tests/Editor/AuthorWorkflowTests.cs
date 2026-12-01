@@ -275,6 +275,37 @@ namespace AvatarWorkbench.Authoring.Tests
             AuthorService.Tick();Assert.That(j.state,Is.EqualTo(BuildState.Generating));AuthorService.Cancel(j);AuthorService.Tick();Assert.That(j.state,Is.EqualTo(BuildState.Cancelled));
             Assert.That(Bytes(AuthorService.Output(p,T)),Is.EqualTo(old));Ready();Assert.That(Cuff(),Is.EqualTo(.01f));
         }
+        [Test] public void CancelByIdStopsPersistedWaitAndLeavesOtherTargetsAndOutfit()
+        {
+            Ready();
+            Patch();
+            var saved=Bytes(AuthorService.Output(p,T));
+            var id=AuthorAssets.Id();
+            var second=folder+"/OtherBody.prefab";
+            Assert.That(AssetDatabase.CopyAsset(AuthorAssets.AssetPath(body),second),Is.True);
+            var other=AuthorService.AddTarget(p,AssetDatabase.LoadAssetAtPath<GameObject>(second));
+            other.waitingJob=AuthorAssets.Id();
+            T.waitingJob=id;T.waitingFor="previous-input";T.waitingSinceUtc=10;
+            T.waitingReviewStartedUtc=11;T.waitingCheckMs=12;
+            AuthorAssets.Save(p);
+
+            Assert.That(AuthorService.Job(id),Is.Null);
+            Assert.Throws<InvalidOperationException>(()=>AuthorService.StopWaitingForConversion(p,T,other.waitingJob));
+            var path=AssetDatabase.GetAssetPath(p);
+            var cancel="{\"op\":\"cancel\",\"project\":\""+path+"\",\"target\":\""+T.id+"\",\"job\":\""+id+"\"}";
+            Assert.That(AuthorApi.Invoke(cancel),Does.Contain("Cancelled"));
+            Assert.That(AuthorService.Job(id).state,Is.EqualTo(BuildState.Cancelled));
+            Assert.That(T.waitingJob,Is.Empty);
+            Assert.That(T.waitingFor,Is.Empty);
+            Assert.That(T.waitingSinceUtc,Is.Zero);
+            Assert.That(T.waitingReviewStartedUtc,Is.Zero);
+            Assert.That(T.waitingCheckMs,Is.Zero);
+            Assert.That(other.waitingJob,Is.Not.Empty);
+            Assert.That(File.ReadAllText(path),Does.Not.Contain(id));
+            Assert.That(Bytes(AuthorService.Output(p,T)),Is.EqualTo(saved));
+            Assert.That(T.patches.entries.Single().authorValue,Is.EqualTo("0.01,0,0"));
+            Assert.Throws<InvalidOperationException>(()=>AuthorService.AcceptManualOutput(p,T,id,outfit));
+        }
         [Test] public void InterruptedCommit_RestoresPrefabAndMeta(){
             Ready();var stable=AuthorAssets.Final(p,T);var before=Bytes(AuthorService.Output(p,T));var tx=new AuthorTransaction(p,T);
             tx.Track(stable);File.WriteAllText(stable,"interrupted write");AuthorService.Recover();

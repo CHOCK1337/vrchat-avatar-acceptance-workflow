@@ -18,7 +18,7 @@ namespace AvatarWorkbench.Authoring
         [SerializeField] AuthorProject project;
         [SerializeField] string targetId;
         GameObject source,body,extra,manual;
-        string product="",message="";
+        string product="",message="",manualWaitId;
         Vector2 scroll;int pose;
         AuthorPreview preview;BuildJob job;bool openAfter;
         readonly string[] poses={"Neutral","Reach","Raise"};
@@ -97,23 +97,21 @@ namespace AvatarWorkbench.Authoring
             if(targets.Count>1)foreach(var target in targets){var last=AuthorService.LastFor(target);if(last!=null)EditorGUILayout.LabelField(target.body ? target.body.name : "缺本体",last.state.ToString());}
             if(job!=null){EditorGUILayout.LabelField(job.state+"  "+job.issue,EditorStyles.wordWrappedLabel);if(job.progress<1&&GUILayout.Button("取消生成"))AuthorService.Cancel(job);}
             if(AuthorService.RecoveryPending && GUILayout.Button("恢复上次有效衣装"))Act(AuthorService.Recover);
-            if(!string.IsNullOrEmpty(t.waitingJob)){
-                AuthorUpdateReview.ObserveOfficial(project,t);
-                EditorGUILayout.LabelField("等待官方转换    "+(project.sourceBody ? project.sourceBody.name : "缺本体")+" → "+(t.body ? t.body.name : "缺本体"), EditorStyles.boldLabel);
-                EditorGUILayout.SelectableLabel("作业 "+t.waitingJob,EditorStyles.miniLabel,GUILayout.Height(17));
-                if(GUILayout.Button("打开官方 MochiFitter"))Act(()=>AuthorBridge.FitterType.GetMethod("ShowWindow").Invoke(null,null));
-                manual=(GameObject)EditorGUILayout.ObjectField("本次转换结果",manual,typeof(GameObject),false);
-                if(manual&&GUILayout.Button("接收选定结果并预览候选"))Act(()=>AcceptUpdate(t,manual));
-            }
+            DrawConversionWait(t,validation.Length==0);
             DrawUpdateReview(t);
             ExtraControls(t);
             if(!string.IsNullOrEmpty(message))EditorGUILayout.HelpBox(message,MessageType.Info);
             EditorGUILayout.EndScrollView();
             EditorGUILayout.BeginVertical();
             DrawReviewImagePane(t);
-            using(new EditorGUI.DisabledScope(!AuthorService.Output(project,t)))
+            var saved=AuthorService.Output(project,t);
+            using(new EditorGUI.DisabledScope(!saved||!t.body))
+            {
                 if(GUILayout.Button("可视化编辑当前目标"))Act(()=>AuthorVisualWindow.Open(project,t.id));
-            if(GUILayout.Button("打开当前衣装预览"))Act(()=>{compareUpdate=false;ShowPreview(t);});
+                if(GUILayout.Button("打开已保存衣装预览"))Act(()=>OpenSavedOutfitPreview(t));
+            }
+            using(new EditorGUI.DisabledScope(!saved))
+                if(GUILayout.Button("在 Project 中定位衣装"))Act(()=>LocateSavedOutfit(t));
             if(preview!=null&&!compareUpdate){
                 var n=GUILayout.Toolbar(pose,new[]{"自然站姿","双臂前伸","举臂"});if(n!=pose)Act(()=>{preview.SetPose(poses[n]);pose=n;});
                 var rect=GUILayoutUtility.GetRect(100,360,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
@@ -122,6 +120,41 @@ namespace AvatarWorkbench.Authoring
                 if(rect.Contains(ev.mousePosition)){if(ev.type==EventType.MouseDrag){preview.Orbit(ev.delta);ev.Use();Repaint();}else if(ev.type==EventType.ScrollWheel){preview.Zoom(ev.delta.y);ev.Use();Repaint();}}
             }
             EditorGUILayout.EndVertical();EditorGUILayout.EndHorizontal();
+        }
+        void DrawConversionWait(AuthorTarget target,bool valid)
+        {
+            if(string.IsNullOrEmpty(target.waitingJob))return;
+            if(manualWaitId!=target.waitingJob){manualWaitId=target.waitingJob;manual=null;}
+            AuthorUpdateReview.ObserveOfficial(project,target);
+            EditorGUILayout.LabelField("等待官方转换    "+(project.sourceBody ? project.sourceBody.name : "缺本体")+" → "+(target.body ? target.body.name : "缺本体"),EditorStyles.boldLabel);
+            EditorGUILayout.SelectableLabel("作业 "+target.waitingJob,EditorStyles.miniLabel,GUILayout.Height(17));
+            var show=AuthorBridge.FitterType?.GetMethod("ShowWindow");
+            using(new EditorGUI.DisabledScope(!valid||show==null))
+                if(GUILayout.Button("打开官方 MochiFitter"))Act(()=>show.Invoke(null,null));
+            using(new EditorGUI.DisabledScope(!valid))
+            {
+                manual=(GameObject)EditorGUILayout.ObjectField("本次转换结果",manual,typeof(GameObject),false);
+                if(manual&&GUILayout.Button("接收选定结果并预览候选"))Act(()=>AcceptUpdate(target,manual));
+            }
+            if(GUILayout.Button("停止等待结果"))Act(()=>StopConversionWait(target));
+        }
+        internal void StopConversionWait(AuthorTarget target)
+        {
+            job=AuthorService.StopWaitingForConversion(project,target,target.waitingJob);
+            manual=null;manualWaitId=null;openAfter=false;message="";
+        }
+        internal void OpenSavedOutfitPreview(AuthorTarget target)
+        {
+            if(AuthorService.IsCurrent(project,target)){ShowPreview(target);return;}
+            AuthorVisualWindow.Open(project,target.id);
+            message="已打开上次衣装的只读预览。";
+        }
+        internal void LocateSavedOutfit(AuthorTarget target)
+        {
+            var outfit=AuthorService.Output(project,target);
+            if(!outfit)throw new InvalidOperationException("此目标还没有保存的衣装。");
+            Selection.activeObject=outfit;
+            EditorGUIUtility.PingObject(outfit);
         }
         partial void ExtraControls(AuthorTarget t);
         void DrawProfiles(AuthorTarget t)
