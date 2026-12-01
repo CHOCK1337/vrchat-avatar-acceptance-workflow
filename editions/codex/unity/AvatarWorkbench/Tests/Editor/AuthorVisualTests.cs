@@ -76,6 +76,44 @@ namespace AvatarWorkbench.Authoring.Tests
             Assert.That(File.ReadAllBytes(AssetDatabase.GetAssetPath(source)),Is.EqualTo(sourceBefore));
             Assert.That(File.ReadAllBytes(AssetDatabase.GetAssetPath(fabric)),Is.EqualTo(fabricBefore));
         }
+        [Test] public void AnotherProjectAndSavedPreviewKeepTheEditableDraft()
+        {
+            var before=File.ReadAllBytes(AuthorAssets.Final(project,Target));
+            var other=AuthorService.Create("Other garment",source,Target.body);
+            AuthorVisualWindow editing=null,another=null,saved=null;
+            try
+            {
+                var otherTarget=other.targets.Single();
+                Finish(AuthorService.StartBuild(other,otherTarget));
+                editing=AuthorVisualWindow.Open(project,Target.id);
+                editing.SelectPart("Cuff");
+                editing.SetPosition(Vector3.right*.02f);
+
+                another=AuthorVisualWindow.Open(other,otherTarget.id);
+                Assert.That(another,Is.Not.SameAs(editing));
+                Assert.That(another.PendingCount,Is.Zero);
+                saved=AuthorVisualWindow.OpenSaved(project,Target.id);
+                Assert.That(saved,Is.Not.SameAs(editing));
+                saved.SelectPart("Cuff");
+                Assert.That(saved.PositionValue,Is.EqualTo(Vector3.zero));
+                Assert.Throws<InvalidOperationException>(()=>saved.SetPosition(Vector3.right));
+                Assert.That(AuthorVisualWindow.Open(project,Target.id),Is.SameAs(editing));
+                Assert.That(AuthorVisualWindow.OpenSaved(project,Target.id),Is.SameAs(saved));
+                Assert.That(editing.PendingCount,Is.EqualTo(1));
+                Assert.That(editing.PositionValue.x,Is.EqualTo(.02f).Within(1e-5));
+                CollectionAssert.AreEqual(before,File.ReadAllBytes(AuthorAssets.Final(project,Target)));
+                Assert.That(Target.patches.entries,Is.Empty);
+            }
+            finally
+            {
+                if(saved)saved.Close();
+                if(another)another.Close();
+                if(editing)editing.Close();
+                var generated=AuthorAssets.Root+"/Generated/"+other.productId;
+                if(AssetDatabase.IsValidFolder(generated))AssetDatabase.DeleteAsset(generated);
+                AssetDatabase.DeleteAsset(AuthorAssets.ProjectDir(other));
+            }
+        }
         [Test] public void UndoAndCancel_RestoreWorkingCopyWithoutSaving()
         {
             var old=File.ReadAllBytes(AuthorAssets.Final(project,Target));

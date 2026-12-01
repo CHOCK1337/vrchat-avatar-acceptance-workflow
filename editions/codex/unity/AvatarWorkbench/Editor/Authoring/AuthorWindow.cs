@@ -146,7 +146,7 @@ namespace AvatarWorkbench.Authoring
         internal void OpenSavedOutfitPreview(AuthorTarget target)
         {
             if(AuthorService.IsCurrent(project,target)){ShowPreview(target);return;}
-            AuthorVisualWindow.Open(project,target.id);
+            AuthorVisualWindow.OpenSaved(project,target.id);
             message="已打开上次衣装的只读预览。";
         }
         internal void LocateSavedOutfit(AuthorTarget target)

@@ -149,7 +149,7 @@
     "Editor/Authoring/AuthorTransaction.cs.meta": "07bfd26963edbbf88c399360a1232b24bfe6690b7ae861150c9b02464f899757",
     "Editor/Authoring/AuthorWindow.Updates.cs": "4fdfaff0ea1508dd8c137810eaa2bd0345d312bd8d98ca4001fd5ce926efb6df",
     "Editor/Authoring/AuthorWindow.Updates.cs.meta": "45b34c08217dccc887d125602c037cd73e7606a86b0f0a0df4fede16265108df",
-    "Editor/Authoring/AuthorWindow.cs": "40805efc00871bcc03e68e56b561520dac972e2efcc7d358a6dc61153149545f",
+    "Editor/Authoring/AuthorWindow.cs": "7084ecc0aae10f779849dd9d0b85af4b93500495ccfdff5be69ca945e244cb8d",
     "Editor/Authoring/AuthorWindow.cs.meta": "b440adcdba36ffc6c3775d024a7463dd42b5c5440cd54ff4148890c34a5a382f",
     "Editor/Authoring/StablePrefab.cs": "ec59e807097621b8dd0b64116af908e2bac54805a770c75a2bbb8a11ae494d89",
     "Editor/Authoring/StablePrefab.cs.meta": "3023890034264e722375d08e23e1aa85b0d394d5205cab946e752766f4c41802",
@@ -171,9 +171,9 @@
     "Editor/Authoring/AuthorUpdateSnapshot.cs.meta": "5f852cd3f9bddfffbe6821e79f6dc8a7b2aa18cf8df0d8028aa15d2d08ca4af4",
     "Editor/Authoring/AuthorVisualCanvas.cs": "3e91780c69e8072ece711ab07e6f581825f47231d8ad6a6fba696ea76443b452",
     "Editor/Authoring/AuthorVisualCanvas.cs.meta": "bacdfd85580be7f2f64fc471a799675c6ca46b50069babb5efb90ad7ffcd9c55",
-    "Editor/Authoring/AuthorVisualSession.cs": "febca4eed80a17b6646896a90d528097fc82e7a3fa42f72fd1b625b61c40da48",
+    "Editor/Authoring/AuthorVisualSession.cs": "c04c014c3bcaa682b2e656a76e0aea946b18a4928e8ae65141fa98424042038e",
     "Editor/Authoring/AuthorVisualSession.cs.meta": "6ad26360864a6c2b51aacd007297aefd5c56115df431ef0d62423ae0e72ff703",
-    "Editor/Authoring/AuthorVisualWindow.cs": "9be5ca41f6cea1ece328ebe056ff5748ab453d77cae1c89c31768dc4e98d8de0",
+    "Editor/Authoring/AuthorVisualWindow.cs": "bc8bc687f8fd89e214b6ff3011024f81763c5a989e0b739fe0c6d92e9dde5b3f",
     "Editor/Authoring/AuthorVisualWindow.cs.meta": "98f0331bef965909c62d369e46f8e363d75b7f837a894aa1017927c0a4ab5300",
     "Editor/Authoring/AuthorWindow.Review.cs": "e6dca20433cd414582348fbcb20541051c7fa8ef6142c00ec4ca3309d776b1ec",
     "Editor/Authoring/AuthorWindow.Review.cs.meta": "03bd28514aef6fc9d8c852e34b2e0a023a5fbae5f165e2e6ae60044cb8f54140",
@@ -181,7 +181,7 @@
     "Tests/Editor/AuthorReviewLocationTests.cs.meta": "daba6f49768245ccf4ccc96816003d23136e3ee37523ecbdba4fbd63fa4960be",
     "Tests/Editor/AuthorUpdateReviewTests.cs": "544540d1d1fda8301a09e5e2b6e0d1edbb16514621520cc1e3e148379155feaa",
     "Tests/Editor/AuthorUpdateReviewTests.cs.meta": "b1cd3b536398d09f2bc6efbcdfc2a2535ebc243c04d9eff13fedb913e08ef445",
-    "Tests/Editor/AuthorVisualTests.cs": "e61c9b86b3da261656902c5f63e7d8d51c804aa76b1635c4b1cf3f22b1245ee2",
+    "Tests/Editor/AuthorVisualTests.cs": "91e820f80adbb133ffa193a958c9d57bf716b13aaf17563575235f90ce87018b",
     "Tests/Editor/AuthorVisualTests.cs.meta": "359d6d7546f7d122e4bcedc86b779a26ad605bc78b8217dcbac301038f39f68e",
     "Editor/Authoring/AuthorFastMaterialGuard.cs": "453c77b5d86511bd5e701bff076739293a301fec9be806c4bb055da33c64f7e3",
     "Editor/Authoring/AuthorFastMaterialGuard.cs.meta": "c2daa10986c6b99b124243ed39e16d8349688090675d8f04dc3a0ec60694042a",
@@ -797,7 +797,8 @@
     "Editor/Authoring/AuthorWindow.cs": [
       "7bce0a1d2a4eb36cbf45139de003fcd9c1b5e55b0e5f88893b3a95d3c964f10f",
       "ac748428163010c19be5b10e4703ae8f55a7bdaaadc3d77cf1de5702c5dd10cb",
-      "0102193a83adf6b482e6eefc712031df1889770fd3476b01e0645107559faaf2"
+      "0102193a83adf6b482e6eefc712031df1889770fd3476b01e0645107559faaf2",
+      "40805efc00871bcc03e68e56b561520dac972e2efcc7d358a6dc61153149545f"
     ],
     "Editor/Authoring/AuthorUpdateReview.cs": [
       "5828199806d889f94d6a145cd55be921326861f9aadadfe13110b7f98c766992",
@@ -830,6 +831,15 @@
     ],
     "Editor/Authoring/AuthorApi.cs": [
       "6d0150eeafc6b4437fdee966d173c02aeae87cab9f5a4ea5efefb6e33c923a28"
+    ],
+    "Editor/Authoring/AuthorVisualSession.cs": [
+      "febca4eed80a17b6646896a90d528097fc82e7a3fa42f72fd1b625b61c40da48"
+    ],
+    "Editor/Authoring/AuthorVisualWindow.cs": [
+      "9be5ca41f6cea1ece328ebe056ff5748ab453d77cae1c89c31768dc4e98d8de0"
+    ],
+    "Tests/Editor/AuthorVisualTests.cs": [
+      "e61c9b86b3da261656902c5f63e7d8d51c804aa76b1635c4b1cf3f22b1245ee2"
     ]
   }
 }

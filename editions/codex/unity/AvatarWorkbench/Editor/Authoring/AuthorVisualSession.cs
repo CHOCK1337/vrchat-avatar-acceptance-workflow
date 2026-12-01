@@ -26,12 +26,12 @@ namespace AvatarWorkbench.Authoring
         internal bool CanUndo => undo.Count > 0;
         internal readonly bool ReadOnly;
 
-        internal AuthorVisualSession(AuthorProject project, AuthorTarget target)
+        internal AuthorVisualSession(AuthorProject project, AuthorTarget target, bool savedOnly = false)
         {
             Project=project; Target=target;
             published=AuthorService.Output(project,target);
             if (!published || !target.body) throw new InvalidOperationException("请先生成当前目标，再打开可视化修正。");
-            ReadOnly=!AuthorService.IsCurrent(project,target);
+            ReadOnly=savedOnly || !AuthorService.IsCurrent(project,target);
             openedInput=ReadOnly ? null : AuthorAssets.Input(project,target);
             Preview=new PreviewRenderUtility();
             try {

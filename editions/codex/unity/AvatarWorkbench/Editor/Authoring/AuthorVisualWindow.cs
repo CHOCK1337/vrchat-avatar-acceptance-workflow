@@ -10,6 +10,7 @@ namespace AvatarWorkbench.Authoring
         [SerializeField] AuthorProject project;
         [SerializeField] string targetId,partPath="", colorProp="", query="";
         [SerializeField] int slot;
+        [SerializeField] bool savedOnly;
         AuthorVisualSession draft;
         AuthorVisualCanvas canvas;
         BuildJob saving;
@@ -30,21 +31,43 @@ namespace AvatarWorkbench.Authoring
         public string MenuValue=>draft.Read(AuthorBridge.MenuNode,PatchKind.MenuLabel,"");
         public int PendingCount=>draft?.ChangeCount??0;
 
-        public static AuthorVisualWindow Open(AuthorProject project,string targetId)
+        public static AuthorVisualWindow Open(AuthorProject project,string targetId) =>
+            OpenWindow(project,targetId,false);
+
+        internal static AuthorVisualWindow OpenSaved(AuthorProject project,string targetId) =>
+            OpenWindow(project,targetId,true);
+
+        static AuthorVisualWindow OpenWindow(AuthorProject project,string targetId,bool savedOnly)
         {
-            var w=GetWindow<AuthorVisualWindow>(false,"可视化衣装修正",true);
-            if(w.draft!=null && w.project==project && w.targetId==targetId){
-                if(w.saving!=null || w.draft.ChangeCount>0){w.Show();return w;}
+            var window=Resources.FindObjectsOfTypeAll<AuthorVisualWindow>()
+                .FirstOrDefault(w=>w.project==project && w.targetId==targetId && w.savedOnly==savedOnly);
+            bool created=!window;
+            if(created)window=CreateInstance<AuthorVisualWindow>();
+            try
+            {
+                if(window.draft==null || (window.saving==null && window.draft.ChangeCount==0))
+                    window.OpenTarget(project,targetId,savedOnly);
+                window.minSize=new Vector2(700,450);
+                window.Show();
+                window.Focus();
+                return window;
             }
-            w.minSize=new Vector2(700,450);w.OpenTarget(project,targetId);w.Show();return w;
+            catch
+            {
+                if(created)DestroyImmediate(window);
+                throw;
+            }
         }
-        void OpenTarget(AuthorProject p,string id)
+
+        void OpenTarget(AuthorProject p,string id,bool inspectSaved)
         {
             var selected=p.targets.Single(t=>t.id==id);
-            var fresh=new AuthorVisualSession(p,selected);
-            draft?.Dispose();draft=fresh;project=p;targetId=id;needsOpen=false;
+            var fresh=new AuthorVisualSession(p,selected,inspectSaved);
+            draft?.Dispose();draft=fresh;project=p;targetId=id;savedOnly=inspectSaved;needsOpen=false;
             canvas=new AuthorVisualCanvas(draft);saving=null;
-            notice=draft.ReadOnly?"上次有效衣装。请回到作者工具处理当前更新，再继续编辑。":"";
+            titleContent=new GUIContent(selected.body.name+" · "+(savedOnly?"已保存衣装":"衣装修正"),p.productName);
+            notice=savedOnly?"已保存衣装的只读预览。":
+                draft.ReadOnly?"上次有效衣装。请回到作者工具处理当前更新，再继续编辑。":"";
             SelectPart(draft.Parts.Contains(partPath)?partPath:draft.Parts[0]);
             Repaint();
         }
@@ -53,11 +76,11 @@ namespace AvatarWorkbench.Authoring
         void Watch()
         {
             if(needsOpen&&project&&saving==null){
-                needsOpen=false;Run(()=>OpenTarget(project,targetId));return;
+                needsOpen=false;Run(()=>OpenTarget(project,targetId,savedOnly));return;
             }
             if(saving==null||saving.progress<1)return;
             var finished=saving;saving=null;
-            if(finished.Good)Run(()=>{OpenTarget(project,targetId);notice="已保存并生成本目标的衣装。";});
+            if(finished.Good)Run(()=>{OpenTarget(project,targetId,savedOnly);notice="已保存并生成本目标的衣装。";});
             else notice=finished.issue;
             Repaint();
         }
@@ -150,10 +173,24 @@ namespace AvatarWorkbench.Authoring
                 if(EditorGUI.EndChangeCheck())SetMenuLabel(name);
             }
         }
+        void DrawDraftButtons()
+        {
+            EditorGUILayout.Space();
+            EditorGUILayout.BeginHorizontal();
+            using(new EditorGUI.DisabledScope(!draft.CanUndo)){if(GUILayout.Button("撤销上一步"))UndoDraft();}
+            using(new EditorGUI.DisabledScope(draft.ChangeCount==0)){if(GUILayout.Button("取消草稿"))CancelDraft();}
+            EditorGUILayout.EndHorizontal();
+            using(new EditorGUI.DisabledScope(draft.ChangeCount==0)){
+                if(GUILayout.Button("保存为 "+draft.Target.body.name+" 专属修正",GUILayout.Height(30)))Run(()=>SaveDraft());
+                if(Event.current.type==EventType.Repaint)SaveButtonRect=GUILayoutUtility.GetLastRect();
+            }
+            if(draft.ChangeCount>0)EditorGUILayout.LabelField(draft.ChangeCount+" 项待保存",EditorStyles.miniLabel);
+        }
+
         void OnGUI()
         {
             if(draft==null){EditorGUILayout.HelpBox(string.IsNullOrEmpty(notice)?"从作者工具打开一个已生成的目标。":notice,MessageType.Info);return;}
-            if(Event.current.type==EventType.KeyDown&&(Event.current.control||Event.current.command)&&Event.current.keyCode==KeyCode.Z&&!EditorGUIUtility.editingTextField){
+            if(!draft.ReadOnly&&Event.current.type==EventType.KeyDown&&(Event.current.control||Event.current.command)&&Event.current.keyCode==KeyCode.Z&&!EditorGUIUtility.editingTextField){
                 UndoDraft();Event.current.Use();
             }
             EditorGUILayout.BeginHorizontal();
@@ -167,17 +204,8 @@ namespace AvatarWorkbench.Authoring
                 if(GUILayout.Button("聚焦部件"))FocusPart();
                 if(GUILayout.Button("查看全身")){canvas.FrameAll();Repaint();}
                 EditorGUILayout.EndHorizontal();
-                EditorGUILayout.LabelField("拖动彩色轴调整位置。右键旋转，滚轮缩放。",EditorStyles.wordWrappedMiniLabel);
-                EditorGUILayout.Space();
-                EditorGUILayout.BeginHorizontal();
-                using(new EditorGUI.DisabledScope(!draft.CanUndo)){if(GUILayout.Button("撤销上一步"))UndoDraft();}
-                using(new EditorGUI.DisabledScope(draft.ChangeCount==0)){if(GUILayout.Button("取消草稿"))CancelDraft();}
-                EditorGUILayout.EndHorizontal();
-                using(new EditorGUI.DisabledScope(draft.ChangeCount==0)){
-                    if(GUILayout.Button("保存为 "+draft.Target.body.name+" 专属修正",GUILayout.Height(30)))Run(()=>SaveDraft());
-                    if(Event.current.type==EventType.Repaint)SaveButtonRect=GUILayoutUtility.GetLastRect();
-                }
-                if(draft.ChangeCount>0)EditorGUILayout.LabelField(draft.ChangeCount+" 项待保存",EditorStyles.miniLabel);
+                EditorGUILayout.LabelField(draft.ReadOnly?"右键旋转，滚轮缩放。":"拖动彩色轴调整位置。右键旋转，滚轮缩放。",EditorStyles.wordWrappedMiniLabel);
+                if(!draft.ReadOnly)DrawDraftButtons();
             }
             if(!string.IsNullOrEmpty(notice))EditorGUILayout.HelpBox(notice,MessageType.Info);
             EditorGUILayout.EndScrollView();
