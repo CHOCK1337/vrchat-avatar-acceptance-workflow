@@ -256,6 +256,18 @@ namespace AvatarWorkbench.Authoring.Tests
             var constraint=proxy.GetComponent<ParentConstraint>();
             Assert.That(constraint && constraint.constraintActive,Is.True);
             Assert.That(constraint.GetSource(0).sourceTransform,Is.EqualTo(dst.GetBoneTransform(HumanBodyBones.LeftUpperArm)));
+
+            var preview = Own(Object.Instantiate(dst.gameObject));
+            var posedRig = preview.GetComponent<Animator>();
+            var visible = preview.GetComponentInChildren<SkinnedMeshRenderer>();
+            var posedAnchor = visible.bones[1].parent;
+            var bind = posedAnchor.GetComponent<ParentConstraint>();
+            var driver = posedRig.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+            AuthorFitBuiltReview.SetPose(posedRig, dst, 2);
+            Near(posedAnchor.position, driver.position + driver.rotation * bind.GetTranslationOffset(0));
+            Assert.That(Quaternion.Angle(posedAnchor.rotation, driver.rotation * Quaternion.Euler(bind.GetRotationOffset(0))),
+                Is.LessThan(.06f));
+            Assert.That(Vector3.Distance(visible.bones[1].position, extra.position), Is.GreaterThan(.05f));
         }
 
         [Test]

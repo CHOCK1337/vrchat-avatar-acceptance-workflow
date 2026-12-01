@@ -213,13 +213,7 @@ namespace AvatarWorkbench.Authoring
                 {
                     var node = entry.Key;
                     var target = entry.Value;
-                    var constraint = node.gameObject.AddComponent<ParentConstraint>();
-                    int index = constraint.AddSource(new ConstraintSource {sourceTransform = target, weight = 1});
-                    constraint.SetTranslationOffset(index, target.InverseTransformPoint(node.position));
-                    constraint.SetRotationOffset(index, (Quaternion.Inverse(target.rotation)*node.rotation).eulerAngles);
-                    constraint.weight = 1f;
-                    constraint.locked = true;
-                    constraint.constraintActive = true;
+                    AuthorParentFollow.Bind(node, target);
                     Warnings.Add($"保留 {node.name} 下的衣装附加骨及原路径，锚定至目标 {target.name}。请复核动态摆动。");
                 }
                 bound = true;

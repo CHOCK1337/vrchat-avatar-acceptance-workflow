@@ -30,6 +30,15 @@ namespace AvatarWorkbench.Authoring
         }
 
         internal static void SetPose(Animator rig, Animator authored, int mode)
+            => SetPose(rig, authored, mode, new AuthorParentFollow(rig.transform));
+
+        internal static void SetPose(Animator rig, Animator authored, int mode, AuthorParentFollow parents)
+        {
+            ApplyHumanoidPose(rig, authored, mode);
+            parents.Apply();
+        }
+
+        static void ApplyHumanoidPose(Animator rig, Animator authored, int mode)
         {
             // FX is sampled before entering. For the three authored diagnostic poses start from the source rest transforms.
             if (mode == 0) return;
@@ -105,12 +114,15 @@ namespace AvatarWorkbench.Authoring
                 report.status = "NeedsReview";
             }
 
+            var parents = new AuthorParentFollow(rig.transform);
+            var authoredParents = new AuthorParentFollow(authored.transform);
+            bool bodyNeedsReview = parents.HasUnsampledParentFor(builtBody) || authoredParents.HasUnsampledParentFor(body);
             var rest = rig.GetComponentsInChildren<Transform>(true)
                 .Select(t => (bone: t, position: t.localPosition, rotation: t.localRotation)).ToArray();
             void Pose(int mode)
             {
                 foreach (var t in rest) t.bone.SetLocalPositionAndRotation(t.position, t.rotation);
-                AuthorFitBuiltReview.SetPose(rig, authored, mode);
+                AuthorFitBuiltReview.SetPose(rig, authored, mode, parents);
             }
             void EveryPose(Action sample)
             {
@@ -130,7 +142,7 @@ namespace AvatarWorkbench.Authoring
                 return values;
             }
 
-            report.notes.Add("构建后依次检查 FX、站立、抬臂、屈膝。逐片计数以实际穿着、所选身体与当前形态为准。");
+            report.notes.Add("构建后检查 FX、站立、抬臂、屈膝。每个姿势先同步单源、全权重、全轴的 Unity 父约束，再测交面。动骨和 VRChat 约束请单独复核。");
             foreach (var row in report.parts)
             {
                 var raw = AuthorGarmentFitReportReview.At(outfit.transform, row.path);
@@ -142,6 +154,13 @@ namespace AvatarWorkbench.Authoring
                     continue;
                 }
                 row.builtBefore = row.builtAfter = Counts(part);
+                if (bodyNeedsReview || parents.HasUnsampledParentFor(part) || authoredParents.HasUnsampledParentFor(raw))
+                {
+                    row.needsReview = true;
+                    report.status = "NeedsReview";
+                    row.summary += " 衣片或身体受未求解的 Unity 父约束影响，交面暂供定位。请核对约束来源与动作后再调整。";
+                    continue;
+                }
                 if (row.builtBefore.Max() > 0 && row.correctionBaseline != null &&
                     AuthorMeshFold.SameGeometry(AuthorMeshFold.Capture(raw.sharedMesh), part.sharedMesh))
                 {

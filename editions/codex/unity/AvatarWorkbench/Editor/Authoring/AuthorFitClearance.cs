@@ -27,13 +27,22 @@ namespace AvatarWorkbench.Authoring
                 !targetBody.gameObject.activeInHierarchy || garmentPart.forceRenderingOff || targetBody.forceRenderingOff)
                 return new Result { NeedsReview = true, Summary = "衣片或所选身体当前未显示。请在预览打开对应穿搭后检查。" };
 
+            var authoredPoses = sampledPoses == null ? new Poses(target) : null;
+            Action<Action> poses = sampledPoses ?? authoredPoses.Each;
+            if (authoredPoses != null && (authoredPoses.Parents.HasUnsampledParentFor(garmentPart) ||
+                authoredPoses.Parents.HasUnsampledParentFor(targetBody)))
+            {
+                long provisional = Measure(poses, garmentPart, targetBody, checkpoint);
+                return new Result { Before = provisional, After = provisional, NeedsReview = true,
+                    Summary = "衣片或身体受未求解的 Unity 父约束影响，交面暂供定位。请在候选中核对约束和动作。" };
+            }
+
             var report = new Result();
             var before = AuthorMeshFold.Capture(mesh);
             var skin = AuthorMeshFold.Capture(targetBody.sharedMesh);
             var current = before.Positions;
             var faces = before.Indices.SelectMany(slot => slot).ToArray();
             var chart = new Neighbours(current, faces, mesh);
-            Action<Action> poses = sampledPoses ?? new Poses(target).Each;
             var reach = Vector3.Distance(target.GetBoneTransform(HumanBodyBones.Hips).position,
                 target.GetBoneTransform(HumanBodyBones.Head).position);
             if (reach <= Mathf.Epsilon) throw new InvalidOperationException("目标胸腰高度为零，无法计算避让距离。");
@@ -316,9 +325,12 @@ namespace AvatarWorkbench.Authoring
         sealed class Poses
         {
             readonly List<(Transform bone, Quaternion local, Vector3 axis, float angle)> edits = new List<(Transform, Quaternion, Vector3, float)>();
+            internal readonly AuthorParentFollow Parents;
+
             internal Poses(Animator animator)
             {
                 var root = animator.transform;
+                Parents = new AuthorParentFollow(root);
                 void Add(HumanBodyBones key, Vector3 axis, float degrees)
                 {
                     var bone = animator.GetBoneTransform(key);
@@ -331,13 +343,19 @@ namespace AvatarWorkbench.Authoring
             }
             internal void Each(Action sample)
             {
-                sample();
                 try
                 {
+                    Parents.Apply();
+                    sample();
                     foreach (var edit in edits) edit.bone.rotation = Quaternion.AngleAxis(edit.angle, edit.axis) * edit.bone.rotation;
+                    Parents.Apply();
                     sample();
                 }
-                finally { foreach (var edit in edits) edit.bone.localRotation = edit.local; }
+                finally
+                {
+                    foreach (var edit in edits) edit.bone.localRotation = edit.local;
+                    Parents.Restore();
+                }
             }
         }
     }
