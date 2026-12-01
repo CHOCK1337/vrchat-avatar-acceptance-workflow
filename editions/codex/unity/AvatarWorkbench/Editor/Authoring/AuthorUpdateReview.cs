@@ -16,7 +16,7 @@ namespace AvatarWorkbench.Authoring
 
     [Serializable] public sealed class AuthorUpdateReport
     {
-        public bool pending, canCommit, fastMaterial;
+        public bool pending, canCommit, fastMaterial, menuBindingConflict;
         public string previousImage, candidateImage, notice, input, outputStamp, candidateId;
         public List<AuthorUpdateRow> rows = new List<AuthorUpdateRow>();
         public long checkMs, officialWaitMs, officialRunMs, replayMs, saveMs, candidateMs, commitMs, baselineRecordMs;
@@ -272,6 +272,12 @@ namespace AvatarWorkbench.Authoring
                 }
             }
             else report.notice="此目标没有已冻结的旧版快照。";
+            if(job.toggleBindings!=null)
+            {
+                report.rows.AddRange(job.toggleBindings.Issues);
+                report.menuBindingConflict=job.toggleBindings.BlocksCommit;
+                if(report.menuBindingConflict)report.canCommit=false;
+            }
             if(p.sourceBody!=t.body)report.shapeSyncNotice=AuthorBridge.ShapeSyncNotice(p.sourceOutfit,raw);
             var image=dir+"/candidate-"+report.imageSlot+".png";
             var issue=AuthorUpdateSnapshot.Picture(candidate,old,current,image);
@@ -296,6 +302,7 @@ namespace AvatarWorkbench.Authoring
             if(report.fastMaterial)report.notice=("本次只更新已验证的材质属性，复用上次转换几何。 "+report.notice).Trim();
             report.candidateMs=job.ElapsedMs;
             Store(p,t,report);
+            AuthorFootwearReview.SupplyCandidate(job,report,candidate);
         }
 
         internal static void Freeze(AuthorProject p,AuthorTarget t,AuthorTransaction tx,string input)

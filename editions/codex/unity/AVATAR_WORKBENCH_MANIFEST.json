@@ -129,9 +129,9 @@
     "Editor/Authoring/AuthorApi.cs.meta": "a04aa871cd72dc4cb563b8fff0c95e4a7cb67ec96c465017504b69db46ea7d2d",
     "Editor/Authoring/AuthorAssemblyInfo.cs": "fd2d21cab01296cda633106e11adee5938cc9e63d4beccefe9ed4d473e27ff1e",
     "Editor/Authoring/AuthorAssemblyInfo.cs.meta": "97abd6a9148409a9ed9e0b2bde4459a813861fcf0445cabbe78e98e5a8566802",
-    "Editor/Authoring/AuthorAssets.cs": "a6f50bf344217694cc484833ab6198ed3732e06493db0090a0dc8752ad019666",
+    "Editor/Authoring/AuthorAssets.cs": "b4a33f07e13b74590df360c96284eea8d6cce93df37e70fc8376ee10b260b10a",
     "Editor/Authoring/AuthorAssets.cs.meta": "8b699451973b94e0ddfef7d7ca40e6c3c8ba2e00b1f9f60678b35b73a01287f6",
-    "Editor/Authoring/AuthorBridge.cs": "fe6a75bc9fdeecc33ca652f180f03155d6f41279119f2d18f49bb1b82cd06b5d",
+    "Editor/Authoring/AuthorBridge.cs": "3227b65f8af3c3bc931d90d90a749be837f21d35aea622c84141acd17ddc551d",
     "Editor/Authoring/AuthorBridge.cs.meta": "69d2b2debcdd3de18b6c35deb87a72fa8bd608408fd1404c790c369e26047d0e",
     "Editor/Authoring/AuthorExport.cs": "7e70034d2153c6692a318d568434eff384d12480a01df70b3e362cbe60ab4cee",
     "Editor/Authoring/AuthorExport.cs.meta": "2bf687c912b8ba5ebd008609a05c1615b99c5dc27797ae96e08fa59e3d4a5507",
@@ -139,11 +139,11 @@
     "Editor/Authoring/AuthorPatches.cs.meta": "136ea8361f632a88177d4d08f931106e0f29236cba1326613377576ea5f787e1",
     "Editor/Authoring/AuthorPreview.cs": "01240b1822dbae4210b9171c1b47c10b3f7f2055603a794a996a1551545e4e27",
     "Editor/Authoring/AuthorPreview.cs.meta": "263c69f1650baeb9e4b5147febdbcb9499c79c6b80fd058caed58bedf4c0cbd3",
-    "Editor/Authoring/AuthorProject.cs": "7b261c9a1d2d8b2e758c9251fc07d3f49506412b470bf768ad2395b3cb36f233",
+    "Editor/Authoring/AuthorProject.cs": "a347e75857933f4a60a68df76aea9a8058700d0c9803f5b1e162d0e829e01f60",
     "Editor/Authoring/AuthorProject.cs.meta": "20c82a552f1c40ffffb64d8a63ea2ea5cca288ceb0c52e2c3e82662546486075",
     "Editor/Authoring/AuthorReview.cs": "6246cabe6fcdf917f925a1397ac5c22d56694f17368cea8b209aa119d4bbc7b5",
     "Editor/Authoring/AuthorReview.cs.meta": "49621a0f7b81301245bf892fa8a157e3c075e24e7fec5ea6ccf2edb47acd4dc1",
-    "Editor/Authoring/AuthorService.cs": "9b61a0e4c100addc9bc4202279dec09b9ebd35393d022cee399ab845bcb2d0fc",
+    "Editor/Authoring/AuthorService.cs": "69e8a261fabc84e2ae7b80607193d9f5befa4907b5032b5caad2a16307afaa58",
     "Editor/Authoring/AuthorService.cs.meta": "d5cab47e0c20f84b4de10445bc7a6e43ef736ba14a5b4021f6620cb31ae394ce",
     "Editor/Authoring/AuthorTransaction.cs": "edf52437d09af1613406692dde71ceafe7e1ae412a6fe9b6f5a2e2f56049b784",
     "Editor/Authoring/AuthorTransaction.cs.meta": "07bfd26963edbbf88c399360a1232b24bfe6690b7ae861150c9b02464f899757",
@@ -155,7 +155,7 @@
     "Editor/Authoring/StablePrefab.cs.meta": "3023890034264e722375d08e23e1aa85b0d394d5205cab946e752766f4c41802",
     "Tests.meta": "3c17b360ecf3004f48f9eb776921322b887989176b5852067b0263d602894560",
     "Tests/Editor.meta": "95f2e0fafbae148515d21671acef4e2a0213368709eb771cb8865630271259d0",
-    "Tests/Editor/AuthorWorkflowTests.cs": "8a9472a202d7af6e24c17952330cc422cbba2d27716c076081f601eb791ac6ed",
+    "Tests/Editor/AuthorWorkflowTests.cs": "24e49dd86bf21630bc32b06cb57ae73a45fab4aa5ab8b1f9567736ce87f304d5",
     "Tests/Editor/AuthorWorkflowTests.cs.meta": "63cf696a8c278e4895ac248fc482efff96d28a4af743cfb8ee48adbc638e61ea",
     "Tests/Editor/AvatarWorkbench.Authoring.Tests.asmdef": "f35ce8e0363d7768bc6ab138ad067077e77ce77d53d6e46fcc9ecfbd566ce789",
     "Tests/Editor/AvatarWorkbench.Authoring.Tests.asmdef.meta": "6453b46983a5f5b0df7b924083d1d9bd080e5ba5546671b8991660755b219479",
@@ -165,7 +165,7 @@
     "Editor/Authoring/AuthorReviewLocations.cs.meta": "6cd7dd1e4f743478f9f6174debf0448bd065d7ca5826b9aa8ab548bf857740dd",
     "Editor/Authoring/AuthorUpdateConversionTiming.cs": "bcab3af7ade19220e9febfb1e51e1669b0a92db16570b2b45be315c98eae6e07",
     "Editor/Authoring/AuthorUpdateConversionTiming.cs.meta": "079d0b366c43792c8453780fd566364a027c4307ae89833abe9e1669fdcca843",
-    "Editor/Authoring/AuthorUpdateReview.cs": "ee8c8fab702e7fff21d622b463d727f14f5928c56729d3df8c25dcf94a327adb",
+    "Editor/Authoring/AuthorUpdateReview.cs": "9a8ad976d084d9dfac6bd2158d4c6173c09a064839f5585bb1217807d50bbfe8",
     "Editor/Authoring/AuthorUpdateReview.cs.meta": "e2a80b01e65227bc1f9fe8a110ca0b022f398e6358017ce02f63285dfa369015",
     "Editor/Authoring/AuthorUpdateSnapshot.cs": "46f0acec3a4213faec1404cbdbc5b50bd275c7e0695cab6a3a6129d972036145",
     "Editor/Authoring/AuthorUpdateSnapshot.cs.meta": "5f852cd3f9bddfffbe6821e79f6dc8a7b2aa18cf8df0d8028aa15d2d08ca4af4",
@@ -175,7 +175,7 @@
     "Editor/Authoring/AuthorVisualSession.cs.meta": "6ad26360864a6c2b51aacd007297aefd5c56115df431ef0d62423ae0e72ff703",
     "Editor/Authoring/AuthorVisualWindow.cs": "c3bf9dd018f5e78bdfdc105caaa58d853c5c44ab658dedc045fca1be61274ae4",
     "Editor/Authoring/AuthorVisualWindow.cs.meta": "98f0331bef965909c62d369e46f8e363d75b7f837a894aa1017927c0a4ab5300",
-    "Editor/Authoring/AuthorWindow.Review.cs": "f1c09927fc0deac638ee3d88c96049e96558c4fa5d2cafff5580f15d32a76ea9",
+    "Editor/Authoring/AuthorWindow.Review.cs": "a7022eee48a2aad4e34ee7b245810bf03e169e1a3ce1c995a05c3d3b4e245fb8",
     "Editor/Authoring/AuthorWindow.Review.cs.meta": "03bd28514aef6fc9d8c852e34b2e0a023a5fbae5f165e2e6ae60044cb8f54140",
     "Tests/Editor/AuthorReviewLocationTests.cs": "2704d6d7b92f7577cbf21ad562b5a8d1cfc1a23e14bd200a7984bbbf8a680645",
     "Tests/Editor/AuthorReviewLocationTests.cs.meta": "daba6f49768245ccf4ccc96816003d23136e3ee37523ecbdba4fbd63fa4960be",
@@ -194,7 +194,17 @@
     "Tests/Editor/AuthorMeshCopiesTests.cs": "35642accefed6b5ddb93a2a3610cf0b98f9f78a86e681a57f3a250e481b13d5d",
     "Tests/Editor/AuthorMeshCopiesTests.cs.meta": "e7373ba1485617f4d6ff5245db453b1719c3c19d2c6307bd48e26c9a8a8c0839",
     "Editor/Authoring/AuthorVisualWindow.Recovery.cs": "6354640cdac2e267d9f72e5e513245e290d97ea9840d63f08f46a8c870f22db3",
-    "Editor/Authoring/AuthorVisualWindow.Recovery.cs.meta": "740eb1a5894a1a612026a87896341b94653a30cd270ccf81c495a9d25abd75ff"
+    "Editor/Authoring/AuthorVisualWindow.Recovery.cs.meta": "740eb1a5894a1a612026a87896341b94653a30cd270ccf81c495a9d25abd75ff",
+    "Editor/Authoring/AuthorFootwearCamera.cs": "1e265aeb5a2c368abc99c14761512aa7ea264894c6b7707d03e7a3530ece36bc",
+    "Editor/Authoring/AuthorFootwearCamera.cs.meta": "272e843b0d913f2af43d310c1fb2d9a84b12e5e962ab9464803bdecbc1fba245",
+    "Editor/Authoring/AuthorFootwearReview.Fx.cs": "66863ff644d7559ccefae053baf1bfb8eb0dff0a1035c2e9cb2adbde06d836f2",
+    "Editor/Authoring/AuthorFootwearReview.Fx.cs.meta": "352c9950ea704fe1cbe398ea663e61832f1ed9b5dc6298769ba1f60aabe7ae33",
+    "Editor/Authoring/AuthorFootwearReview.cs": "5e3148f970fc4cc645ae853b52ddef81b7ea43856538b2e31b3fb3f427f67d4f",
+    "Editor/Authoring/AuthorFootwearReview.cs.meta": "ee0a6ea32e9d9b5542cb8d08cd3daddffbfad61686aecb656256eb5782242f6e",
+    "Editor/Authoring/AuthorObjectToggleBindings.cs": "c3a15ce1725063b8decb7ebc9c0520eb33653c9a703cc50d407b8d9e072b42cb",
+    "Editor/Authoring/AuthorObjectToggleBindings.cs.meta": "1b6c48cf134ec738d8f4bb5644b837a2bd5037bb8cd2d7e69f05aea074929395",
+    "Tests/Editor/AuthorFootwearReviewTests.cs": "855bd7d9d2e0fb749f11aa3ed0a70582d677fad244e8108d852dfb6bb506abe0",
+    "Tests/Editor/AuthorFootwearReviewTests.cs.meta": "6b98c89a8430f9c41104886c635e9443d54d50afe6cb7f1058217a1751d8d0a2"
   },
   "baseline_files": {
     "BOOTH_NOTICE.md": [
@@ -766,7 +776,8 @@
     "Editor/Authoring/AuthorAssets.cs": [
       "d73d65be4e8afe7d6870a82a2a62ea972b650bf11b99134a36405237ae7ca655",
       "ca95af4dff85c83469a1ac78271e8e0424ab13cddcf6ace82e644cd44e978f7e",
-      "0c5a6a0e4bb310cc3b89bbdfdda3e56f25e02a165183e977826acdc89b8841e5"
+      "0c5a6a0e4bb310cc3b89bbdfdda3e56f25e02a165183e977826acdc89b8841e5",
+      "a6f50bf344217694cc484833ab6198ed3732e06493db0090a0dc8752ad019666"
     ],
     "Editor/Authoring/AuthorPatches.cs": [
       "7bead3c75594cda4143ddda72bc31c09f7f5deed3d122d167f71fd67d9dc7e5e",
@@ -778,7 +789,8 @@
       "891e856be3a2acbd0837af01dd08bf9654c1c874ebee4b8136508b0cf7e8c34c",
       "4f1440062c4d2c4ff95afae9f4acb1a610eab10bec9877262c70db7ec4213793",
       "44b000452239f1a6704dad845436c778de4b15b51dbf482cfb54145eff65bd6c",
-      "a6c95af170b33392a79f105228d6d56b53f9567407b43e3d8fd279c42802e6ba"
+      "a6c95af170b33392a79f105228d6d56b53f9567407b43e3d8fd279c42802e6ba",
+      "7b261c9a1d2d8b2e758c9251fc07d3f49506412b470bf768ad2395b3cb36f233"
     ],
     "Editor/Authoring/AuthorService.cs": [
       "c9df691f38d0c9b55be9f882447a7651c14e17248e4aa5b6155ee60685eecea1",
@@ -786,7 +798,8 @@
       "052a6e570f7db0bd8367665059e05d07b8a7b934c4326ac0b48d3d2d759ca411",
       "ff5cbad009d8451d23a2dfde436d274f8ae169249c7e757043bc817620b793b7",
       "4be0432be8b8e0fd4529106e8905b6d25258b6dd38a99e6cfe8f6ac6bef44c00",
-      "0f3f528a7c58035d69a449a252d82e7fb91fe6173b7b1677fd3031a03b461505"
+      "0f3f528a7c58035d69a449a252d82e7fb91fe6173b7b1677fd3031a03b461505",
+      "9b61a0e4c100addc9bc4202279dec09b9ebd35393d022cee399ab845bcb2d0fc"
     ],
     "Editor/Authoring/AuthorWindow.Updates.cs": [
       "00153c6be4ba9664635a8691c06ad49819900b568f98f2e9bb7cb16371e9e9e3",
@@ -796,7 +809,8 @@
     "Tests/Editor/AuthorWorkflowTests.cs": [
       "d82402271ab713c05e7f910019ea3b0ec97dc09bb4448c13d88463a163ced15a",
       "8cc5ebfbeee05f8b79c3cc94ff95687d9056723b99751074f3aacae98833536a",
-      "e6bbd30248a99db47011993cb6b8ce11cc8a03bf22fb78b3da976b6980439658"
+      "e6bbd30248a99db47011993cb6b8ce11cc8a03bf22fb78b3da976b6980439658",
+      "8a9472a202d7af6e24c17952330cc422cbba2d27716c076081f601eb791ac6ed"
     ],
     "Editor/Authoring/AuthorWindow.cs": [
       "7bce0a1d2a4eb36cbf45139de003fcd9c1b5e55b0e5f88893b3a95d3c964f10f",
@@ -811,13 +825,15 @@
       "addfc31cff1a55c3106cb4b5f220567ad9d7a19ffa114697da9c6d669c4cffa7",
       "253373c3b9e0de01e3f05b8db2e96892c66458ecd0c687e3e8ef1234b044161d",
       "3c385a1b890adeb28fa6fc8df2a6a8a42c229a991a275bc3b5d4013ed5a3fcec",
-      "f4463bada5e8db115b2d0d069665b0c52888df7d597590b8bcccb0d771895675"
+      "f4463bada5e8db115b2d0d069665b0c52888df7d597590b8bcccb0d771895675",
+      "ee8c8fab702e7fff21d622b463d727f14f5928c56729d3df8c25dcf94a327adb"
     ],
     "Editor/Authoring/AuthorWindow.Review.cs": [
       "9d40f467821db642b1b608e2a1d4e6fcafac1e45329b8f837b2edc5c2cfbbe6d",
       "add61eab85cb8a1e15fe17568dbd10fa2558d543b10d82515fa699ec8f5b0493",
       "360720bcc6c5265d2e208f5b2eae7524e006567231928b00761455e747209963",
-      "e6dca20433cd414582348fbcb20541051c7fa8ef6142c00ec4ca3309d776b1ec"
+      "e6dca20433cd414582348fbcb20541051c7fa8ef6142c00ec4ca3309d776b1ec",
+      "f1c09927fc0deac638ee3d88c96049e96558c4fa5d2cafff5580f15d32a76ea9"
     ],
     "Tests/Editor/AuthorUpdateReviewTests.cs": [
       "afd46bbbb1df4e97cff8f570b073218328602703e197fe701c14a83b0ef74f7f",
@@ -831,7 +847,8 @@
     ],
     "Editor/Authoring/AuthorBridge.cs": [
       "fac9613e74b37351ca283079294c0945fae462a99fa9f1abbf5dcb8890b41773",
-      "24f8ba9c3226130c046eb93b3ad1cb8123eb52dfed581e84f190926a1b320569"
+      "24f8ba9c3226130c046eb93b3ad1cb8123eb52dfed581e84f190926a1b320569",
+      "fe6a75bc9fdeecc33ca652f180f03155d6f41279119f2d18f49bb1b82cd06b5d"
     ],
     "Editor/Authoring/AuthorFastMaterialGuard.cs": [
       "96d2b2f4318ec933f4566b6269e6f24e63cee870b979d8db3ac97db9d83c2e38",

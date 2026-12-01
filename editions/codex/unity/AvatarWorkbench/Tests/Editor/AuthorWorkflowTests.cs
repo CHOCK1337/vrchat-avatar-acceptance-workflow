@@ -347,6 +347,140 @@ namespace AvatarWorkbench.Authoring.Tests
             Ready();var error=Assert.Throws<InvalidDataException>(()=>AuthorExport.Export(p,T,"1.0.0"));
             Assert.That(error.Message,Does.Contain("声明").Or.Contain("来源"));Assert.Throws<ArgumentException>(()=>AuthorExport.Export(p,T,"../test"));
         }
+        static void SetObjectTarget(GameObject owner, string path, GameObject target)
+        {
+            var toggle=owner.AddComponent(AuthorBridge.Ma("ModularAvatarObjectToggle"));
+            using(var data=new SerializedObject(toggle))
+            {
+                var entries=data.FindProperty("m_objects");entries.arraySize=1;
+                var item=entries.GetArrayElementAtIndex(0);
+                var reference=item.FindPropertyRelative("Object");
+                reference.FindPropertyRelative("referencePath").stringValue=path;
+                reference.FindPropertyRelative("targetObject").objectReferenceValue=target;
+                item.FindPropertyRelative("Active").boolValue=false;
+                data.ApplyModifiedPropertiesWithoutUndo();
+            }
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ObjectToggleSurvivesOutfitRenameAndPrefabReload(bool pointsAtSource)
+        {
+            var instance=PrefabUtility.LoadPrefabContents(AssetDatabase.GetAssetPath(outfit));
+            GameObject converted;
+            try
+            {
+                SetObjectTarget(instance,pointsAtSource?"FormerClothingRoot/Sleeve":"Converted/Sleeve",
+                    pointsAtSource?outfit.transform.Find("Sleeve").gameObject:null);
+                converted=PrefabUtility.SaveAsPrefabAsset(instance,folder+"/Converted.prefab");
+            }
+            finally{PrefabUtility.UnloadPrefabContents(instance);}
+            var oldStamp=AuthorAssets.Dep(converted);
+            var resultPath=folder+"/Result.prefab";
+            var checks=AuthorBridge.MakeBaseline(p,T,converted,resultPath);
+            Assert.That(checks.Issues,Is.Empty);
+            var result=PrefabUtility.LoadPrefabContents(resultPath);
+            try
+            {
+                var toggle=result.GetComponent(AuthorBridge.Ma("ModularAvatarObjectToggle"));
+                using(var data=new SerializedObject(toggle))
+                {
+                    var item=data.FindProperty("m_objects").GetArrayElementAtIndex(0);
+                    var reference=item.FindPropertyRelative("Object");
+                    Assert.That(reference.FindPropertyRelative("referencePath").stringValue,Is.EqualTo("Outfit/Sleeve"));
+                    Assert.That(reference.FindPropertyRelative("targetObject").objectReferenceValue,
+                        Is.EqualTo(result.transform.Find("Sleeve").gameObject));
+                    Assert.That(item.FindPropertyRelative("Active").boolValue,Is.False);
+                }
+            }
+            finally{PrefabUtility.UnloadPrefabContents(result);}
+            Assert.That(AuthorAssets.Dep(converted),Is.EqualTo(oldStamp));
+        }
+
+        [Test] public void AmbiguousObjectToggleBlocksCommitAndDiscardReleasesTheTarget()
+        {
+            Ready();
+            var original=AuthorAssets.Dep(AuthorService.Output(p,T));
+            var src=AssetDatabase.GetAssetPath(outfit);
+            var edit=PrefabUtility.LoadPrefabContents(src);
+            try
+            {
+                new GameObject("Sleeve").transform.SetParent(edit.transform,false);
+                SetObjectTarget(edit,edit.name+"/Sleeve",null);
+                PrefabUtility.SaveAsPrefabAsset(edit,src);
+            }
+            finally{PrefabUtility.UnloadPrefabContents(edit);}
+            var job=AuthorUpdateReview.Prepare(p,T);
+            for(int i=0;i<5&&job.progress<1;i++)AuthorService.Tick();
+            Assert.That(job.state,Is.EqualTo(BuildState.NeedsReview),job.issue);
+            var review=AuthorUpdateReview.Get(p,T);
+            Assert.That(review.rows.Any(r=>r.field=="MA 对象开关"&&r.reason.Contains("同名")));
+            Assert.That(review.canCommit,Is.False);
+            Assert.Throws<InvalidOperationException>(()=>AuthorUpdateReview.Commit(p,T));
+            AuthorUpdateReview.Discard(p,T);
+            Assert.DoesNotThrow(()=>AuthorService.RequireEditable(p,T));
+            Assert.That(AuthorAssets.Dep(AuthorService.Output(p,T)),Is.EqualTo(original));
+        }
+
+        [Test] public void BodyTargetAndMissingExternalPathAreNeverReboundByLeafName()
+        {
+            var avatar=new GameObject("Body");
+            var outside=new GameObject("Sleeve");outside.transform.SetParent(avatar.transform,false);
+            var clothing=new GameObject("Converted");clothing.transform.SetParent(avatar.transform,false);
+            var local=new GameObject("Sleeve");local.transform.SetParent(clothing.transform,false);
+            try
+            {
+                SetObjectTarget(clothing,"Sleeve",null);
+                SetObjectTarget(local,"LostExternal/Sleeve",null);
+                var checks=AuthorObjectToggleBindings.Prepare(clothing,outfit);
+                Assert.That(checks.Issues.Count,Is.EqualTo(1));
+                Assert.That(checks.Issues[0].before,Is.EqualTo("LostExternal/Sleeve"));
+                Assert.That(checks.BlocksCommit,Is.False);
+                foreach(var owner in new[]{clothing,local})
+                    using(var data=new SerializedObject(owner.GetComponent(AuthorBridge.Ma("ModularAvatarObjectToggle"))))
+                    {
+                        var item=data.FindProperty("m_objects").GetArrayElementAtIndex(0).FindPropertyRelative("Object");
+                        Assert.That(item.FindPropertyRelative("targetObject").objectReferenceValue,Is.Null);
+                        Assert.That(item.FindPropertyRelative("referencePath").stringValue,
+                            Is.EqualTo(owner==clothing?"Sleeve":"LostExternal/Sleeve"));
+                    }
+            }
+            finally{Object.DestroyImmediate(avatar);}
+        }
+
+        [Test] public void OutfitOffTargetsAlsoCoverHiddenVariantsWithoutActivatingThem()
+        {
+            var path=AssetDatabase.GetAssetPath(outfit);
+            var edit=PrefabUtility.LoadPrefabContents(path);
+            try
+            {
+                var alt=Object.Instantiate(edit.transform.Find("Sleeve").gameObject,edit.transform);
+                alt.name="Alternate Sleeve";
+                alt.SetActive(false);
+                PrefabUtility.SaveAsPrefabAsset(edit,path);
+            }
+            finally{PrefabUtility.UnloadPrefabContents(edit);}
+            p.managedToggle=true;
+            Ready();
+            var output=AuthorService.Output(p,T);
+            var toggle=output.transform.Find(AuthorBridge.MenuNode)
+                .GetComponent(AuthorBridge.Ma("ModularAvatarObjectToggle"));
+            Assert.That((bool)toggle.GetType().GetProperty("Inverted").GetValue(toggle),Is.True);
+            using(var data=new SerializedObject(toggle))
+            {
+                var entries=data.FindProperty("m_objects");
+                var targets=Enumerable.Range(0,entries.arraySize).Select(i=>{
+                    var item=entries.GetArrayElementAtIndex(i);
+                    Assert.That(item.FindPropertyRelative("Active").boolValue,Is.False);
+                    return item.FindPropertyRelative("Object").FindPropertyRelative("targetObject").objectReferenceValue;
+                }).ToArray();
+                CollectionAssert.AreEquivalent(new[]{output.transform.Find("Sleeve").gameObject,
+                    output.transform.Find("Alternate Sleeve").gameObject},targets);
+            }
+            Assert.That(output.transform.Find("Alternate Sleeve").gameObject.activeSelf,Is.False);
+            Assert.That(output.transform.Find("Sleeve").gameObject.activeSelf,Is.True);
+        }
+
         [Test] public void ConvertedShapeSyncNoticeCountsMissingLinksWithoutChangingTheOutfit()
         {
             GameObject Example(int count)

@@ -113,7 +113,8 @@ namespace AvatarWorkbench.Authoring
             if (p.sourceBody != t.body) parts.AddRange(new[]{t.sourceProfileName,t.targetProfileName,t.conversionOptions,AuthorBridge.ProfileSignature(t),Version(AuthorBridge.FitterType),AuthorBridge.ConverterFingerprint(),"standalone-omochi-mesh-1"});
             return Hash(string.Join("\n",parts));
         }
-        internal static string Input(AuthorProject p, AuthorTarget t) => Hash(SourceKey(p,t) + "|" + p.managedToggle + "|" + p.productName + "|" +
+        internal static string Input(AuthorProject p, AuthorTarget t) => Hash(SourceKey(p,t) +
+            AuthorObjectToggleBindings.OutputStamp(t.body==p.sourceBody?p.sourceOutfit:t.converted,p.managedToggle) + "|" + p.managedToggle + "|" + p.productName + "|" +
             (t.body == p.sourceBody ? "" : Dep(t.converted)+t.convertedFor) + "|" + string.Join("\n",t.patches.entries.OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>x.Key+"|"+x.identity+"|"+x.structure+"|"+x.oldValue+"|"+x.authorValue+"|"+x.sourceMaterialId+"|"+x.colorProperty+"|"+x.conversionBinding+"|"+(x.kind==PatchKind.MaterialSlot?Dep(Resolve(x.authorValue)):""))));
         internal static AuthorBuildManifest ReadManifest(AuthorProject p,AuthorTarget t)
         {

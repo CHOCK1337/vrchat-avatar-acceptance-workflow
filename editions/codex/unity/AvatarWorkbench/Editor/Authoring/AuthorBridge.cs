@@ -164,7 +164,7 @@ namespace AvatarWorkbench.Authoring
             }catch(Exception ex){throw new InvalidOperationException(label+" "+profile.name+" 无法使用："+ex.Message,ex);}
         }
 
-        internal static void MakeBaseline(AuthorProject p,AuthorTarget t,GameObject input,string path)
+        internal static AuthorObjectToggleBindings MakeBaseline(AuthorProject p,AuthorTarget t,GameObject input,string path)
         {
             var scene=EditorSceneManager.NewPreviewScene();
             try {
@@ -177,10 +177,13 @@ namespace AvatarWorkbench.Authoring
                     setup.Invoke(null,new object[]{outfit});
                     if(!outfit.GetComponentInChildren(MergeType,true)) throw new InvalidOperationException("MA 未生成 Merge Armature。请检查衣装骨架。");
                 }
+                var toggleBindings=AuthorObjectToggleBindings.Prepare(outfit,p.sourceOutfit);
+                outfit.name="Outfit";
                 if(p.managedToggle) InstallToggle(outfit,p.productName);
-                outfit.transform.SetParent(null,false); outfit.name="Outfit";
+                outfit.transform.SetParent(null,false);
                 if(outfit.GetComponentsInChildren<Transform>(true).Any(x=>GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(x.gameObject)>0)) throw new InvalidOperationException("衣装含缺失脚本，请安装衣装声明的依赖。");
                 Save(outfit,path);
+                return toggleBindings;
             } finally{EditorSceneManager.ClosePreviewScene(scene);}
         }
         static IEnumerable<(string part,string source,string local)> ShapeSyncKeys(GameObject outfit,Type type)
@@ -258,13 +261,13 @@ namespace AvatarWorkbench.Authoring
             so.FindProperty("label").stringValue=label;so.FindProperty("isDefault").boolValue=true;so.FindProperty("automaticValue").boolValue=true;so.ApplyModifiedPropertiesWithoutUndo();
             node.AddComponent(Ma("ModularAvatarMenuInstaller"));
             var toggle=node.AddComponent(Ma("ModularAvatarObjectToggle"));
-            // Keep the authored visible state. MA hides these pieces only when the switch is off.
+            // Leave authored variants in control while dressed. When undressed, also hide variants that start inactive.
             toggle.GetType().GetProperty("Inverted").SetValue(toggle,true);
             var objects=(System.Collections.IList)toggle.GetType().GetProperty("Objects").GetValue(toggle);
             var itemType=objects.GetType().GetGenericArguments()[0];
             var reference=itemType.GetField("Object");
-            var renderers=outfit.GetComponentsInChildren<Renderer>(true).Where(x=>x.gameObject.activeSelf && x.gameObject!=outfit).Select(x=>x.gameObject).Distinct().ToArray();
-            if(renderers.Length==0)throw new InvalidOperationException("没有可由衣装开关控制的衣片。");
+            var renderers=outfit.GetComponentsInChildren<Renderer>(true).Where(x=>x.gameObject!=outfit).Select(x=>x.gameObject).Distinct().ToArray();
+            if(!renderers.Any(part=>part.activeSelf))throw new InvalidOperationException("没有可由衣装开关控制的衣片。");
             foreach(var part in renderers){
                 var item=Activator.CreateInstance(itemType);var target=Activator.CreateInstance(reference.FieldType);
                 reference.FieldType.GetMethod("Set",new[]{typeof(GameObject)}).Invoke(target,new object[]{part});

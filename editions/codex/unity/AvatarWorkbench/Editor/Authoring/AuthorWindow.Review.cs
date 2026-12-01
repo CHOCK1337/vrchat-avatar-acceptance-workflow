@@ -84,6 +84,9 @@ namespace AvatarWorkbench.Authoring
 
         void DrawUpdateReview(AuthorTarget t)
         {
+            var savedOutfit = AuthorService.Output(project,t);
+            using (new EditorGUI.DisabledScope(!t.body || !savedOutfit))
+                if (GUILayout.Button("鞋尖复核 · 已保存衣装")) AuthorFootwearReview.OpenSaved(t.body,savedOutfit);
             var key=project.productId+"/"+t.id;
             if(primedTarget!=key)
             {
@@ -97,6 +100,8 @@ namespace AvatarWorkbench.Authoring
             }
 
             var report=AuthorUpdateReview.Get(project,t);
+            if(report?.pending==true && !string.IsNullOrEmpty(report.candidateId) && GUILayout.Button("鞋尖复核 · 本次候选"))
+                Act(()=>{ job=AuthorFootwearReview.RequestCandidate(project,t,report); openAfter=false; compareUpdate=true; });
             var conflicts=AuthorService.Conflicts(t);
             if(shownReport!=report){Array.Clear(reviewPages,0,reviewPages.Length);shownReport=report;}
             if(report==null&&conflicts.Count==0)return;
@@ -149,7 +154,8 @@ namespace AvatarWorkbench.Authoring
             }
             if(report!=null && report.pending && !report.canCommit && conflicts.Count==0)
             {
-                EditorGUILayout.HelpBox(report.fastMaterial?"核对映射提示后重新执行快速材质检查。":"重新比较可恢复本次的冲突处理按钮。",MessageType.Info);
+                EditorGUILayout.HelpBox(report.menuBindingConflict?"定位开关后，在输入 Prefab 的 MA Object Toggle 中指定目标，保存并重新比较。也可以直接丢弃候选。":
+                    report.fastMaterial?"核对映射提示后重新执行快速材质检查。":"重新比较可恢复本次的冲突处理按钮。",MessageType.Info);
                 if(GUILayout.Button("重新比较以处理问题"))Act(()=>{
                     if(report.fastMaterial)PrepareMaterialUpdate(t,true);else PrepareUpdate(t);
                 });

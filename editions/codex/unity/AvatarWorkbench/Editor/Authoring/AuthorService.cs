@@ -237,7 +237,7 @@ namespace AvatarWorkbench.Authoring
                         End(BuildState.Reused,string.IsNullOrEmpty(j.fastMaterialFallback)?"已复用当前衣装。":"已复用当前衣装。 "+j.fastMaterialFallback);return;
                     }
                     j.input=AuthorAssets.Input(p,t);j.checkMs+=check.ElapsedMilliseconds;writing=new AuthorTransaction(p,t);
-                    AuthorBridge.MakeBaseline(p,t,t.body==p.sourceBody?p.sourceOutfit:t.converted,writing.Stage+"/New.prefab");
+                    j.toggleBindings=AuthorBridge.MakeBaseline(p,t,t.body==p.sourceBody?p.sourceOutfit:t.converted,writing.Stage+"/New.prefab");
                     j.state=BuildState.Generating;j.progress=.55f;return;
                 }
                 var raw=writing.Stage+"/New.prefab";var final=writing.Stage+"/Final.prefab";
@@ -259,6 +259,9 @@ namespace AvatarWorkbench.Authoring
                 if(conflicts.Count>0){
                     reviews[t.id]=conflicts;reviewInputs[t.id]=j.input;
                     if(!j.reviewOnly){End(BuildState.NeedsReview,"有 "+conflicts.Count+" 项修正需要处理，上次衣装保留。");return;}
+                }
+                if(!j.reviewOnly && j.toggleBindings.BlocksCommit){
+                    End(BuildState.NeedsReview,"衣装开关的绑定需要核对。请打开提交前核对，定位对应组件。");return;
                 }
                 var previous=j.reviewOnly?null:AuthorAssets.ReadManifest(p,t);
                 AuthorMeshCopySet convertedMeshes=null;
@@ -292,8 +295,11 @@ namespace AvatarWorkbench.Authoring
                 if(j.reviewOnly){
                     AuthorUpdateReview.Review(j,candidate,AssetDatabase.LoadAssetAtPath<GameObject>(final),conflicts,satisfied);
                     // Only staging files were written. Dispose releases the target immediately.
-                    writing.Commit();End(conflicts.Count==0?BuildState.AwaitingCommit:BuildState.NeedsReview,
-                        conflicts.Count==0?"候选已准备，请比较后提交。":"有 "+conflicts.Count+" 项修正需要处理，上次衣装保留。");return;
+                    writing.Commit();
+                    if(j.toggleBindings.BlocksCommit)End(BuildState.NeedsReview,"衣装开关的绑定需要核对，可定位修正或丢弃候选。");
+                    else End(conflicts.Count==0?BuildState.AwaitingCommit:BuildState.NeedsReview,
+                        conflicts.Count==0?"候选已准备，请比较后提交。":"有 "+conflicts.Count+" 项修正需要处理，上次衣装保留。");
+                    return;
                 }
                 var save=Stopwatch.StartNew();
                 StablePrefab.Publish(raw,AuthorAssets.Baseline(p,t),writing);

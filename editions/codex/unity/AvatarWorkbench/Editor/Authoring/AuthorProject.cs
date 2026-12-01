@@ -81,6 +81,7 @@ namespace AvatarWorkbench.Authoring
         internal long startedUtc = DateTime.UtcNow.Ticks;
         internal long ElapsedMs => Math.Max(0,(DateTime.UtcNow.Ticks-startedUtc)/TimeSpan.TicksPerMillisecond);
         internal AuthorUpdateReport approval;
+        internal AuthorObjectToggleBindings toggleBindings;
         public bool Good => state == BuildState.Ready || state == BuildState.Reused;
     }
 }
