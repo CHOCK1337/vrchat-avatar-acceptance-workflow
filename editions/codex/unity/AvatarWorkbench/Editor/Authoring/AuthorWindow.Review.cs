@@ -86,7 +86,10 @@ namespace AvatarWorkbench.Authoring
         {
             var savedOutfit = AuthorService.Output(project,t);
             using (new EditorGUI.DisabledScope(!t.body || !savedOutfit))
+            {
                 if (GUILayout.Button("鞋尖复核 · 已保存衣装")) AuthorFootwearReview.OpenSaved(t.body,savedOutfit);
+                if (GUILayout.Button("制作封闭靴遮挡变体")) AuthorFootCoverageWindow.Open(t.body,savedOutfit);
+            }
             var key=project.productId+"/"+t.id;
             if(primedTarget!=key)
             {

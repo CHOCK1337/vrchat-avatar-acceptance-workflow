@@ -209,6 +209,7 @@ namespace AvatarWorkbench.Authoring
 
         internal void RefreshFrame()
         {
+            InvalidateComparison(false);
             if (!copy) return;
             error = null;
             if (mode != 0 && !roles.Contains(mode))
@@ -237,9 +238,12 @@ namespace AvatarWorkbench.Authoring
 
         void SetCamera()
         {
+            float yaw = angle == 0 ? 0 : 58f;
+            if (preview.Pivot != center || !Mathf.Approximately(preview.Distance,distance*zoom) || !Mathf.Approximately(preview.Yaw,yaw))
+                InvalidateComparison(true);
             preview.Pivot = center;
             preview.Distance = distance * zoom;
-            preview.Yaw = angle == 0 ? 0 : 58f;
+            preview.Yaw = yaw;
             preview.Pitch = -7f;
             preview.Dirty = true;
         }
@@ -274,11 +278,8 @@ namespace AvatarWorkbench.Authoring
             if (EditorGUI.EndChangeCheck()) SetCamera();
             if (!string.IsNullOrEmpty(error)) EditorGUILayout.HelpBox(error, MessageType.Info);
             var rect = GUILayoutUtility.GetRect(140, 200, GUILayout.ExpandWidth(true), GUILayout.Height(Mathf.Clamp(position.height * .43f, 110, 500)));
-            if (Event.current.type == EventType.Repaint && string.IsNullOrEmpty(error))
-            {
-                var frame = preview.Render(rect);
-                if (frame) GUI.DrawTexture(rect, frame, ScaleMode.ScaleToFit);
-            }
+            DrawComparisonFrame(rect);
+            DrawComparisonPanel();
             search = EditorGUILayout.TextField("筛选构建后的部件", search);
             scroll = EditorGUILayout.BeginScrollView(scroll);
             for (int i = 0; i < parts.Length; i++)
@@ -297,6 +298,8 @@ namespace AvatarWorkbench.Authoring
         void OnDisable() => Clear();
         void Clear()
         {
+            InvalidateComparison(true);
+            drawnPixels = default; drawnViewport = default;
             if (requested == this) requested = null;
             waiting = null; expected = null;
             if (graph.IsValid()) graph.Destroy();

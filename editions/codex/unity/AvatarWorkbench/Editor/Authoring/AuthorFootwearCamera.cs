@@ -15,6 +15,9 @@ namespace AvatarWorkbench.Authoring
         public float Yaw, Pitch, Distance;
         public bool Dirty;
 
+        internal Vector2Int PixelSize => frame ? new Vector2Int(frame.width,frame.height) : default;
+        internal bool ReadyAt(Rect viewport) => scene != null && frame && !Dirty && size == viewport.size;
+
         internal void Open(GameObject processed)
         {
             scene = new PreviewRenderUtility();
