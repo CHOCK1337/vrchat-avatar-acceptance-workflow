@@ -217,11 +217,11 @@
     "Tests/Editor/AuthorFootwearComparisonTests.cs.meta": "cc0509904bbd34718a348f6184402a0dff0512ea9a14923059d240927ae93aa2",
     "Tests/Editor/WorkbenchPhysicsReferenceTests.cs": "24baf48074bb2f36584e7a44e0445d1d05f6d51355b74d17f98cbcec8eb86b04",
     "Tests/Editor/WorkbenchPhysicsReferenceTests.cs.meta": "442633d72209f2a7fc5d2050cec3a5dae3f031b4551debbd6cba54aec434d2e0",
-    "Editor/Authoring/AuthorSurfaceIntersection.cs": "b5cd2ab6fa065732c38622eb6cb77e9a75410bfa9cd13f2492e68bace0f5ab42",
+    "Editor/Authoring/AuthorSurfaceIntersection.cs": "28399f384f220745293c8180d54e624eb8f4020e7357f98e858d42f53a0455c0",
     "Editor/Authoring/AuthorSurfaceIntersection.cs.meta": "e2ce5b59ba2d09f572a5f05ba357408a2dbcfe4f59a56a426de352bc01800dd8",
-    "Editor/Authoring/AuthorSurfaceIntersectionWindow.cs": "2724ca6423a82f1d32728066a777fe1b20ecbdc58cf5ca260fc3ab65a677f49f",
+    "Editor/Authoring/AuthorSurfaceIntersectionWindow.cs": "be124d80c00180e8f83faec94f62831a3ad581da8218c8dd61063fbffd532a25",
     "Editor/Authoring/AuthorSurfaceIntersectionWindow.cs.meta": "988edd3bdca25ba596117daf8a3662a4447cf54a6f50d4eaf9a27876bb020deb",
-    "Tests/Editor/AuthorSurfaceIntersectionTests.cs": "e2cd4e4b94dca7a13bd6488c2c87748aba83d8eb088ce0b5b2a761461e3259c9",
+    "Tests/Editor/AuthorSurfaceIntersectionTests.cs": "465cb26be50db3b65c047e1bb39f700a2bf37be593690fde1aafbeb7cea85087",
     "Tests/Editor/AuthorSurfaceIntersectionTests.cs.meta": "d9e3abb7bc7325045054174e349e41f346df8d85a8d8e16610550bbd9153bd02"
   },
   "baseline_files": {
@@ -900,6 +900,15 @@
     "Editor/Authoring/AuthorFootwearReview.cs": [
       "5e3148f970fc4cc645ae853b52ddef81b7ea43856538b2e31b3fb3f427f67d4f",
       "f166c95a3a197586561d13d68866563167de5654ee405961241f5682e4296bce"
+    ],
+    "Editor/Authoring/AuthorSurfaceIntersection.cs": [
+      "b5cd2ab6fa065732c38622eb6cb77e9a75410bfa9cd13f2492e68bace0f5ab42"
+    ],
+    "Editor/Authoring/AuthorSurfaceIntersectionWindow.cs": [
+      "2724ca6423a82f1d32728066a777fe1b20ecbdc58cf5ca260fc3ab65a677f49f"
+    ],
+    "Tests/Editor/AuthorSurfaceIntersectionTests.cs": [
+      "e2cd4e4b94dca7a13bd6488c2c87748aba83d8eb088ce0b5b2a761461e3259c9"
     ]
   }
 }

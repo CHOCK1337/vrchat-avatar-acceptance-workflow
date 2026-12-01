@@ -13,7 +13,8 @@ namespace AvatarWorkbench.Authoring
     {
         // In world-space metres. Shared edges and coplanar surfaces are not transverse crossings.
         const float Epsilon = .000001f;
-        internal const int SampleLimit = 64;
+        const int CellsPerAxis = 4;
+        internal const int SampleLimit = CellsPerAxis * CellsPerAxis * CellsPerAxis;
 
         internal sealed class Sample
         {
@@ -27,6 +28,13 @@ namespace AvatarWorkbench.Authoring
             public long CrossingPairs;
             public int FirstExcluded, SecondExcluded;
             public readonly List<Sample> Samples = new List<Sample>();
+            internal int RepresentativeRegionCount;
+
+            internal int NextRegionIndex(int current)
+            {
+                if (RepresentativeRegionCount == 0) return -1;
+                return current >= 0 && current < RepresentativeRegionCount - 1 ? current + 1 : 0;
+            }
         }
 
         sealed class Surface
@@ -41,6 +49,71 @@ namespace AvatarWorkbench.Authoring
         {
             public Vector3 A, B, C, Normal, Low, High;
             public int Slot, Triangle;
+        }
+
+        sealed class SampleGrid
+        {
+            struct Cell
+            {
+                public Sample Representative;
+                public float LengthSquared;
+                public bool SharesInitialSample;
+            }
+
+            readonly Cell[] cells = new Cell[SampleLimit];
+            readonly Vector3 low, scale, origin;
+            readonly Result result;
+
+            internal SampleGrid(Result result, Vector3 low, Vector3 high, Vector3 origin)
+            {
+                this.result = result;
+                this.low = low;
+                this.origin = origin;
+                var size = high - low;
+                scale = new Vector3(AxisScale(size.x), AxisScale(size.y), AxisScale(size.z));
+            }
+
+            static float AxisScale(float extent) => extent > Epsilon ? CellsPerAxis / extent : 0f;
+            static int CellAxis(float scaled) => Mathf.Clamp((int)scaled, 0, CellsPerAxis - 1);
+
+            internal void Record(Face a, Face b, Vector3 start, Vector3 end)
+            {
+                bool initial = result.CrossingPairs++ < SampleLimit;
+                var position = Vector3.Scale((start + end) * .5f - low, scale);
+                int index = CellAxis(position.x) + CellsPerAxis * (CellAxis(position.y) + CellsPerAxis * CellAxis(position.z));
+                ref var cell = ref cells[index];
+                float lengthSquared = (end - start).sqrMagnitude;
+                bool representsCell = cell.Representative == null || lengthSquared > cell.LengthSquared;
+                if (!initial && !representsCell) return;
+
+                // A cell may reuse its sample once it no longer aliases the original traversal list.
+                var sample = initial || cell.SharesInitialSample || cell.Representative == null ? new Sample() : cell.Representative;
+                sample.FirstSlot = a.Slot;
+                sample.FirstTriangle = a.Triangle;
+                sample.SecondSlot = b.Slot;
+                sample.SecondTriangle = b.Triangle;
+                sample.WorldStart = origin + start;
+                sample.WorldEnd = origin + end;
+                if (initial) result.Samples.Add(sample);
+                if (representsCell)
+                    cell = new Cell { Representative = sample, LengthSquared = lengthSquared, SharesInitialSample = initial };
+            }
+
+            internal void Finish()
+            {
+                if (result.CrossingPairs <= SampleLimit) return;
+                var selected = new List<Sample>(SampleLimit);
+                foreach (var cell in cells)
+                    if (cell.Representative != null) selected.Add(cell.Representative);
+                result.RepresentativeRegionCount = selected.Count;
+                foreach (var sample in result.Samples)
+                {
+                    if (selected.Count == SampleLimit) break;
+                    if (!selected.Contains(sample)) selected.Add(sample);
+                }
+                result.Samples.Clear();
+                result.Samples.AddRange(selected);
+            }
         }
 
         sealed class Node
@@ -252,24 +325,21 @@ namespace AvatarWorkbench.Authoring
             return true;
         }
 
-        static void Visit(Node node, Face a, Face[] faces, int[] order, Vector3 origin, Result result, CancellationToken token)
+        static void Visit(Node node, Face a, Face[] faces, int[] order, SampleGrid samples, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             if (!Overlap(a.Low, a.High, node.Low, node.High)) return;
             if (node.Left != null)
             {
-                Visit(node.Left, a, faces, order, origin, result, token);
-                Visit(node.Right, a, faces, order, origin, result, token);
+                Visit(node.Left, a, faces, order, samples, token);
+                Visit(node.Right, a, faces, order, samples, token);
                 return;
             }
             for (int i = node.Start; i < node.Start + node.Count; i++)
             {
                 var b = faces[order[i]];
                 if (!Overlap(a.Low, a.High, b.Low, b.High) || !Crossing(a, b, out var start, out var end)) continue;
-                result.CrossingPairs++;
-                if (result.Samples.Count < SampleLimit)
-                    result.Samples.Add(new Sample { FirstSlot = a.Slot, FirstTriangle = a.Triangle, SecondSlot = b.Slot,
-                        SecondTriangle = b.Triangle, WorldStart = origin + start, WorldEnd = origin + end });
+                samples.Record(a, b, start, end);
             }
         }
 
@@ -297,7 +367,9 @@ namespace AvatarWorkbench.Authoring
             for (int i = 0; i < order.Length; i++) order[i] = i;
             var axes = new[] { new AxisComparer(b, 0), new AxisComparer(b, 1), new AxisComparer(b, 2) };
             var tree = Build(b, order, axes, 0, b.Length, token);
-            foreach (var face in a) Visit(tree, face, b, order, origin, result, token);
+            var samples = new SampleGrid(result, Vector3.Max(low, tree.Low), Vector3.Min(high, tree.High), origin);
+            foreach (var face in a) Visit(tree, face, b, order, samples, token);
+            samples.Finish();
             return result;
         }
     }

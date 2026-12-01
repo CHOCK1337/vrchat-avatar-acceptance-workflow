@@ -256,6 +256,10 @@ namespace AvatarWorkbench.Authoring
             if (result.FirstExcluded + result.SecondExcluded != 0)
                 EditorGUILayout.LabelField("跳过退化或隐藏后无有效坐标的三角面：" + result.FirstExcluded + " / " + result.SecondExcluded);
             if (result.Samples.Count == 0) return;
+            if (result.RepresentativeRegionCount > 0)
+                EditorGUILayout.LabelField("交线分布在 " + result.RepresentativeRegionCount + " 个空间区域，可定位 " +
+                    result.Samples.Count + " 条。前 " + result.RepresentativeRegionCount + " 条是各区最长的交线。",
+                    EditorStyles.wordWrappedLabel);
             EditorGUI.BeginChangeCheck();
             index = EditorGUILayout.IntSlider("交线样本", index + 1, 1, result.Samples.Count) - 1;
             if (EditorGUI.EndChangeCheck()) SceneView.RepaintAll();
@@ -264,6 +268,10 @@ namespace AvatarWorkbench.Authoring
                 "    第二层槽 " + sample.SecondSlot + " / 三角面 " + sample.SecondTriangle);
             using (new EditorGUI.DisabledScope(poseChanged || !first || !second))
             {
+                if (result.RepresentativeRegionCount > 0 && GUILayout.Button("定位下一个区域"))
+                {
+                    if (FocusSample(result.NextRegionIndex(index))) Repaint();
+                }
                 if (GUILayout.Button(focusPreview != null ? "在原预览定位交线" : "在 Scene 视图定位交线"))
                     FocusSample(index);
             }

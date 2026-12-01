@@ -66,6 +66,85 @@ namespace AvatarWorkbench.Authoring.Tests
             Assert.That(AuthorSurfaceIntersection.Check(b, 1, a, 0).CrossingPairs, Is.EqualTo(1));
         }
 
+        MeshRenderer DisconnectedTriangles(Vector3[] triangle, List<Vector3> centers)
+        {
+            var renderer = Part(triangle);
+            var mesh = renderer.GetComponent<MeshFilter>().sharedMesh;
+            var points = new Vector3[centers.Count * 3];
+            var indices = new int[points.Length];
+            for (int i = 0; i < points.Length; i++)
+            {
+                points[i] = centers[i / 3] + triangle[i % 3] * .0002f;
+                indices[i] = i;
+            }
+            mesh.vertices = points;
+            mesh.triangles = indices;
+            return renderer;
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void DenseSleeveCannotCrowdOtherCrossingRegionsOutOfSamples(bool reverse)
+        {
+            var centers = new List<Vector3>();
+            for (int i = 0; i < 65; i++) centers.Add(new Vector3(-.35f + i * .0008f, 0f, 0f));
+            centers.Add(new Vector3(.35f, 0f, 0f));
+            centers.Add(new Vector3(-.35f, .3f, 0f));
+            centers.Add(new Vector3(-.35f, 0f, .3f));
+            if (reverse) centers.Reverse();
+            var left = DisconnectedTriangles(Flat, centers);
+            var right = DisconnectedTriangles(Cross, centers);
+            var mesh = left.GetComponent<MeshFilter>().sharedMesh;
+            var vertices = mesh.vertices;
+            var indices = mesh.triangles;
+
+            var result = AuthorSurfaceIntersection.Check(left, 0, right, 0);
+            Assert.That(result.CrossingPairs, Is.EqualTo(centers.Count));
+            Assert.That(result.Samples.Count, Is.EqualTo(AuthorSurfaceIntersection.SampleLimit));
+            Assert.That(result.RepresentativeRegionCount, Is.EqualTo(4));
+            Assert.That(result.NextRegionIndex(0), Is.EqualTo(1));
+            Assert.That(result.NextRegionIndex(2), Is.EqualTo(3));
+            Assert.That(result.NextRegionIndex(3), Is.Zero);
+            Assert.That(result.NextRegionIndex(4), Is.Zero);
+            Assert.That(result.NextRegionIndex(result.Samples.Count - 1), Is.Zero);
+            var regions = new HashSet<string>();
+            for (int i = 0; i < result.RepresentativeRegionCount; i++)
+            {
+                var position = result.Samples[i].WorldPoint;
+                regions.Add(position.x > .3f ? "right sleeve" : position.y > .25f ? "shoulder" :
+                    position.z > .25f ? "back" : "left sleeve");
+            }
+            CollectionAssert.AreEquivalent(new[] { "right sleeve", "shoulder", "back", "left sleeve" }, regions);
+            var seen = new HashSet<int>();
+            foreach (var hit in result.Samples)
+            {
+                Assert.That(hit.SecondTriangle, Is.EqualTo(hit.FirstTriangle));
+                Assert.That(seen.Add(hit.FirstTriangle), Is.True, "duplicate triangle pair");
+                Assert.That(Vector3.Distance(hit.WorldPoint, centers[hit.FirstTriangle]), Is.LessThan(.00001f));
+            }
+            Assert.That(result.Samples.Exists(hit => hit.WorldPoint.x > .3f), Is.True, "right sleeve");
+            Assert.That(result.Samples.Exists(hit => hit.WorldPoint.y > .25f), Is.True, "shoulder");
+            Assert.That(result.Samples.Exists(hit => hit.WorldPoint.z > .25f), Is.True, "back");
+            Assert.That(result.Samples.Exists(hit => hit.WorldPoint.x < -.29f && hit.WorldPoint.y < .01f &&
+                hit.WorldPoint.z < .01f), Is.True, "left sleeve");
+            CollectionAssert.AreEqual(vertices, mesh.vertices);
+            CollectionAssert.AreEqual(indices, mesh.triangles);
+        }
+
+        [Test] public void AtSampleLimitEveryCrossingKeepsItsOriginalOrder()
+        {
+            var centers = new List<Vector3>();
+            for (int i = 0; i < AuthorSurfaceIntersection.SampleLimit; i++)
+                centers.Add(Vector3.right * (i * .001f));
+            var result = AuthorSurfaceIntersection.Check(DisconnectedTriangles(Flat, centers), 0,
+                DisconnectedTriangles(Cross, centers), 0);
+            Assert.That(result.CrossingPairs, Is.EqualTo(centers.Count));
+            Assert.That(result.Samples.Count, Is.EqualTo(centers.Count));
+            Assert.That(result.RepresentativeRegionCount, Is.Zero);
+            Assert.That(result.NextRegionIndex(0), Is.EqualTo(-1));
+            for (int i = 0; i < centers.Count; i++) Assert.That(result.Samples[i].FirstTriangle, Is.EqualTo(i));
+        }
+
         [Test] public void MergedRendererCanCompareTwoDistinctMaterialSlots()
         {
             var renderer = Part(Flat);
