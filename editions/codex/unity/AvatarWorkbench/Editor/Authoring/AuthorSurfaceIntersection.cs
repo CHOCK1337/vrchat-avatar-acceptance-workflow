@@ -49,6 +49,7 @@ namespace AvatarWorkbench.Authoring
             }
             public int FirstExcluded, SecondExcluded;
             public readonly List<Sample> Samples = new List<Sample>();
+            internal List<(int Slot, int Triangle)> FirstContacts;
             internal int RepresentativeRegionCount;
 
             internal int NextRegionIndex(int current)
@@ -256,12 +257,16 @@ namespace AvatarWorkbench.Authoring
         }
 
         internal static Task<Result> CheckAsync(Renderer first, int firstSlot, Renderer second, int secondSlot, CancellationToken token)
+            => QueueCheck(first, firstSlot, second, secondSlot, token, false);
+
+        static Task<Result> QueueCheck(Renderer first, int firstSlot, Renderer second, int secondSlot,
+            CancellationToken token, bool captureFirstFaces)
         {
             Validate(first, firstSlot, second, secondSlot);
             var a = Capture(first, firstSlot);
             var b = Capture(second, secondSlot);
             // Nothing below this boundary references a Unity object or scene.
-            return Task.Run(() => Scan(a, b, token), token);
+            return Task.Run(() => Scan(a, b, token, captureFirstFaces), token);
         }
 
         internal static Transform[] WeightedBones(SkinnedMeshRenderer skin)
@@ -288,7 +293,7 @@ namespace AvatarWorkbench.Authoring
             if (grouped && (!accessoryRoot || !firstChain || accessoryRoot == firstChain || !firstChain.IsChildOf(accessoryRoot) ||
                 first != second || (firstSlot >= 0 && secondSlot >= 0 && firstSlot != secondSlot)))
                 throw new InvalidOperationException("附件根须是第一层骨链的上级，且两层须在同一网格的重叠材质槽。");
-            if (ReferenceEquals(firstChain, null)) return CheckAsync(first, firstSlot, second, secondSlot, token);
+            if (ReferenceEquals(firstChain, null)) return QueueCheck(first, firstSlot, second, secondSlot, token, first != second);
             Validate(first, firstSlot, second, secondSlot, true);
             if (!firstChain || !(first is SkinnedMeshRenderer skin) || !skin.sharedMesh)
                 throw new InvalidOperationException("所选骨链或蒙皮衣片已失效，请重新选择。");
@@ -543,10 +548,11 @@ namespace AvatarWorkbench.Authoring
             return Build(faces, order, axes, 0, faces.Length, token);
         }
 
-        static Result Scan(Surface first, Surface second, CancellationToken token)
+        static Result Scan(Surface first, Surface second, CancellationToken token, bool captureFirstFaces = false)
         {
             Vector3 origin = first.ToWorld.MultiplyPoint3x4(Vector3.zero);
             var result = new Result();
+            if (captureFirstFaces) result.FirstContacts = new List<(int, int)>();
             TransformPoints(first, origin, token);
             if (!ReferenceEquals(first.Points, second.Points)) TransformPoints(second, origin, token);
             var a = Faces(first, token, out result.FirstExcluded);
@@ -583,7 +589,11 @@ namespace AvatarWorkbench.Authoring
             if (kept != b.Length) Array.Resize(ref b, kept);
             var tree = IndexFaces(b, token, out var order);
             var samples = new SampleGrid(result, Vector3.Max(low, tree.Low), Vector3.Min(high, tree.High), origin);
-            foreach (var face in a) Visit(tree, face, b, order, samples, token);
+            foreach (var face in a)
+            {
+                long collisions = Visit(tree, face, b, order, samples, token);
+                if (collisions > 0) result.FirstContacts?.Add((face.Slot, face.Triangle));
+            }
             samples.Finish();
             return result;
         }

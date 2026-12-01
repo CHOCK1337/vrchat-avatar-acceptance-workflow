@@ -13,6 +13,15 @@ namespace AvatarWorkbench.Authoring
             var check = AuthorSurfaceIntersectionWindow.OpenPreview(copy, parts, FocusIntersection);
             check.ShapeLinks = shapeLinks;
             check.FrameMotionSurface = FrameMotionSurface;
+            check.ShowContactArea = PreviewContactArea;
+        }
+
+        void PreviewContactArea(Renderer renderer, (int Slot, int Triangle)[] faces)
+        {
+            if (!copy) return;
+            InvalidateComparison(true);
+            preview.MarkContacts(renderer, faces);
+            Repaint();
         }
 
         void FrameMotionSurface(Bounds bounds)

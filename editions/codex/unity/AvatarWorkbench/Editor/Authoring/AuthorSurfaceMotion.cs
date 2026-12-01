@@ -298,6 +298,16 @@ namespace AvatarWorkbench.Authoring
         static bool SameRotation(Quaternion a, Quaternion b) => a.Equals(b) ||
             (a.x == -b.x && a.y == -b.y && a.z == -b.z && a.w == -b.w);
 
+        // A Unity constraint can write the same rest transform back with float roundoff.
+        internal static bool SamePosition(Vector3 a, Vector3 b) => a.Equals(b) || (a - b).sqrMagnitude <= 1e-14f;
+
+        internal static bool SamePoseRotation(Quaternion a, Quaternion b)
+        {
+            float sign = Quaternion.Dot(a, b) < 0 ? -1f : 1f;
+            var difference = new Vector4(a.x - sign * b.x, a.y - sign * b.y, a.z - sign * b.z, a.w - sign * b.w);
+            return difference.sqrMagnitude <= 1e-12f;
+        }
+
         internal static Vector3 Offset(int i) => new Vector3(.075f * Mathf.Sin(.33f * i), 0, .025f * Mathf.Sin(.27f * i));
 
         // At most one SDK step or one completed background result is consumed per editor update.
@@ -385,7 +395,7 @@ namespace AvatarWorkbench.Authoring
                 bool changed = replayed != null && k < replayed.Length && replayed[k].Index == i;
                 Vector3 p = changed ? replayed[k].Position : originalPositions[i];
                 Quaternion q = changed ? replayed[k++].Rotation : expectedRestRotations[i];
-                if (!t.localPosition.Equals(p) || !SameRotation(t.localRotation, q)) return false;
+                if (!SamePosition(t.localPosition, p) || !SamePoseRotation(t.localRotation, q)) return false;
             }
             return true;
         }

@@ -97,6 +97,7 @@ namespace AvatarWorkbench.Authoring
             window.fitColliderContext = null;
             window.ShapeLinks = null;
             window.FrameMotionSurface = null;
+            window.ShowContactArea = null;
             window.previewRoot = root;
             window.previewParts = parts.Where(r => r && AuthorSurfaceIntersection.MeshOf(r)).ToArray();
             window.previewPaths = new string[window.previewParts.Length + 1];
@@ -126,6 +127,7 @@ namespace AvatarWorkbench.Authoring
             previewParts = null; previewPaths = null; previewRoot = null; focusPreview = null;
             ShapeLinks = null;
             FrameMotionSurface = null;
+            ShowContactArea = null;
             first = second = null; firstSlot = secondSlot = -1;
         }
 

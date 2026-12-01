@@ -59,6 +59,7 @@ namespace AvatarWorkbench.Authoring
 
         void DisposeMotion()
         {
+            EndContactArea();
             var previous = motion;
             motion = null; frameLabels = null;
             colliderTrial = null;
@@ -202,6 +203,7 @@ namespace AvatarWorkbench.Authoring
             focusPreview?.Invoke(null);
             if (result.Samples.Count > 0) FocusSample(0);
             else FrameMotionSurface?.Invoke(result.FirstWorldBounds);
+            RefreshContactArea();
             Repaint();
             return true;
         }
@@ -213,6 +215,7 @@ namespace AvatarWorkbench.Authoring
             leftPose = new PoseStamp(first); rightPose = new PoseStamp(second);
             result = null;
             focusPreview?.Invoke(null);
+            RefreshContactArea();
             Repaint();
         }
 
@@ -298,6 +301,7 @@ namespace AvatarWorkbench.Authoring
             viewWeight = value;
             RebuildFrameList();
             if (motion.Displayed >= 0) ShowMotionFrame(motion.Displayed);
+            else RefreshContactArea();
             Repaint();
         }
 
@@ -406,6 +410,7 @@ namespace AvatarWorkbench.Authoring
             if (crossedFrames > 0)
                 EditorGUILayout.LabelField("首次在第 " + (groupFirst + 1) + " 帧，最多在第 " + (groupWorst + 1) +
                     " 帧（" + motion.Frames[groupWorst].At(viewWeight).For(contactSet).CrossingPairs + " 对）。", EditorStyles.wordWrappedLabel);
+            DrawContactArea();
             chosenFrame = EditorGUILayout.Popup("选择动作帧", chosenFrame, frameLabels);
             if (GUILayout.Button("在原预览查看这一帧")) ShowMotionFrame(chosenFrame);
             if (motion == null) return;

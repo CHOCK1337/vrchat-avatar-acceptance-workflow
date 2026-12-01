@@ -10,6 +10,19 @@ namespace AvatarWorkbench.Authoring.Tests
 {
     public sealed class AuthorSurfaceMotionTests
     {
+        [Test]
+        public void ConstraintRoundoffKeepsRecordedPoseCurrent()
+        {
+            var captured = new Vector3(-.00042053606f, .0634830818f, .0444135405f);
+            var readback = new Vector3(-.000420542754f, .0634830818f, .044413507f);
+            Assert.That(AuthorSurfaceMotion.SamePosition(captured, readback), Is.True);
+            Assert.That(AuthorSurfaceMotion.SamePosition(captured, readback + Vector3.right * .00001f), Is.False);
+            var rotation = new Quaternion(-.0142177846f, .049602326f, .0323226824f, .998144686f);
+            var rewritten = new Quaternion(-.0142178787f, .0496022627f, .0323225558f, .998144686f);
+            Assert.That(AuthorSurfaceMotion.SamePoseRotation(rotation, rewritten), Is.True);
+            Assert.That(AuthorSurfaceMotion.SamePoseRotation(rotation, Quaternion.AngleAxis(.01f, Vector3.right) * rewritten), Is.False);
+        }
+
         static GameObject Child(string name, Transform parent)
         {
             var child = new GameObject(name);

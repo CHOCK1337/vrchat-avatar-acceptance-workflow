@@ -82,6 +82,7 @@ namespace AvatarWorkbench.Authoring
             reportInspection = AuthorSurfaceIntersectionWindow.OpenPreview(copy, parts, FocusIntersection);
             reportInspection.ShapeLinks = shapeLinks;
             reportInspection.FrameMotionSurface = FrameMotionSurface;
+            reportInspection.ShowContactArea = PreviewContactArea;
             if (reportOpponent == reportBody && reportCandidate)
                 reportInspection.BindFitCollider(reportCandidate, fitReport, reportOutfit, reportGarment, reportBody, reportCandidateHash);
             reportInspection.BeginFocused(reportGarment, reportOpponent);

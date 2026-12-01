@@ -10,6 +10,8 @@ namespace AvatarWorkbench.Authoring
     {
         PreviewRenderUtility scene;
         Texture frame;
+        Mesh contactArea;
+        Material contactMaterial;
         Vector2 size;
         public Vector3 Pivot;
         public float Yaw, Pitch, Distance;
@@ -19,6 +21,22 @@ namespace AvatarWorkbench.Authoring
 
         internal Vector2Int PixelSize => frame ? new Vector2Int(frame.width,frame.height) : default;
         internal bool ReadyAt(Rect viewport) => scene != null && frame && !Dirty && size == viewport.size;
+        internal bool ShowingContactArea => contactArea;
+
+        internal void MarkContacts(Renderer renderer, (int Slot, int Triangle)[] faces)
+        {
+            if (contactArea) UnityEngine.Object.DestroyImmediate(contactArea);
+            contactArea = null;
+            Dirty = true;
+            if (!renderer || faces.Length == 0) return;
+            if (!contactMaterial)
+            {
+                var shader = Shader.Find("Unlit/Color");
+                if (!shader) throw new InvalidOperationException("当前编辑器缺少预览标记使用的 Unlit/Color Shader。");
+                contactMaterial = new Material(shader) { color = new Color(1f, .42f, .14f), hideFlags = HideFlags.HideAndDontSave };
+            }
+            contactArea = AuthorSurfaceIntersection.CaptureContactArea(renderer, faces);
+        }
 
         internal void Open(GameObject processed)
         {
@@ -50,7 +68,11 @@ namespace AvatarWorkbench.Authoring
             scene.camera.nearClipPlane = Mathf.Max(.001f,Distance/1000);
             scene.camera.farClipPlane = Mathf.Max(10f,Distance*5);
             scene.BeginPreview(new Rect(0,0,rect.width,rect.height),GUIStyle.none);
-            try { scene.Render(true); }
+            try
+            {
+                if (contactArea) scene.DrawMesh(contactArea, Matrix4x4.identity, contactMaterial, 0);
+                scene.Render(true);
+            }
             finally { frame=scene.EndPreview(); }
             size=rect.size; Dirty=false;
             return frame;
@@ -59,6 +81,9 @@ namespace AvatarWorkbench.Authoring
         public void Dispose()
         {
             if (scene!=null) scene.Cleanup();
+            if (contactArea) UnityEngine.Object.DestroyImmediate(contactArea);
+            if (contactMaterial) UnityEngine.Object.DestroyImmediate(contactMaterial);
+            contactArea = null; contactMaterial = null;
             scene=null; frame=null;
         }
     }

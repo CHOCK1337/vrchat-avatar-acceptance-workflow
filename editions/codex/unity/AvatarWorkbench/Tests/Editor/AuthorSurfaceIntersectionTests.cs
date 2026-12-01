@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 using Object = UnityEngine.Object;
@@ -80,6 +82,24 @@ namespace AvatarWorkbench.Authoring.Tests
             mesh.vertices = points;
             mesh.triangles = indices;
             return renderer;
+        }
+
+        [Test]
+        public void ContactAreaKeepsAllCrossingFacesBeyondTheDisplaySampleLimit()
+        {
+            var centers = Enumerable.Range(0, 75).Select(i => new Vector3(-.3f + .001f * i, 0, 0)).ToList();
+            var first = DisconnectedTriangles(Flat, centers);
+            var second = DisconnectedTriangles(Cross, centers);
+            var frame = AuthorSurfaceIntersection.CheckMotionAsync(first, -1, second, -1, null, CancellationToken.None)
+                .GetAwaiter().GetResult();
+            Assert.That(frame.Samples.Count, Is.EqualTo(AuthorSurfaceIntersection.SampleLimit));
+            Assert.That(frame.CrossingPairs, Is.EqualTo(centers.Count));
+            var area = AuthorSurfaceIntersection.ContactArea(new[] { frame, frame });
+            Assert.That(area.Select(face => face.Triangle), Is.EqualTo(Enumerable.Range(0, centers.Count)));
+            var marker = AuthorSurfaceIntersection.CaptureContactArea(first, area);
+            owned.Add(marker);
+            Assert.That(marker.vertexCount, Is.EqualTo(centers.Count * 3));
+            Assert.That(first.GetComponent<MeshFilter>().sharedMesh.triangles.Length, Is.EqualTo(75 * 3));
         }
 
         [TestCase(false)]

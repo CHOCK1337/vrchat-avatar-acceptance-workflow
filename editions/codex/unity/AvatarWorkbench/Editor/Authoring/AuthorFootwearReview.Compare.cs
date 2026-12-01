@@ -255,7 +255,7 @@ namespace AvatarWorkbench.Authoring
                 }
             }
             int control = GUIUtility.GetControlID(FocusType.Passive,viewport);
-            if ((mode != 0 && !CanCompareGarment) || !string.IsNullOrEmpty(error) || drawnPixels.x <= 0) return;
+            if (preview.ShowingContactArea || (mode != 0 && !CanCompareGarment) || !string.IsNullOrEmpty(error) || drawnPixels.x <= 0) return;
             var image = FitImage(viewport,drawnPixels.x,drawnPixels.y);
             if (image.width <= 0 || image.height <= 0) return;
             if (ev.type == EventType.MouseDown && ev.button == 0 && image.Contains(ev.mousePosition))
@@ -292,6 +292,7 @@ namespace AvatarWorkbench.Authoring
 
         void DrawComparisonPanel()
         {
+            if (preview.ShowingContactArea) return;
             if (ReviewingReport) { DrawGarmentComparisonPanel(); return; }
             if (mode != 0) return;
             if (selectedRegion.width <= 0 || selectedRegion.height <= 0)
