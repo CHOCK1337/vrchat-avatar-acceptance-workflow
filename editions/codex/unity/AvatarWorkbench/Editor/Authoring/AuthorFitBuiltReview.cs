@@ -214,6 +214,9 @@ namespace AvatarWorkbench.Authoring
                                 var fold = AuthorMeshFold.Compare(row.correctionBaseline, affine.Mesh);
                                 if (fold.Turned + fold.Collapsed == 0)
                                 {
+                                    bool refined = AuthorFitLimbClearance.Refine(affine, row.correctionBaseline,
+                                        authored, raw, body, rig, part, builtBody, layers, Pose,
+                                        () => progress?.Invoke("复查局部交面 " + part.name, .94f));
                                     var weights = AuthorFitLimbClearance.ShapeWeights(raw);
                                     UnityEditor.EditorUtility.CopySerialized(affine.Mesh, raw.sharedMesh);
                                     AuthorFitLimbClearance.RestoreWeights(raw, weights);
@@ -226,6 +229,7 @@ namespace AvatarWorkbench.Authoring
                                     row.builtAfter = affine.Counts;
                                     row.builtCorrection = true;
                                     row.summary += $" 已按 {affine.Segments} 个独立骨段调整衣片位置与宽度，保留形态帧。";
+                                    if (refined) row.summary += " 已复查骨段调整后的残留，并在各姿势及衣层保护下局部避让。";
                                 }
                             }
                             finally

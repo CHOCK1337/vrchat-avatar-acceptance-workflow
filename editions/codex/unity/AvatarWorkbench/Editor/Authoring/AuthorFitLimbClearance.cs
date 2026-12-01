@@ -178,6 +178,111 @@ namespace AvatarWorkbench.Authoring
             }
         }
 
+        // Coarse alignment can expose a small contact patch that is cheaper and safer to move locally.
+        // The approved coarse pair remains usable if any of the additional checks reject the fine trial.
+        internal static bool Refine(Result coarse, AuthorMeshFold.Snapshot original,
+            Animator authoredRig, SkinnedMeshRenderer raw, SkinnedMeshRenderer rawBody,
+            Animator builtRig, SkinnedMeshRenderer built, SkinnedMeshRenderer body,
+            Renderer[] neighbours, Action<int> pose, Action checkpoint)
+        {
+            if (coarse.Counts.All(n => n == 0)) return false;
+            var coarseGeometry = AuthorMeshFold.Capture(coarse.Mesh);
+            if (!AuthorMeshFold.SameGeometry(coarseGeometry, coarse.ProcessedMesh)) return false;
+
+            var rawMesh = raw.sharedMesh;
+            var builtMesh = built.sharedMesh;
+            var rawWeights = ShapeWeights(raw);
+            var builtWeights = ShapeWeights(built);
+            var builtBounds = built.localBounds;
+            var trial = Object.Instantiate(coarse.ProcessedMesh);
+            Mesh rawTrial = null;
+            long[] acceptedCounts = null;
+
+            void EachPose(Action sample)
+            {
+                try
+                {
+                    for (int i = 0; i < coarse.Counts.Length; i++) { pose(i); sample(); }
+                }
+                finally { pose(0); }
+            }
+
+            try
+            {
+                built.sharedMesh = trial;
+                RestoreWeights(built, builtWeights);
+                var repair = AuthorFitClearance.Repair(builtRig, built, body, checkpoint, EachPose);
+                if (repair.Steps == 0) return false;
+                var points = trial.vertices;
+                var faces = original.Indices.SelectMany(slot => slot).ToArray();
+                if (!AuthorFitClearance.Safe(original, trial, points, faces)) return false;
+
+                var counts = new long[coarse.Counts.Length];
+                var opponents = new Renderer[] { body }.Concat(neighbours).ToArray();
+                for (int i = 0; i < counts.Length; i++)
+                {
+                    checkpoint?.Invoke();
+                    pose(i);
+                    var frame = new AuthorSurfaceIntersection.CountFrame(built, opponents);
+                    built.sharedMesh = coarse.ProcessedMesh;
+                    RestoreWeights(built, builtWeights);
+                    var before = frame.CaptureMoving();
+                    built.sharedMesh = trial;
+                    RestoreWeights(built, builtWeights);
+                    var after = frame.CaptureMoving();
+                    counts[i] = after(0, coarse.Counts[i] + 1);
+                    if (counts[i] > coarse.Counts[i]) return false;
+                    for (int j = 1; j < opponents.Length; j++)
+                    {
+                        long firstIncrease = before(j, long.MaxValue) + 1;
+                        if (after(j, firstIncrease) >= firstIncrease) return false;
+                    }
+                }
+                if (counts.Sum() >= coarse.Counts.Sum()) return false;
+
+                raw.sharedMesh = coarse.Mesh;
+                RestoreWeights(raw, rawWeights);
+                var authored = AuthorFitClearance.PrepareAuthored(authoredRig, raw, rawBody);
+                var authoredBefore = authored.Measure(checkpoint);
+                rawTrial = Object.Instantiate(coarse.Mesh);
+                rawTrial.vertices = points;
+                if (!AuthorFitClearance.Safe(original, rawTrial, points, faces)) return false;
+                raw.sharedMesh = rawTrial;
+                RestoreWeights(raw, rawWeights);
+                var authoredAfter = authored.Measure(checkpoint);
+                if (authoredAfter.Where((n, i) => n > authoredBefore[i]).Any()) return false;
+
+                AuthorFitShading.Transport(rawTrial, coarseGeometry.Positions, points, faces);
+                rawTrial.RecalculateBounds();
+                rawTrial.name = coarse.Mesh.name;
+                rawTrial.hideFlags = coarse.Mesh.hideFlags;
+                trial.name = coarse.ProcessedMesh.name;
+                trial.hideFlags = coarse.ProcessedMesh.hideFlags;
+                acceptedCounts = counts;
+            }
+            finally
+            {
+                raw.sharedMesh = rawMesh;
+                RestoreWeights(raw, rawWeights);
+                built.sharedMesh = builtMesh;
+                built.localBounds = builtBounds;
+                RestoreWeights(built, builtWeights);
+                pose(0);
+                if (acceptedCounts == null)
+                {
+                    if (rawTrial) Object.DestroyImmediate(rawTrial);
+                    Object.DestroyImmediate(trial);
+                }
+            }
+
+            Object.DestroyImmediate(coarse.Mesh);
+            Object.DestroyImmediate(coarse.ProcessedMesh);
+            coarse.Mesh = rawTrial;
+            coarse.ProcessedMesh = trial;
+            coarse.Counts = acceptedCounts;
+            return true;
+        }
+
         internal static long[] MeasureImprovement(long[] floor, long best, Func<int, long, long> measure)
         {
             var counts = new long[floor.Length];

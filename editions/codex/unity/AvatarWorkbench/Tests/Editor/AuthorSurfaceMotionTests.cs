@@ -91,6 +91,9 @@ namespace AvatarWorkbench.Authoring.Tests
                 var joint = Child("Tie", root.transform);
                 Child("Tip", joint.transform).transform.localPosition = Vector3.down * .07f;
                 joint.AddComponent(pb);
+                var anchor = Child("Clothing anchor", root.transform).transform;
+                AuthorParentFollow.Bind(anchor, root.transform);
+                var constraint = anchor.GetComponent<UnityEngine.Animations.ParentConstraint>();
                 var first = Child("Cloth", root.transform).AddComponent<SkinnedMeshRenderer>();
                 cloth.vertices = new[] { new Vector3(3, -1, 0), new Vector3(5, -1, 0), new Vector3(4, 1, 0) };
                 cloth.triangles = new[] { 0, 1, 2 };
@@ -107,6 +110,7 @@ namespace AvatarWorkbench.Authoring.Tests
                 var second = other.AddComponent<MeshRenderer>();
                 using (var check = new AuthorSurfaceMotion(root, first, 0, second, 0, null, null, 0))
                 {
+                    Assert.That(constraint.enabled, Is.False, "display clone only");
                     CollectionAssert.AreEqual(new[] { 0f, 25f, 37f, 50f, 75f, 100f }, check.Weights);
                     var deadline = DateTime.UtcNow.AddSeconds(20);
                     while (!check.Complete && DateTime.UtcNow < deadline)
@@ -123,6 +127,9 @@ namespace AvatarWorkbench.Authoring.Tests
                         Assert.That(frame.At(5).CrossingPairs, Is.EqualTo(1));
                         Assert.That(frame.At(2), Is.SameAs(frame.Result));
                     }
+                    anchor.localPosition = Vector3.up * .002f;
+                    Assert.That(check.Current(), Is.False, "author adjustment");
+                    anchor.localPosition = Vector3.zero;
                     Assert.That(check.ShowAtWeight(12, 5), Is.True);
                     var pose = root.transform.localPosition;
                     Assert.That(first.GetBlendShapeWeight(0), Is.EqualTo(100));
@@ -135,10 +142,12 @@ namespace AvatarWorkbench.Authoring.Tests
                     first.SetBlendShapeWeight(0, 57f);
                     Assert.That(check.Current(), Is.False);
                 }
+                Assert.That(constraint.enabled, Is.True);
                 Assert.That(first.GetBlendShapeWeight(0), Is.EqualTo(57f));
                 using (var early = new AuthorSurfaceMotion(root, first, 0, second, 0, null, null, 0))
                     for (int i = 0; i <= AuthorSurfaceMotion.WarmupSteps; i++) early.Tick();
                 Assert.That(first.GetBlendShapeWeight(0), Is.EqualTo(57f));
+                Assert.That(constraint.enabled, Is.True, "cancel also restores the native solver");
             }
             finally
             {

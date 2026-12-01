@@ -12,8 +12,8 @@ namespace AvatarWorkbench.Authoring
     {
         const Axis AllAxes = Axis.X | Axis.Y | Axis.Z;
 
-        readonly List<(Transform node, Transform source, Vector3 offset, Quaternion rotation,
-            Vector3 restPosition, Quaternion restRotation)> ordered = new List<(Transform, Transform, Vector3,
+        readonly List<(ParentConstraint constraint, Transform node, Transform source, Vector3 offset, Quaternion rotation,
+            Vector3 restPosition, Quaternion restRotation)> ordered = new List<(ParentConstraint, Transform, Transform, Vector3,
                 Quaternion, Vector3, Quaternion)>();
         readonly Transform[] unsampledParents;
 
@@ -55,7 +55,7 @@ namespace AvatarWorkbench.Authoring
                     source.sourceTransform.IsChildOf(node) || !ResolveLine(source.sourceTransform) || !ResolveLine(node.parent))
                     return false;
 
-                ordered.Add((node, source.sourceTransform, parent.GetTranslationOffset(0),
+                ordered.Add((parent, node, source.sourceTransform, parent.GetTranslationOffset(0),
                     Quaternion.Euler(parent.GetRotationOffset(0)), node.localPosition, node.localRotation));
                 ready.Add(node);
                 return true;
@@ -68,6 +68,12 @@ namespace AvatarWorkbench.Authoring
             var bones = renderer.bones;
             return unsampledParents.Any(ancestor => renderer.transform.IsChildOf(ancestor) ||
                 bones.Any(bone => bone && bone.IsChildOf(ancestor)));
+        }
+
+        internal void SetNativeEnabled(bool enabled)
+        {
+            foreach (var link in ordered)
+                if (link.constraint) link.constraint.enabled = enabled;
         }
 
         internal void Apply()

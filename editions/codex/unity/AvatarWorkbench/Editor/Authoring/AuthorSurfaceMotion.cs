@@ -42,6 +42,7 @@ namespace AvatarWorkbench.Authoring
         Scene simulation;
         GameObject clone;
         WorkbenchPhysicsPreview physics;
+        AuthorParentFollow heldPreviewParents;
         Renderer a, b;
         Transform chain, group;
         Transform[] target, simulated, parents;
@@ -136,6 +137,10 @@ namespace AvatarWorkbench.Authoring
                 // SDK ReEstablishPhysBoneRoot uses transform.root when registering each chain.
                 clone.transform.SetParent(null, true);
                 Object.DestroyImmediate(holder);
+                // The simulation clone retains the native solver. Hold the display clone so
+                // Unity cannot rewrite a saved-frame pose between inspection and replay.
+                heldPreviewParents = new AuthorParentFollow(root.transform);
+                heldPreviewParents.SetNativeEnabled(false);
                 // Match by sibling/component order, including duplicate names.
                 target = root.GetComponentsInChildren<Transform>(true);
                 simulated = clone.GetComponentsInChildren<Transform>(true);
@@ -479,8 +484,13 @@ namespace AvatarWorkbench.Authoring
             // A background scan has already copied its vertices and uses no Unity objects.
             if (pending != null) pending.ContinueWith(t => { var ignored = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
             cancellation.Dispose();
-            RestoreReplay();
-            EndSimulation();
+            try { RestoreReplay(); }
+            finally
+            {
+                heldPreviewParents?.SetNativeEnabled(true);
+                heldPreviewParents = null;
+                EndSimulation();
+            }
         }
     }
 }

@@ -271,6 +271,59 @@ namespace AvatarWorkbench.Authoring.Tests
         }
 
         [Test]
+        public void RefinesRemainingContactAfterTheCoarseFitAndProtectsTheNextLayer()
+        {
+            var rawRig = AvatarRig("草稿", .27f, .27f);
+            var builtRig = AvatarRig("构建", .27f, .27f);
+            SkinnedMeshRenderer Triangle(Animator rig, Vector3 p0, Vector3 p1, Vector3 p2)
+            {
+                var part = Skin(rig.transform, new[] { rig.transform }, new[] { p0, p1, p2 },
+                    new[] { One(0), One(0), One(0) });
+                part.transform.localPosition = Vector3.zero;
+                part.sharedMesh.bindposes = new[] { Matrix4x4.identity };
+                part.sharedMesh.normals = new[] { Vector3.forward, Vector3.forward, Vector3.forward };
+                return part;
+            }
+
+            var a = new Vector3(-.015f, -.015f, -.002f);
+            var b = new Vector3(.015f, -.015f, .001f);
+            var c = new Vector3(0, .015f, .001f);
+            var raw = Triangle(rawRig, a, b, c);
+            var built = Triangle(builtRig, a, b, c);
+            var rawBody = Triangle(rawRig, new Vector3(-.1f, -.1f, -.08f), new Vector3(.1f, -.1f, -.08f),
+                new Vector3(0, .1f, -.08f));
+            var body = Triangle(builtRig, new Vector3(-.1f, -.1f, 0f), new Vector3(.1f, -.1f, 0f),
+                new Vector3(0, .1f, 0f));
+            var before = AuthorMeshFold.Capture(raw.sharedMesh);
+            var baseline = AuthorSurfaceIntersection.Check(built, -1, body, -1).CrossingPairs;
+            Assert.That(baseline, Is.EqualTo(1));
+            AuthorFitLimbClearance.Result Coarse() => new AuthorFitLimbClearance.Result
+            {
+                Mesh = Own(Object.Instantiate(raw.sharedMesh)), ProcessedMesh = Own(Object.Instantiate(built.sharedMesh)),
+                Counts = new[] { baseline, baseline }
+            };
+            bool Refine(AuthorFitLimbClearance.Result result, params Renderer[] neighbours)
+                => AuthorFitLimbClearance.Refine(result, before, rawRig, raw, rawBody, builtRig, built, body, neighbours, _ => { }, null);
+            var accepted = Coarse();
+            Assert.That(Refine(accepted), Is.True);
+            Own(accepted.Mesh); Own(accepted.ProcessedMesh);
+            CollectionAssert.AreEqual(new long[] { 0, 0 }, accepted.Counts);
+
+            // Put a small piece of adjacent fabric through the candidate, above the original.
+            var vertices = accepted.ProcessedMesh.vertices;
+            var middle = (vertices[0] + vertices[1] + vertices[2]) / 3;
+            var neighbour = Triangle(builtRig, middle + new Vector3(-.002f, -.002f, -.001f),
+                middle + new Vector3(.002f, -.002f, -.001f), middle + new Vector3(0, .002f, .001f));
+            Assert.That(AuthorSurfaceIntersection.Check(built, -1, neighbour, -1).CrossingPairs, Is.Zero);
+            var fallback = Coarse();
+            var coarseMesh = fallback.Mesh;
+            Assert.That(Refine(fallback, neighbour), Is.False);
+            Assert.That(fallback.Mesh, Is.SameAs(coarseMesh));
+            CollectionAssert.AreEqual(before.Positions, raw.sharedMesh.vertices);
+            CollectionAssert.AreEqual(before.Positions, built.sharedMesh.vertices);
+        }
+
+        [Test]
         public void DuplicateSourceBranchesRequireReviewBeforeWritingTheCandidate()
         {
             var src=AvatarRig("甲",.25f,.25f);
