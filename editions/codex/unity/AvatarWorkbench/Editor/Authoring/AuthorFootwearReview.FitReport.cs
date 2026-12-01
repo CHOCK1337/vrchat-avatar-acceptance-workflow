@@ -63,6 +63,8 @@ namespace AvatarWorkbench.Authoring
                 window.reportCandidate = candidate;
                 window.reportCandidateHash = AssetDatabase.GetAssetDependencyHash(AssetDatabase.GetAssetPath(candidate));
                 window.fitReport = report;
+                window.reportPart = part;
+                window.reportPose = pose;
                 window.reportOpponent = window.reportBody;
                 window.roles[Array.IndexOf(window.parts, window.reportBody)] = 1;
                 window.roles[Array.IndexOf(window.parts, window.reportGarment)] = 2;
@@ -90,6 +92,7 @@ namespace AvatarWorkbench.Authoring
 
         void ForgetReport()
         {
+            StopLocalPatch(null);
             StopOriginalLayerScan(null);
             ClearLayerToggle(null);
             if (reportInspection) reportInspection.ReleasePreview(copy);
@@ -99,12 +102,14 @@ namespace AvatarWorkbench.Authoring
             reportOutfit = null;
             reportCandidate = null;
             fitReport = null;
+            reportPart = null;
             reportPoseLabel = null;
         }
 
         void DrawReportControls()
         {
             EditorGUILayout.LabelField(reportPoseLabel, EditorStyles.wordWrappedLabel);
+            DrawLocalPatch();
             DrawOriginalLayers();
             int next = GUILayout.Toolbar(mode, reportOpponent == reportBody ? ReportModes : LayerModes);
             if (next != mode)

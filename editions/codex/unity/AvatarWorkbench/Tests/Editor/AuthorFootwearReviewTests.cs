@@ -139,5 +139,16 @@ namespace AvatarWorkbench.Authoring.Tests
             trial.Visible[2][2] = false;
             Assert.Throws<System.InvalidOperationException>(() => AuthorFitLayerToggle.ValidateReadback(original, trial));
         }
+
+        [Test]
+        public void LocalPatchUsesTheDominantContactAndRequiresEachLayerToPass()
+        {
+            var front = new[] { new Vector3(.01f, 0, .09f), new Vector3(.03f, 0, .1f), new Vector3(.02f, .02f, .12f) };
+            var isolated = new Vector3(0, .01f, -.08f);
+            var patch = AuthorFitLocalPatch.Cluster(front.Concat(new[] { isolated }).ToArray(), .05f);
+            Assert.That(patch, Is.EquivalentTo(front));
+            Assert.That(AuthorFitLocalPatch.LayersPreserved(new long[] { 95, 126, 0 }, new long[] { 18, 126, 0 }), Is.True);
+            Assert.That(AuthorFitLocalPatch.LayersPreserved(new long[] { 95, 126, 0 }, new long[] { 18, 127, 0 }), Is.False);
+        }
     }
 }

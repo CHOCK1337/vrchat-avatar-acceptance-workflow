@@ -77,6 +77,7 @@ namespace AvatarWorkbench.Authoring
         {
             UpdateOriginalLayers();
             UpdateLayerToggle();
+            UpdateLocalPatch();
             if (waiting == null || waiting.progress < 1) return;
             string message = waiting.issue;
             Clear();

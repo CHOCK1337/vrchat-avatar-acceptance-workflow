@@ -219,7 +219,7 @@ namespace AvatarWorkbench.Authoring
             finally { UnityEngine.Object.DestroyImmediate(bakedBody); UnityEngine.Object.DestroyImmediate(bakedGarment); }
         }
 
-        static Matrix4x4[] SkinInverses(SkinnedMeshRenderer renderer)
+        internal static Matrix4x4[] SkinInverses(SkinnedMeshRenderer renderer)
         {
             var mesh = renderer.sharedMesh;
             var bind = mesh.bindposes;

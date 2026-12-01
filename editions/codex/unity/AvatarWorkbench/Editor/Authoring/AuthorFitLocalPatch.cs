@@ -1,0 +1,195 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace AvatarWorkbench.Authoring
+{
+    internal sealed class AuthorFitLocalPatch : IDisposable
+    {
+        readonly SkinnedMeshRenderer cloth;
+        readonly Mesh original, probe;
+        readonly float[] weights;
+        readonly Vector3[] vertices, world;
+        readonly Matrix4x4[] inverses;
+        readonly int[] faces, seam;
+        readonly AuthorMeshFold.Snapshot snapshot;
+        readonly AuthorSurfaceIntersection.CountFrame[] frames;
+        readonly Action<int> pose;
+        readonly int anchor;
+        readonly List<(Vector3 Center, float Radius, Vector3 Direction, float Move)> options =
+            new List<(Vector3, float, Vector3, float)>();
+        internal readonly long[][] Before;
+        internal long[][] After { get; private set; }
+        internal Vector3[] Winner { get; private set; }
+        internal int Attempt { get; private set; }
+        internal int Total => options.Count;
+
+        internal AuthorFitLocalPatch(Animator rig, SkinnedMeshRenderer renderer, Renderer[] layers,
+            int selectedPose, Action<int> setPose)
+        {
+            cloth = renderer;
+            pose = setPose;
+            anchor = selectedPose;
+            original = cloth.sharedMesh;
+            weights = AuthorFitLimbClearance.ShapeWeights(cloth);
+            snapshot = AuthorMeshFold.Capture(original);
+            vertices = snapshot.Positions;
+            faces = snapshot.Indices.SelectMany(slot => slot).ToArray();
+            var points = new Dictionary<Vector3, int>();
+            seam = new int[vertices.Length];
+            for (int i = 0; i < vertices.Length; i++)
+            {
+                if (!points.TryGetValue(vertices[i], out var first)) points.Add(vertices[i], first = i);
+                seam[i] = first;
+            }
+
+            int count = AuthorFitBuiltReview.PoseNames.Length;
+            frames = new AuthorSurfaceIntersection.CountFrame[count];
+            Before = new long[count][];
+            for (int i = 0; i < count; i++)
+            {
+                pose(i);
+                var f = frames[i] = new AuthorSurfaceIntersection.CountFrame(cloth, layers);
+                Before[i] = Read(f.CaptureMoving(), layers.Length);
+            }
+
+            pose(anchor);
+            var hits = AuthorSurfaceIntersection.Check(cloth, -1, layers[0], -1);
+            if (hits.Samples.Count == 0)
+                throw new InvalidOperationException("当前姿势没有可试修的衣片交线。");
+
+            var hips = rig.GetBoneTransform(HumanBodyBones.Hips).position;
+            var head = rig.GetBoneTransform(HumanBodyBones.Head).position;
+            float reach = Vector3.Distance(hips, head);
+            if (!(reach > 0) || !float.IsFinite(reach)) throw new InvalidOperationException("本体比例无法用于局部修形。");
+            var group = Cluster(hits.Samples.Select(hit => hit.WorldPoint).ToArray(), reach * .18f);
+            var center = group.Aggregate(Vector3.zero, (a, b) => a + b) / group.Length;
+            var extent = new Bounds(center, Vector3.zero);
+            foreach (var p in group) extent.Encapsulate(p);
+            float width = Mathf.Clamp(Mathf.Max(extent.size.x, extent.size.y, extent.size.z), reach * .06f, reach * .27f);
+            Vector3 up = rig.transform.up;
+            var outward = Vector3.ProjectOnPlane(center - hips, up).normalized;
+            if (outward == Vector3.zero) outward = rig.transform.forward;
+            foreach (var pivot in new[] { center, center + up * width * .21f, center + outward * width * .17f })
+            foreach (float radius in new[] { .70f, 1.04f, 1.45f })
+            foreach (float turn in new[] { 0, -36, 36, -72, 72 })
+            foreach (float lift in new[] { 0f, .45f })
+            foreach (float distance in new[] { .14f, .255f, .42f, .64f })
+            {
+                var direction = (Quaternion.AngleAxis(turn, up) * outward + up * lift).normalized;
+                options.Add((pivot, radius * width, direction, distance * width));
+            }
+            world = PosedVertices(cloth);
+            inverses = AuthorFitClearance.SkinInverses(cloth);
+            probe = Object.Instantiate(original);
+        }
+
+        // A small separated contact (e.g. a hem touching at the back) must not pull the patch across the garment.
+        internal static Vector3[] Cluster(Vector3[] samples, float radius)
+        {
+            float limit = radius * radius;
+            return samples.Select(p => samples.Where(q => (q - p).sqrMagnitude <= limit).ToArray())
+                .OrderByDescending(group => group.Length).First();
+        }
+
+        internal static Vector3[] PosedVertices(SkinnedMeshRenderer renderer)
+        {
+            var baked = new Mesh();
+            try
+            {
+                renderer.BakeMesh(baked, true);
+                return Array.ConvertAll(baked.vertices, renderer.localToWorldMatrix.MultiplyPoint3x4);
+            }
+            finally { Object.DestroyImmediate(baked); }
+        }
+
+        internal static long[] Read(Func<int, long, long> count, int layers) =>
+            Enumerable.Range(0, layers).Select(i => count(i, long.MaxValue)).ToArray();
+
+        internal static bool LayersPreserved(long[] original, long[] candidate) =>
+            candidate.Length == original.Length && !candidate.Where((value, i) => value > original[i]).Any();
+
+        internal void Tick(int batch)
+        {
+            var trial = new Vector3[vertices.Length];
+            cloth.sharedMesh = probe;
+            AuthorFitLimbClearance.RestoreWeights(cloth, weights);
+            try
+            {
+                while (batch-- > 0 && Attempt < Total)
+                {
+                    var option = options[Attempt++];
+                    float radiusSquared = option.Radius * option.Radius;
+                    for (int i = 0; i < trial.Length; i++)
+                    {
+                        int j = seam[i];
+                        float blend = Mathf.Clamp01(1 - (world[j] - option.Center).sqrMagnitude / radiusSquared);
+                        trial[i] = vertices[i] + inverses[j].MultiplyVector(option.Direction * (option.Move * blend * blend));
+                    }
+                    probe.vertices = trial;
+                    Consider(trial);
+                }
+            }
+            finally
+            {
+                cloth.sharedMesh = original;
+                AuthorFitLimbClearance.RestoreWeights(cloth, weights);
+            }
+        }
+
+        void Consider(Vector3[] trial)
+        {
+            var current = After ?? Before;
+            var measured = new Func<int, long, long>[frames.Length];
+            long[] skin = new long[frames.Length];
+            bool Body(int i)
+            {
+                pose(i);
+                measured[i] = frames[i].CaptureMoving();
+                skin[i] = measured[i](0, Before[i][0] + 1);
+                return skin[i] <= Before[i][0];
+            }
+
+            if (!Body(anchor) || skin[anchor] >= Before[anchor][0] || skin[anchor] > current[anchor][0]) return;
+            for (int i = 0; i < frames.Length; i++) if (i != anchor && !Body(i)) return;
+            if (skin.Sum() >= current.Sum(row => row[0])) return;
+            if (!AuthorFitClearance.Safe(snapshot, probe, trial, faces)) return;
+            var upgrade = new long[frames.Length][];
+            for (int i = 0; i < frames.Length; i++)
+            {
+                var counts = upgrade[i] = new long[Before[i].Length];
+                counts[0] = skin[i];
+                for (int j = 1; j < counts.Length; j++)
+                {
+                    counts[j] = measured[i](j, Before[i][j] + 1);
+                    if (counts[j] > Before[i][j]) return;
+                }
+            }
+            After = upgrade;
+            Winner = (Vector3[])trial.Clone();
+        }
+
+        internal Mesh MakeMesh(Mesh basis)
+        {
+            if (Winner == null || !AuthorMeshFold.SameGeometry(snapshot, basis))
+                throw new InvalidOperationException("试修网格无法安全对应原衣片。");
+            var result = Object.Instantiate(basis);
+            try
+            {
+                result.vertices = Winner;
+                AuthorFitShading.Transport(result, snapshot.Positions, Winner, faces);
+                result.RecalculateBounds();
+                result.name = basis.name + " · 局部修形";
+                return result;
+            }
+            catch { Object.DestroyImmediate(result); throw; }
+        }
+
+        public void Dispose()
+        {
+            if (probe) Object.DestroyImmediate(probe);
+        }
+    }
+}
