@@ -247,7 +247,10 @@ namespace AvatarWorkbench.Authoring
             PrefabUtility.SaveAsPrefabAsset(obj,path,out bool ok);
             if(!ok) throw new IOException("无法保存衣装 "+path);
         }
-        static void InstallToggle(GameObject outfit,string label)
+        internal static void InstallToggle(GameObject outfit,string label)
+            => InstallWardrobeToggle(outfit,label,Array.Empty<GameObject>());
+
+        internal static void InstallWardrobeToggle(GameObject outfit,string label,IEnumerable<GameObject> physicsHosts)
         {
             if(outfit.transform.Find(MenuNode)) throw new InvalidOperationException("作者菜单节点名称与源衣装重复。");
             var node=new GameObject(MenuNode); node.transform.SetParent(outfit.transform,false);
@@ -268,7 +271,7 @@ namespace AvatarWorkbench.Authoring
             var reference=itemType.GetField("Object");
             var renderers=outfit.GetComponentsInChildren<Renderer>(true).Where(x=>x.gameObject!=outfit).Select(x=>x.gameObject).Distinct().ToArray();
             if(!renderers.Any(part=>part.activeSelf))throw new InvalidOperationException("没有可由衣装开关控制的衣片。");
-            foreach(var part in renderers){
+            foreach(var part in renderers.Concat(physicsHosts).Distinct()){
                 var item=Activator.CreateInstance(itemType);var target=Activator.CreateInstance(reference.FieldType);
                 reference.FieldType.GetMethod("Set",new[]{typeof(GameObject)}).Invoke(target,new object[]{part});
                 reference.SetValue(item,target);itemType.GetField("Active").SetValue(item,false);objects.Add(item);

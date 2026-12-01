@@ -1,0 +1,190 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace AvatarWorkbench.Authoring
+{
+    internal static class AuthorFitBuiltReview
+    {
+        internal static void Apply(GameObject avatar, GameObject outfit, SkinnedMeshRenderer body,
+            AuthorGarmentFitBuild.FitReport report, Action<string, float> progress)
+        {
+            if (!body) { report.status = "NeedsReview"; return; }
+            var window = ScriptableObject.CreateInstance<AuthorFootwearReview>();
+            try
+            {
+                progress?.Invoke("构建换装菜单并检查实际 FX 姿势", .905f);
+                window.Open(avatar, null, "跨本体衣装适配");
+                window.CheckFittedGarment(avatar, outfit, body, report, progress);
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException))
+            {
+                report.status = "NeedsReview";
+                report.notes.Add("构建后复核未完成，可打开候选手动接手。" + ex.GetBaseException().Message);
+                foreach (var row in report.parts) if (row.builtAfter == null) row.needsReview = true;
+            }
+            finally { Object.DestroyImmediate(window); }
+        }
+
+        internal static void SetPose(Animator rig, Animator authored, int mode)
+        {
+            // FX is sampled before entering. For the three authored diagnostic poses start from the source rest transforms.
+            if (mode == 0) return;
+            var root = rig.transform;
+            for (var i = 0; i < (int)HumanBodyBones.LastBone; i++)
+            {
+                var bone = rig.GetBoneTransform((HumanBodyBones)i);
+                var rest = authored.GetBoneTransform((HumanBodyBones)i);
+                if (bone && rest) bone.SetLocalPositionAndRotation(rest.localPosition, rest.localRotation);
+            }
+            void Aim(HumanBodyBones first, HumanBodyBones second, Vector3 direction)
+            {
+                var a = rig.GetBoneTransform(first); var b = rig.GetBoneTransform(second);
+                if (a && b && a.position != b.position)
+                    a.rotation = Quaternion.FromToRotation(b.position - a.position, root.TransformDirection(direction)) * a.rotation;
+            }
+            foreach (var left in new[] { true, false })
+            {
+                // Derive side from joint positions; avatars may use either lateral convention.
+                var upper = left ? HumanBodyBones.LeftUpperArm : HumanBodyBones.RightUpperArm;
+                var lower = left ? HumanBodyBones.LeftLowerArm : HumanBodyBones.RightLowerArm;
+                var hand = left ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand;
+                var side = Mathf.Sign(root.InverseTransformPoint(rig.GetBoneTransform(upper).position).x);
+                var raised = left && mode == 2;
+                Aim(upper, lower, raised ? new Vector3(side * .54f, .70f, .28f) : new Vector3(side * .50f, -.84f, .04f));
+                Aim(lower, hand, raised ? new Vector3(-side * .28f, .53f, .74f) : new Vector3(side * .34f, -.85f, .17f));
+            }
+            if (mode != 3) return;
+            Aim(HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, new Vector3(-.09f, -.66f, .72f));
+            Aim(HumanBodyBones.LeftLowerLeg, HumanBodyBones.LeftFoot, new Vector3(-.04f, -.84f, -.54f));
+            var foot = rig.GetBoneTransform(HumanBodyBones.LeftFoot);
+            if (foot) foot.rotation = Quaternion.AngleAxis(-20, root.right) * foot.rotation;
+        }
+    }
+
+    internal sealed partial class AuthorFootwearReview
+    {
+        internal void CheckFittedGarment(GameObject authoredAvatar, GameObject outfit, SkinnedMeshRenderer body,
+            AuthorGarmentFitBuild.FitReport report, Action<string, float> progress)
+        {
+            if (!copy) throw new InvalidOperationException(error ?? "构建副本失效。");
+            string Relative(Transform child, Transform root) => UnityEditor.AnimationUtility.CalculateTransformPath(child, root);
+            var builtOutfit = copy.transform.Find(Relative(outfit.transform, authoredAvatar.transform));
+            var builtBody = copy.transform.Find(Relative(body.transform, authoredAvatar.transform))?.GetComponent<SkinnedMeshRenderer>();
+            if (!builtOutfit || !builtBody) throw new InvalidOperationException("构建改变了衣装或身体路径，请在预览中指定实际部件。");
+            var rig = copy.GetComponent<Animator>();
+            var authored = authoredAvatar.GetComponent<Animator>();
+            var ownedParts = builtOutfit.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            bool Visible(Renderer r) => r && r.enabled && r.gameObject.activeInHierarchy && !r.forceRenderingOff;
+            if (ownedParts.Length == 0) throw new InvalidOperationException("构建后的衣装根没有独立可核对的蒙皮衣片。");
+            if (report.menuMode != "Manual" && graph.IsValid() && toggles != null)
+            {
+                var candidates = Enumerable.Range(0, toggles.Length).Where(i =>
+                    string.IsNullOrEmpty(report.menuLabel) || toggles[i].Route.LastOrDefault() == report.menuLabel).ToArray();
+                foreach (var i in candidates)
+                {
+                    progress?.Invoke("检查构建后衣装开关", .91f);
+                    SampleToggle(i, 1); var off = ownedParts.Count(Visible); var bodyOff = Visible(builtBody);
+                    SampleToggle(i, 2); var on = ownedParts.Count(Visible);
+                    if (off == 0 && on > 0 && bodyOff && Visible(builtBody))
+                    {
+                        report.builtMenuVerified = true;
+                        report.menuLabel = toggleNames[i];
+                        break;
+                    }
+                    SampleToggle(i, 0);
+                }
+            }
+            if (!report.builtMenuVerified)
+            {
+                report.notes.Add("未核实能够关掉全部可见衣片并重新穿上的菜单开关，请在候选中手动切换复核。");
+                report.status = "NeedsReview";
+            }
+
+            var rest = rig.GetComponentsInChildren<Transform>(true)
+                .Select(t => (bone: t, position: t.localPosition, rotation: t.localRotation)).ToArray();
+            void Pose(int mode)
+            {
+                foreach (var t in rest) t.bone.SetLocalPositionAndRotation(t.position, t.rotation);
+                AuthorFitBuiltReview.SetPose(rig, authored, mode);
+            }
+            void EveryPose(Action sample)
+            {
+                try { for (int i = 0; i < 4; i++) { Pose(i); sample(); } }
+                finally { Pose(0); }
+            }
+            long[] Counts(SkinnedMeshRenderer part)
+            {
+                var values = new long[4];
+                for (int i = 0; i < values.Length; i++)
+                {
+                    progress?.Invoke("逐姿检查 " + part.name, .93f);
+                    Pose(i);
+                    values[i] = AuthorSurfaceIntersection.Check(part, -1, builtBody, -1).CrossingPairs;
+                }
+                Pose(0);
+                return values;
+            }
+
+            report.notes.Add("构建后依次检查 FX、站立、抬臂、屈膝。逐片计数以实际穿着、所选身体与当前形态为准。");
+            foreach (var row in report.parts)
+            {
+                var rawNode = string.IsNullOrEmpty(row.path) ? outfit.transform : outfit.transform.Find(row.path);
+                var node = string.IsNullOrEmpty(row.path) ? builtOutfit : builtOutfit.Find(row.path);
+                var raw = rawNode ? rawNode.GetComponent<SkinnedMeshRenderer>() : null;
+                var part = node ? node.GetComponent<SkinnedMeshRenderer>() : null;
+                if (!raw || !Visible(part) || !Visible(builtBody))
+                {
+                    row.needsReview = true; report.status = "NeedsReview";
+                    row.summary += " 构建后部件或身体不可见，请手动定位。";
+                    continue;
+                }
+                row.builtBefore = row.builtAfter = Counts(part);
+                if (row.builtBefore.Max() > 0 && row.correctionBaseline != null &&
+                    AuthorMeshFold.SameGeometry(AuthorMeshFold.Capture(raw.sharedMesh), part.sharedMesh))
+                {
+                    var original = part.sharedMesh;
+                    var trial = Instantiate(original);
+                    try
+                    {
+                        part.sharedMesh = trial;
+                        Pose(0);
+                        AuthorFitClearance.Repair(rig, part, builtBody, () => progress?.Invoke("修正实际姿势 " + part.name, .935f), EveryPose);
+                        var next = Counts(part);
+                        var points = trial.vertices;
+                        var candidate = raw.sharedMesh;
+                        var faces = row.correctionBaseline.Indices.SelectMany(slot => slot).ToArray();
+                        if (next.Sum() < row.builtBefore.Sum() && next.Select((n, i) => n <= row.builtBefore[i]).All(v => v) &&
+                            AuthorFitClearance.Safe(row.correctionBaseline, trial, points, faces))
+                        {
+                            var previous = candidate.vertices;
+                            candidate.vertices = points;
+                            bool accepted = false;
+                            try
+                            {
+                                var neutralHits = AuthorFitClearance.MeasureAuthored(authored, raw, body);
+                                accepted = neutralHits <= row.after && AuthorFitClearance.Safe(row.correctionBaseline, candidate, points, faces);
+                                if (accepted)
+                                {
+                                    var weights = Enumerable.Range(0, candidate.blendShapeCount).Select(raw.GetBlendShapeWeight).ToArray();
+                                    AuthorFitShading.Transport(candidate, previous, points, faces);
+                                    for (var i = 0; i < weights.Length; i++) raw.SetBlendShapeWeight(i, weights[i]);
+                                    candidate.RecalculateBounds();
+                                    AuthorSkinnedBounds.ExpandToPose(raw);
+                                    row.builtAfter = next;
+                                    row.builtCorrection = true;
+                                }
+                            }
+                            finally { if (!accepted) candidate.vertices = previous; }
+                        }
+                    }
+                    finally { part.sharedMesh = original; DestroyImmediate(trial); Pose(0); }
+                }
+                if (row.builtAfter.Any(n => n != 0)) { row.needsReview = true; report.status = "NeedsReview"; }
+                row.summary += " 构建后身体交面 " + string.Join(" / ", row.builtAfter) + "。";
+            }
+        }
+    }
+}

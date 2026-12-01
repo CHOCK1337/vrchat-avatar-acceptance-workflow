@@ -1,0 +1,338 @@
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.Animations;
+using Object = UnityEngine.Object;
+
+namespace AvatarWorkbench.Authoring.Tests
+{
+    public sealed class AuthorGenericFitTests
+    {
+        private readonly List<Object> owned = new List<Object>();
+
+        [TearDown]
+        public void Release()
+        {
+            for (int i = owned.Count - 1; i >= 0; --i)
+                if (owned[i]) Object.DestroyImmediate(owned[i]);
+            owned.Clear();
+        }
+
+        private T Own<T>(T value) where T : Object { owned.Add(value); return value; }
+
+        private static Transform Child(Transform parent,string name,Vector3 position)
+        {
+            var result = new GameObject(name).transform;
+            result.SetParent(parent,false);
+            result.localPosition=position;
+            return result;
+        }
+
+        private Animator AvatarRig(string prefix,float leftArm,float rightArm)
+        {
+            var root=Own(new GameObject(prefix)).transform;
+            var rows=new Dictionary<HumanBodyBones,Transform>();
+            Transform Bone(HumanBodyBones role,Transform parent,float x,float y,float z=0)
+            {
+                var bone=Child(parent,prefix+"_"+((int)role*11+37).ToString(),new Vector3(x,y,z));
+                rows.Add(role,bone);
+                return bone;
+            }
+            var hips=Bone(HumanBodyBones.Hips,root,0,1);
+            var spine=Bone(HumanBodyBones.Spine,hips,0,.17f);
+            var chest=Bone(HumanBodyBones.Chest,spine,0,.22f);
+            var neck=Bone(HumanBodyBones.Neck,chest,0,.18f);
+            Bone(HumanBodyBones.Head,neck,0,.09f);
+            var left=Bone(HumanBodyBones.LeftUpperArm,chest,-.16f,.12f);
+            var leftLower=Bone(HumanBodyBones.LeftLowerArm,left,-leftArm,0);
+            Bone(HumanBodyBones.LeftHand,leftLower,-.21f,0);
+            var right=Bone(HumanBodyBones.RightUpperArm,chest,.16f,.12f);
+            var rightLower=Bone(HumanBodyBones.RightLowerArm,right,rightArm,0);
+            Bone(HumanBodyBones.RightHand,rightLower,.21f,0);
+            var leftLeg=Bone(HumanBodyBones.LeftUpperLeg,hips,-.12f,-.06f);
+            var leftShin=Bone(HumanBodyBones.LeftLowerLeg,leftLeg,0,-.43f);
+            Bone(HumanBodyBones.LeftFoot,leftShin,0,-.38f,.04f);
+            var rightLeg=Bone(HumanBodyBones.RightUpperLeg,hips,.12f,-.06f);
+            var rightShin=Bone(HumanBodyBones.RightLowerLeg,rightLeg,0,-.43f);
+            Bone(HumanBodyBones.RightFoot,rightShin,0,-.38f,.04f);
+            var description=new HumanDescription
+            {
+                human=rows.Select(k=>new HumanBone {humanName=HumanTrait.BoneName[(int)k.Key],
+                    boneName=k.Value.name, limit=new HumanLimit {useDefaultValues=true}}).ToArray(),
+                skeleton=root.GetComponentsInChildren<Transform>().Select(t=>new SkeletonBone {
+                    name=t.name,position=t.localPosition,rotation=t.localRotation,scale=t.localScale}).ToArray(),
+                armStretch=.05f,legStretch=.05f,upperArmTwist=.5f,lowerArmTwist=.5f,upperLegTwist=.5f,lowerLegTwist=.5f
+            };
+            var avatar=Own(AvatarBuilder.BuildHumanAvatar(root.gameObject,description));
+            Assert.That(avatar.isValid && avatar.isHuman,Is.True,"测试用人形骨架未建立");
+            var animator=root.gameObject.AddComponent<Animator>();
+            animator.avatar=avatar;
+            return animator;
+        }
+
+        private static Transform Proxy(Animator source,Animator target,Transform parent, HumanBodyBones role)
+        {
+            var from=source.GetBoneTransform(role);
+            var copy=Child(parent,from.name,Vector3.zero);
+            copy.position=target.transform.TransformPoint(source.transform.InverseTransformPoint(from.position));
+            copy.rotation=target.transform.rotation*Quaternion.Inverse(source.transform.rotation)*from.rotation;
+            return copy;
+        }
+
+        private SkinnedMeshRenderer Skin(Transform garment,Transform[] bones,Vector3[] localPoints,BoneWeight[] weights)
+        {
+            var p=Child(garment,"任意衣片",new Vector3(.032f,.015f,-.023f));
+            var renderer=p.gameObject.AddComponent<SkinnedMeshRenderer>();
+            var mesh=Own(new Mesh());
+            mesh.vertices=localPoints;
+            mesh.normals=Enumerable.Repeat(Vector3.up,localPoints.Length).ToArray();
+            mesh.tangents=Enumerable.Repeat(new Vector4(0,0,1,1),localPoints.Length).ToArray();
+            mesh.uv=new[]{Vector2.zero,Vector2.right,Vector2.up};
+            mesh.triangles=new[]{0,1,2};
+            mesh.bindposes=bones.Select(b=>b.worldToLocalMatrix*p.localToWorldMatrix).ToArray();
+            mesh.boneWeights=weights;
+            renderer.bones=bones;
+            renderer.rootBone=bones[0];
+            renderer.sharedMesh=mesh;
+            return renderer;
+        }
+
+        private static BoneWeight One(int bone) => new BoneWeight {boneIndex0=bone,weight0=1};
+        private static void Near(Vector3 actual,Vector3 expected) =>
+            Assert.That(Vector3.Distance(actual,expected),Is.LessThan(2e-5f));
+
+        private static (Vector3[] points, int[] triangles) Tube(float[] levels, float width,float depth)
+        {
+            var vertices=new List<Vector3>();
+            var faces=new List<int>();
+            foreach(float level in levels)
+            {
+                // The axis need not coincide with the geometric centre to measure the true diameter.
+                vertices.Add(new Vector3(-width*.45f,level,-depth*.6f));
+                vertices.Add(new Vector3(width*.55f,level,-depth*.6f));
+                vertices.Add(new Vector3(width*.55f,level,depth*.4f));
+                vertices.Add(new Vector3(-width*.45f,level,depth*.4f));
+            }
+            for(int r=0;r<levels.Length-1;r++)
+                for(int j=0;j<4;j++)
+                {
+                    int a=4*r+j, b=4*r+(j+1)%4;
+                    faces.AddRange(new[]{a,a+4,b,b,a+4,b+4});
+                }
+            return (vertices.ToArray(),faces.ToArray());
+        }
+
+        [Test]
+        public void SurfaceSectionsIgnoreVertexDensityAndRejectExcessiveSilhouetteExpansion()
+        {
+            var a=Tube(new[]{0f,.01f,.02f,.05f,.8f,1f},.12f,.14f);
+            var b=Tube(new[]{0f,.42f,.85f,.87f,1f},.15f,.14f);
+            var left=AuthorGenericFit.TraceSections(a.points,a.triangles,1);
+            var right=AuthorGenericFit.TraceSections(b.points,b.triangles,1);
+            Assert.That(AuthorGenericFit.TrySectionScale(left,right,Vector2.one,out var measured,out var reason),Is.True,reason);
+            Assert.That(measured.x,Is.EqualTo(1.25f).Within(1e-5f));
+            Assert.That(measured.y,Is.EqualTo(1f).Within(1e-5f));
+
+            var large=Tube(new[]{0f,1f},.12f*3.61f,.14f*3.8f);
+            var unsafeScale=AuthorGenericFit.TraceSections(large.points,large.triangles,1);
+            Assert.That(AuthorGenericFit.TrySectionScale(left,unsafeScale,Vector2.one,out measured,out reason),Is.False);
+            Assert.That(measured,Is.EqualTo(Vector2.one));
+            Assert.That(reason,Does.Contain("骨架比例"));
+        }
+
+        [Test]
+        public void BodyMeasurementUsesNeutralSkinWhenAnEquippedAvatarHasAShrinkShape()
+        {
+            var src=AvatarRig("尺寸源",.25f,.25f);
+            var dst=AvatarRig("尺寸目标",.25f,.25f);
+            SkinnedMeshRenderer Body(Animator rig,float width,bool shrink)
+            {
+                var arm=rig.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+                var node=Child(rig.transform,"测量身体",Vector3.zero);
+                var part=node.gameObject.AddComponent<SkinnedMeshRenderer>();
+                var geometry=Tube(new[]{0f,.15f,.85f,1f},width,width);
+                var origin=rig.transform.InverseTransformPoint(arm.position);
+                var vertices=geometry.points.Select(p=>origin+new Vector3(-p.y*.25f,p.x,p.z)).ToArray();
+                var mesh=Own(new Mesh());
+                mesh.vertices=vertices;
+                mesh.triangles=geometry.triangles;
+                mesh.bindposes=new[]{arm.worldToLocalMatrix*node.localToWorldMatrix};
+                mesh.boneWeights=vertices.Select(p=>One(0)).ToArray();
+                part.bones=new[]{arm};
+                part.rootBone=arm;
+                part.sharedMesh=mesh;
+                if(shrink)
+                {
+                    var deltas=geometry.points.Select(p=>new Vector3(0,-.9f*p.x,-.9f*p.z)).ToArray();
+                    mesh.AddBlendShapeFrame("原穿搭隐藏身体",100,deltas,null,null);
+                    part.SetBlendShapeWeight(0,100);
+                }
+                return part;
+            }
+            var s=Body(src,.1f,true);
+            var t=Body(dst,.125f,false);
+            var outfit=Child(dst.transform,"候选衣片",Vector3.zero);
+            var proxy=Proxy(src,dst,outfit,HumanBodyBones.LeftUpperArm);
+            var plan=AuthorGenericFit.Prepare(src,dst,outfit,s,t);
+            var role=plan.Resolve(proxy);
+            Assert.That(role.Map.MultiplyVector(Vector3.up).magnitude,Is.EqualTo(1.25f).Within(1e-4f));
+            Assert.That(s.GetBlendShapeWeight(0),Is.EqualTo(100));
+        }
+
+        [Test]
+        public void TransfersAsymmetricLengthsAndTwoTrueShapeFramesAcrossDifferentNamedRigs()
+        {
+            var source=AvatarRig("源Q",.26f,.27f);
+            var target=AvatarRig("目V",.47f,.19f);
+            source.transform.SetPositionAndRotation(new Vector3(-3,2,4),Quaternion.Euler(0,72,0));
+            target.transform.SetPositionAndRotation(new Vector3(2,.5f,-1),Quaternion.Euler(0,-31,0));
+            var holder=Child(target.transform,"安装节点",new Vector3(.03f,-.02f,.05f));
+            holder.localRotation=Quaternion.Euler(0,12,0);
+            var outfit=Child(holder,"任意衣装",new Vector3(.02f,0,0));
+            var left=Proxy(source,target,outfit,HumanBodyBones.LeftUpperArm);
+            var right=Proxy(source,target,outfit,HumanBodyBones.RightUpperArm);
+            var skin=Skin(outfit,new[]{left,right},new Vector3[3],
+                new[]{One(0),One(1),new BoneWeight{boneIndex0=0,weight0=.75f,boneIndex1=1,weight1=.25f}});
+            var mesh=skin.sharedMesh;
+            Vector3 LocalPoint(Animator rig,HumanBodyBones role) =>
+                skin.transform.InverseTransformPoint(target.transform.TransformPoint(
+                    rig.transform.InverseTransformPoint(rig.GetBoneTransform(role).position)));
+            var points=new[]{LocalPoint(source,HumanBodyBones.LeftLowerArm), LocalPoint(source,HumanBodyBones.RightLowerArm),
+                skin.transform.InverseTransformPoint(target.transform.TransformPoint(new Vector3(0,1.6f,.02f)))};
+            mesh.vertices=points;
+            var deltaA=skin.transform.InverseTransformVector(target.transform.TransformVector(Vector3.left*.026f));
+            var deltaB=skin.transform.InverseTransformVector(target.transform.TransformVector(Vector3.left*-.039f));
+            mesh.AddBlendShapeFrame("任意两帧",35,new[]{deltaA,Vector3.zero,Vector3.zero},null,null);
+            mesh.AddBlendShapeFrame("任意两帧",90,new[]{deltaB,Vector3.zero,Vector3.zero},null,null);
+            skin.SetBlendShapeWeight(0,37);
+            var plan=AuthorGenericFit.Prepare(source,target,outfit);
+            var part=plan.Fit(skin);
+            Own(part.Mesh);
+            plan.BindExtras();
+            part.Bind(skin);
+            Near(part.Mesh.vertices[0],LocalPoint(target,HumanBodyBones.LeftLowerArm));
+            Near(part.Mesh.vertices[1],LocalPoint(target,HumanBodyBones.RightLowerArm));
+            Assert.That(part.Bones[0],Is.EqualTo(target.GetBoneTransform(HumanBodyBones.LeftUpperArm)));
+            Assert.That(part.Bones[1],Is.EqualTo(target.GetBoneTransform(HumanBodyBones.RightUpperArm)));
+            Assert.That(part.Mesh.GetBlendShapeFrameCount(0),Is.EqualTo(2));
+            var actual=new Vector3[3];
+            part.Mesh.GetBlendShapeFrameVertices(0,0,actual,null,null);
+            Near(actual[0],deltaA*(.47f/.26f));
+            part.Mesh.GetBlendShapeFrameVertices(0,1,actual,null,null);
+            Near(actual[0],deltaB*(.47f/.26f));
+            Assert.That(part.Mesh.GetBlendShapeFrameWeight(0,0),Is.EqualTo(35));
+            Assert.That(part.Mesh.GetBlendShapeFrameWeight(0,1),Is.EqualTo(90));
+            Assert.That(skin.GetBlendShapeWeight(0),Is.EqualTo(37));
+            CollectionAssert.AreEqual(mesh.triangles,part.Mesh.triangles);
+            CollectionAssert.AreEqual(mesh.uv,part.Mesh.uv);
+            CollectionAssert.AreEqual(mesh.boneWeights,part.Mesh.boneWeights);
+            CollectionAssert.AreEqual(mesh.vertices,points);
+            for(int i=0;i<3;i++)
+            {
+                Near(part.Mesh.normals[i],mesh.normals[i]);
+                Assert.That(Mathf.Abs(Vector3.Dot(part.Mesh.normals[i],part.Mesh.tangents[i])),Is.LessThan(1e-5f));
+            }
+        }
+
+        [Test]
+        public void PreservesGarmentOnlyBranchAndAnchorsItToTheCorrespondingTargetBone()
+        {
+            var src=AvatarRig("标A",.24f,.27f);
+            var dst=AvatarRig("标B",.4f,.3f);
+            var outfit=Child(dst.transform,"流苏衣装",Vector3.zero);
+            var proxy=Proxy(src,dst,outfit,HumanBodyBones.LeftUpperArm);
+            var extra=Child(proxy,"独立绳骨",new Vector3(-.12f,0,0));
+            var skin=Skin(outfit,new[]{proxy,extra},new[]{Vector3.zero,Vector3.up,Vector3.forward},
+                new[]{One(1),One(1),One(1)});
+            var plan=AuthorGenericFit.Prepare(src,dst,outfit);
+            var part=plan.Fit(skin);
+            Own(part.Mesh);
+            plan.BindExtras();
+            part.Bind(skin);
+            Assert.That(extra.parent,Is.EqualTo(proxy));
+            Assert.That(skin.bones[1],Is.EqualTo(extra));
+            Near(extra.position,dst.GetBoneTransform(HumanBodyBones.LeftUpperArm).position+Vector3.left*.2f);
+            var constraint=proxy.GetComponent<ParentConstraint>();
+            Assert.That(constraint && constraint.constraintActive,Is.True);
+            Assert.That(constraint.GetSource(0).sourceTransform,Is.EqualTo(dst.GetBoneTransform(HumanBodyBones.LeftUpperArm)));
+        }
+
+        [Test]
+        public void DuplicateSourceBranchesRequireReviewBeforeWritingTheCandidate()
+        {
+            var src=AvatarRig("甲",.25f,.25f);
+            var dst=AvatarRig("乙",.3f,.3f);
+            var refArm=src.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+            var a=Child(refArm,"纽扣骨",Vector3.up*.02f);
+            var b=Child(refArm,"纽扣骨",Vector3.down*.02f);
+            var body=src.gameObject.AddComponent<SkinnedMeshRenderer>();
+            body.bones=new[]{a,b};
+            var outfit=Child(dst.transform,"候选",Vector3.zero);
+            var arm=Proxy(src,dst,outfit,HumanBodyBones.LeftUpperArm);
+            var button=Child(arm,"纽扣骨",Vector3.zero);
+            var skin=Skin(outfit,new[]{button},new[]{Vector3.zero,Vector3.up,Vector3.forward},new[]{One(0),One(0),One(0)});
+            var original=skin.sharedMesh;
+            var plan=AuthorGenericFit.Prepare(src,dst,outfit);
+            var error=Assert.Throws<AuthorGenericFit.ReviewException>(()=>plan.Fit(skin));
+            Assert.That(error.Message,Does.Contain("纽扣骨"));
+            Assert.That(skin.sharedMesh,Is.SameAs(original));
+            Assert.That(arm.GetComponent<ParentConstraint>(),Is.Null);
+        }
+
+        [Test]
+        public void PrefersTheGarmentsHumanoidRolesWhenAllThreeSkeletonsUseIndependentNames()
+        {
+            var src=AvatarRig("源骨",.25f,.25f);
+            var dst=AvatarRig("目标骨",.38f,.33f);
+            var garment=AvatarRig("自定义衣装骨",.25f,.25f);
+            garment.transform.SetParent(dst.transform,false);
+            var arm=garment.GetBoneTransform(HumanBodyBones.RightUpperArm);
+            var skin=Skin(garment.transform,new[]{arm},new[]{Vector3.zero,Vector3.up,Vector3.forward},
+                new[]{One(0),One(0),One(0)});
+            var plan=AuthorGenericFit.Prepare(src,dst,garment.transform);
+            var part=plan.Fit(skin);
+            Own(part.Mesh);
+            plan.BindExtras();
+            part.Bind(skin);
+            Assert.That(skin.bones[0],Is.EqualTo(dst.GetBoneTransform(HumanBodyBones.RightUpperArm)));
+        }
+
+        [TestCase(false,true)]
+        [TestCase(true,true)]
+        [TestCase(false,false)]
+        public void KeepsAnUnpairedNativeBranchOnlyWhenTargetWeightsRuleOutACompetingBranch(bool competing, bool coversChest)
+        {
+            var src=AvatarRig("源丙",.25f,.25f);
+            var dst=AvatarRig("目丁",.3f,.3f);
+            var srcChest=src.GetBoneTransform(HumanBodyBones.Chest);
+            var dstChest=dst.GetBoneTransform(HumanBodyBones.Chest);
+            var local=new Vector3(.04f,.08f,.03f);
+            var native=Child(srcChest,"只有源本体使用的支链",local);
+            var points=new[]{Vector3.zero,Vector3.up,Vector3.forward};
+            var weights=new[]{One(0),One(0),One(0)};
+            Skin(src.transform,new[]{native},points,weights);
+            var targetBone=competing ? Child(dstChest,"目标另一条受权链",local) :
+                (coversChest ? dstChest : dst.GetBoneTransform(HumanBodyBones.Head));
+            Skin(dst.transform,new[]{targetBone},points,weights);
+            var outfit=Child(dst.transform,"独立衣装",Vector3.zero);
+            var proxy=Proxy(src,dst,outfit,HumanBodyBones.Chest);
+            var branch=Child(proxy,native.name,local);
+            var skin=Skin(outfit,new[]{branch},points,weights);
+            var plan=AuthorGenericFit.Prepare(src,dst,outfit);
+            if (competing || !coversChest)
+            {
+                Assert.Throws<AuthorGenericFit.ReviewException>(()=>plan.Fit(skin));
+                Assert.That(proxy.GetComponent<ParentConstraint>(),Is.Null);
+                return;
+            }
+            var part=plan.Fit(skin);
+            Own(part.Mesh);
+            plan.BindExtras();
+            part.Bind(skin);
+            Assert.That(skin.bones[0],Is.EqualTo(branch));
+            Assert.That(branch.parent,Is.EqualTo(proxy));
+            Assert.That(proxy.GetComponent<ParentConstraint>().GetSource(0).sourceTransform,Is.EqualTo(dstChest));
+        }
+    }
+}

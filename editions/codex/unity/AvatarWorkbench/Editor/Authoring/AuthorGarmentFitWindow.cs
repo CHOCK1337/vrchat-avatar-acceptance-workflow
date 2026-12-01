@@ -1,0 +1,133 @@
+using System;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+
+namespace AvatarWorkbench.Authoring
+{
+    internal sealed class AuthorGarmentFitWindow : EditorWindow
+    {
+        [SerializeField] GameObject sourceAvatar, targetAvatar, garment, saved;
+        [SerializeField] SkinnedMeshRenderer sourceBody, targetBody;
+        [SerializeField] DefaultAsset outputFolder;
+        [SerializeField] string message;
+        GameObject sourceListOwner, targetListOwner;
+        SkinnedMeshRenderer[] sourceParts, targetParts;
+        AuthorGarmentFitBuild.FitReport report;
+        Vector2 scroll;
+        bool details;
+
+        [MenuItem("Tools/Avatar Workbench/作者/跨本体衣装适配（无 MochiFitter）")]
+        internal static void ShowWindow() => GetWindow<AuthorGarmentFitWindow>("跨本体衣装适配").Show();
+
+        void OnEnable() => LoadReport();
+
+        void OnGUI()
+        {
+            scroll = EditorGUILayout.BeginScrollView(scroll);
+            EditorGUILayout.HelpBox("选择衣装原本适配的本体和要穿上它的本体。每次生成都会新建可编辑的预览 Prefab 和衣片网格。", MessageType.Info);
+            EditorGUI.BeginChangeCheck();
+            sourceAvatar = (GameObject)EditorGUILayout.ObjectField("源本体", sourceAvatar, typeof(GameObject), false);
+            sourceBody = BodyField("源身体网格", sourceAvatar, ref sourceListOwner, ref sourceParts, sourceBody);
+            targetAvatar = (GameObject)EditorGUILayout.ObjectField("目标本体", targetAvatar, typeof(GameObject), false);
+            targetBody = BodyField("目标身体网格", targetAvatar, ref targetListOwner, ref targetParts, targetBody);
+            garment = (GameObject)EditorGUILayout.ObjectField("源衣装", garment, typeof(GameObject), false);
+            outputFolder = (DefaultAsset)EditorGUILayout.ObjectField("输出目录（可选）", outputFolder, typeof(DefaultAsset), false);
+            if (EditorGUI.EndChangeCheck()) message = null;
+            if (!outputFolder) EditorGUILayout.LabelField("保存到", AuthorGarmentFitBuild.DefaultFolder);
+            if (sourceAvatar && targetAvatar && (!sourceBody || !targetBody))
+                EditorGUILayout.HelpBox("同时选中两侧身体网格可估计局部围度。仅选目标身体时，仍可检查衣片与该身体的穿插。", MessageType.Info);
+            using (new EditorGUI.DisabledScope(!sourceAvatar || !targetAvatar || !garment))
+                if (GUILayout.Button("生成适配候选")) Generate(false);
+            if (!string.IsNullOrEmpty(message)) EditorGUILayout.HelpBox(message, MessageType.Warning);
+            using (new EditorGUI.DisabledScope(!targetAvatar || !garment))
+                if (GUILayout.Button("创建手动接手副本")) Generate(true);
+
+            EditorGUILayout.Space();
+            EditorGUI.BeginChangeCheck();
+            saved = (GameObject)EditorGUILayout.ObjectField("查看已生成的预览", saved, typeof(GameObject), false);
+            if (EditorGUI.EndChangeCheck()) LoadReport();
+            if (saved)
+            {
+                if (report == null) EditorGUILayout.HelpBox("所选预览同目录须有生成时的 FitReport.json。", MessageType.Warning);
+                else ShowReport();
+            }
+            EditorGUILayout.EndScrollView();
+        }
+
+        static SkinnedMeshRenderer BodyField(string label, GameObject root, ref GameObject cachedRoot,
+            ref SkinnedMeshRenderer[] parts, SkinnedMeshRenderer selected)
+        {
+            if (parts == null || cachedRoot != root)
+            {
+                cachedRoot = root;
+                parts = root ? root.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.sharedMesh).ToArray() :
+                    Array.Empty<SkinnedMeshRenderer>();
+            }
+            var names = new[] { "未指定" }.Concat(parts.Select(r => r ? (r.transform == root.transform ?
+                "（根对象）" : AnimationUtility.CalculateTransformPath(r.transform, root.transform)) : "已失效")).ToArray();
+            int index = EditorGUILayout.Popup(label, selected ? Array.IndexOf(parts, selected) + 1 : 0, names);
+            return index > 0 ? parts[index - 1] : null;
+        }
+
+        void Generate(bool manual)
+        {
+            try
+            {
+                string folder = outputFolder ? AssetDatabase.GetAssetPath(outputFolder) : AuthorGarmentFitBuild.DefaultFolder;
+                if (outputFolder && !AssetDatabase.IsValidFolder(folder)) throw new ArgumentException("请选择 Project 中的输出文件夹。");
+                string path = manual ? AuthorGarmentFitBuild.BuildManualCopy(targetAvatar, garment, folder, message) :
+                    AuthorGarmentFitBuild.BuildInteractive(sourceAvatar, targetAvatar, garment, folder, sourceBody, targetBody,
+                        (step, fraction) => {
+                            if (EditorUtility.DisplayCancelableProgressBar("适配 " + garment.name, step, fraction))
+                                throw new OperationCanceledException();
+                        });
+                saved = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                message = null;
+                LoadReport();
+                details = report != null && report.status != "Preview";
+                EditorGUIUtility.PingObject(saved);
+            }
+            catch (OperationCanceledException) { message = "已取消 " + garment.name + " 的自动适配。可点击“创建手动接手副本”，在目标本体上继续调整。"; }
+            catch (Exception error) { message = error.Message; }
+            finally { if (!manual) EditorUtility.ClearProgressBar(); }
+        }
+
+        void LoadReport()
+        {
+            report = null;
+            if (!saved) return;
+            string path = AssetDatabase.GetAssetPath(saved);
+            if (string.IsNullOrEmpty(path)) return;
+            var text = AssetDatabase.LoadAssetAtPath<TextAsset>(Path.GetDirectoryName(path).Replace('\\', '/') + "/" + AuthorGarmentFitBuild.ReportName);
+            if (!text) return;
+            var parsed = JsonUtility.FromJson<AuthorGarmentFitBuild.FitReport>(text.text);
+            if (parsed != null && !string.IsNullOrEmpty(parsed.preview) && Path.GetFileName(parsed.preview) == Path.GetFileName(path)) report = parsed;
+        }
+
+        void ShowReport()
+        {
+            bool ready = report.status == "Preview";
+            string state = report.status == "Manual" ? "手动接手副本。请在目标本体上调整衣装和挂点。" :
+                ready ? "候选已生成，可打开预览并核对实际穿着效果。" : "候选已生成，仍有部位需要复核。可直接打开 Prefab 继续调整。";
+            EditorGUILayout.HelpBox(state, ready ? MessageType.Info : MessageType.Warning);
+            if (GUILayout.Button("打开预览并手动调整")) PrefabStageUtility.OpenPrefab(AssetDatabase.GetAssetPath(saved));
+            if (report.status != "Manual" && GUILayout.Button("打开构建后菜单与衣片预览"))
+                GetWindow<AuthorFootwearReview>("衣装复核").Open(saved, null, saved.name);
+            if (!string.IsNullOrWhiteSpace(report.menuLabel)) EditorGUILayout.LabelField("整衣开关",
+                report.menuLabel + (report.builtMenuVerified ? "（构建后已验证）" : "（待验证）"));
+            details = EditorGUILayout.Foldout(details, "查看逐衣片结果和装配说明", true);
+            if (!details) return;
+            foreach (var part in report.parts)
+            {
+                EditorGUILayout.LabelField(string.IsNullOrEmpty(part.path) ? "（衣装根节点）" : part.path, EditorStyles.boldLabel);
+                EditorGUILayout.LabelField(part.summary, EditorStyles.wordWrappedLabel);
+                if (part.builtAfter != null && part.builtAfter.Length > 0)
+                    EditorGUILayout.LabelField("构建后各姿势交面：" + string.Join("、", part.builtAfter), EditorStyles.wordWrappedLabel);
+            }
+            foreach (var note in report.notes) EditorGUILayout.LabelField(note, EditorStyles.wordWrappedLabel);
+        }
+    }
+}
