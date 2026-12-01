@@ -47,6 +47,107 @@ namespace AvatarWorkbench.Authoring.Tests
         }
 
         [Test]
+        public void IdenticalCutBoneStateIsStableAndAVisibilityChangeInvalidatesThePose()
+        {
+            var hiddenScale = new Vector3(float.NaN, float.NaN, float.NaN);
+            Assert.That(AuthorSurfaceMotion.SameScale(hiddenScale, hiddenScale), Is.True);
+            Assert.That(AuthorSurfaceMotion.SameScale(hiddenScale, Vector3.one), Is.False);
+            var hiddenMatrix = Matrix4x4.Scale(hiddenScale);
+            var rest = hiddenMatrix;
+            Assert.That(AuthorSurfaceIntersectionWindow.SamePoseMatrix(hiddenMatrix, rest), Is.True);
+            rest.m03 = .002f;
+            Assert.That(AuthorSurfaceIntersectionWindow.SamePoseMatrix(hiddenMatrix, rest), Is.False);
+            Assert.That(AuthorSurfaceIntersectionWindow.SamePoseMatrix(hiddenMatrix, Matrix4x4.identity), Is.False);
+        }
+
+        [Test]
+        public void SweepUsesAuthoredRangeZeroAndTheExactCurrentWeight()
+        {
+            var mesh = new Mesh();
+            try
+            {
+                mesh.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up };
+                var delta = new Vector3[3];
+                mesh.AddBlendShapeFrame("Sleeve", -40f, delta, delta, delta);
+                mesh.AddBlendShapeFrame("Sleeve", 80f, delta, delta, delta);
+                CollectionAssert.AreEqual(new[] { -40f, -10f, 0f, 11f, 20f, 50f, 80f },
+                    AuthorSurfaceMotion.SampleWeights(mesh, 0, 11f));
+                Assert.Throws<InvalidOperationException>(() => AuthorSurfaceMotion.SampleWeights(mesh, 2, 0f));
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
+        [Test]
+        public void SweepChecksEveryWeightOnTheSamePoseAndPreservesManualTakeover()
+        {
+            var pb = WorkbenchGesturePreview.FindType("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone");
+            if (pb == null) Assert.Ignore("此工程没有 VRChat SDK 动骨。");
+            var scene = EditorSceneManager.NewPreviewScene();
+            var cloth = new Mesh(); var wall = new Mesh();
+            try
+            {
+                var root = new GameObject("Built test outfit");
+                SceneManager.MoveGameObjectToScene(root, scene);
+                var joint = Child("Tie", root.transform);
+                Child("Tip", joint.transform).transform.localPosition = Vector3.down * .07f;
+                joint.AddComponent(pb);
+                var first = Child("Cloth", root.transform).AddComponent<SkinnedMeshRenderer>();
+                cloth.vertices = new[] { new Vector3(3, -1, 0), new Vector3(5, -1, 0), new Vector3(4, 1, 0) };
+                cloth.triangles = new[] { 0, 1, 2 };
+                cloth.bindposes = new[] { Matrix4x4.identity };
+                var weight = new BoneWeight { boneIndex0 = 0, weight0 = 1 };
+                cloth.boneWeights = new[] { weight, weight, weight };
+                var delta = Vector3.left * 4;
+                cloth.AddBlendShapeFrame("Width", 100f, new[] { delta, delta, delta }, new Vector3[3], new Vector3[3]);
+                first.bones = new[] { first.transform }; first.rootBone = first.transform; first.sharedMesh = cloth;
+                first.SetBlendShapeWeight(0, 37f);
+                var other = Child("Opposing layer", root.transform);
+                wall.vertices = new[] { new Vector3(0, .1f, -1), new Vector3(0, .1f, 1), new Vector3(0, .8f, 0) };
+                wall.triangles = new[] { 0, 1, 2 }; other.AddComponent<MeshFilter>().sharedMesh = wall;
+                var second = other.AddComponent<MeshRenderer>();
+                using (var check = new AuthorSurfaceMotion(root, first, 0, second, 0, null, null, 0))
+                {
+                    CollectionAssert.AreEqual(new[] { 0f, 25f, 37f, 50f, 75f, 100f }, check.Weights);
+                    var deadline = DateTime.UtcNow.AddSeconds(20);
+                    while (!check.Complete && DateTime.UtcNow < deadline)
+                    {
+                        check.Tick();
+                        Assert.That(first.GetBlendShapeWeight(0), Is.EqualTo(37f));
+                        Thread.Sleep(1);
+                    }
+                    Assert.That(check.Frames.Count, Is.EqualTo(36));
+                    Assert.That(check.CompletedSamples, Is.EqualTo(216));
+                    foreach (var frame in check.Frames)
+                    {
+                        Assert.That(frame.At(0).CrossingPairs, Is.Zero);
+                        Assert.That(frame.At(5).CrossingPairs, Is.EqualTo(1));
+                        Assert.That(frame.At(2), Is.SameAs(frame.Result));
+                    }
+                    Assert.That(check.ShowAtWeight(12, 5), Is.True);
+                    var pose = root.transform.localPosition;
+                    Assert.That(first.GetBlendShapeWeight(0), Is.EqualTo(100));
+                    Assert.That(check.ShowAtWeight(12, 0), Is.True);
+                    Assert.That(root.transform.localPosition, Is.EqualTo(pose));
+                    Assert.That(check.ShowAtWeight(12, 99), Is.False);
+                    check.RestoreReplay();
+                    Assert.That(first.GetBlendShapeWeight(0), Is.EqualTo(37f));
+                    Assert.That(check.ShowAtWeight(12, 5), Is.True);
+                    first.SetBlendShapeWeight(0, 57f);
+                    Assert.That(check.Current(), Is.False);
+                }
+                Assert.That(first.GetBlendShapeWeight(0), Is.EqualTo(57f));
+                using (var early = new AuthorSurfaceMotion(root, first, 0, second, 0, null, null, 0))
+                    for (int i = 0; i <= AuthorSurfaceMotion.WarmupSteps; i++) early.Tick();
+                Assert.That(first.GetBlendShapeWeight(0), Is.EqualTo(57f));
+            }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(scene);
+                Object.DestroyImmediate(cloth); Object.DestroyImmediate(wall);
+            }
+        }
+
+        [Test]
         public void MotionRequiresAnOwnedPreviewAndLeavesNormalSceneUntouched()
         {
             var avatar = new GameObject("Current scene");

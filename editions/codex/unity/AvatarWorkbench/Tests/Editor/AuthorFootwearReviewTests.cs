@@ -1,9 +1,69 @@
+using System.Linq;
 using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace AvatarWorkbench.Authoring.Tests
 {
     public sealed class AuthorFootwearReviewTests
     {
+        [Test]
+        public void ShapeSwitchRendersTheNewSilhouetteOnTheVeryNextDraw()
+        {
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null) Assert.Ignore("Requires an editor graphics device.");
+            var source = new GameObject("Source");
+            var mesh = new Mesh();
+            var material = new Material(Shader.Find("Unlit/Color")) { color = Color.red };
+            var texture = new Texture2D(96, 96, TextureFormat.RGB24, false);
+            var camera = new AuthorFootwearCamera { Distance = 2f };
+            var oldTarget = RenderTexture.active;
+            GameObject copy = null;
+            try
+            {
+                var skin = source.AddComponent<SkinnedMeshRenderer>();
+                skin.forceMatrixRecalculationPerRender = false;
+                mesh.vertices = new[] { new Vector3(-.32f,-.12f,0), new Vector3(-.06f,-.12f,0), new Vector3(-.19f,.13f,0) };
+                mesh.triangles = new[] { 0, 1, 2, 2, 1, 0 };
+                mesh.bindposes = new[] { Matrix4x4.identity };
+                var weight = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+                mesh.boneWeights = new[] { weight, weight, weight };
+                var delta = Vector3.right * .38f;
+                mesh.AddBlendShapeFrame("Move", 100f, new[] { delta, delta, delta }, new Vector3[3], new Vector3[3]);
+                skin.sharedMesh = mesh; skin.bones = new[] { source.transform }; skin.rootBone = source.transform;
+                skin.localBounds = new Bounds(Vector3.zero, Vector3.one);
+                skin.sharedMaterial = material;
+                copy = Object.Instantiate(source);
+                camera.Open(copy);
+                var garment = copy.GetComponent<SkinnedMeshRenderer>();
+                var viewport = new Rect(0, 0, 96, 96);
+                var before = ReadSilhouette(camera, viewport, texture);
+                garment.SetBlendShapeWeight(0, 100);
+                var after = ReadSilhouette(camera, viewport, texture);
+                Assert.That(before.Count(on => on), Is.GreaterThan(30));
+                Assert.That(after.Count(on => on), Is.GreaterThan(30));
+                Assert.That(before.Zip(after, (a,b) => a != b).Count(moved => moved), Is.GreaterThan(60));
+                Assert.That(skin.forceMatrixRecalculationPerRender, Is.False);
+                Assert.That(skin.GetBlendShapeWeight(0), Is.Zero);
+            }
+            finally
+            {
+                RenderTexture.active = oldTarget;
+                camera.Dispose();
+                if (copy) Object.DestroyImmediate(copy);
+                Object.DestroyImmediate(source); Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(material); Object.DestroyImmediate(texture);
+            }
+        }
+
+        static bool[] ReadSilhouette(AuthorFootwearCamera camera, Rect viewport, Texture2D texture)
+        {
+            camera.Dirty = true;
+            RenderTexture.active = (RenderTexture)camera.Render(viewport);
+            texture.ReadPixels(viewport, 0, 0);
+            texture.Apply();
+            return texture.GetPixels32().Select(pixel => pixel.r > 150 && pixel.g < 60).ToArray();
+        }
+
         [Test] public void IsolationKeepsOriginalVisibilityAcrossEveryComparison()
         {
             for (int role = 0; role < 3; role++)

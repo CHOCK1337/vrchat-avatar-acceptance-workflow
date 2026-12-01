@@ -22,7 +22,11 @@ namespace AvatarWorkbench.Authoring
         Transform[] chainChoices = Array.Empty<Transform>();
         string[] chainLabels = { "完整部件" };
         string[] frameLabels;
-        int chosenFrame;
+        int chosenFrame, sampleShape = -1, viewWeight = -1, peakWeight, peakFrame;
+        long peakShapePairs;
+        SkinnedMeshRenderer shapeOwner;
+        Mesh choiceMesh;
+        string[] shapeChoices = Array.Empty<string>(), weightLabels;
 
         internal static void PreviewChanging(GameObject root)
         {
@@ -59,7 +63,9 @@ namespace AvatarWorkbench.Authoring
                 if (!chain && a == b && (slotA < 0 || slotB < 0 || slotA == slotB))
                     throw new InvalidOperationException("同一网格请选两个不同的材质槽，或在第一层选一条蒙皮骨链。");
                 leftPose = new PoseStamp(a); rightPose = new PoseStamp(b);
-                motion = new AuthorSurfaceMotion(previewRoot, a, slotA, b, slotB, chain, accessoryRoot);
+                int shape = shapeOwner == a && choiceMesh == AuthorSurfaceIntersection.MeshOf(a) ? sampleShape : -1;
+                motion = new AuthorSurfaceMotion(previewRoot, a, slotA, b, slotB, chain, accessoryRoot, shape);
+                viewWeight = motion.OriginalWeightIndex;
                 contactSet = AuthorSurfaceIntersection.ContactSet.All;
                 motionOwner = this;
                 capturedAt = DateTime.Now.ToString("HH:mm:ss");
@@ -79,10 +85,10 @@ namespace AvatarWorkbench.Authoring
             if (motion.Complete) { nextPoseCheck = EditorApplication.timeSinceStartup + .25; return; }
             try
             {
-                int frames = motion.Frames.Count;
+                int completed = motion.CompletedSamples;
                 motion.Tick();
-                if (motion.Complete) RebuildFrameList();
-                if (frames != motion.Frames.Count || motion.Warmed < AuthorSurfaceMotion.WarmupSteps) Repaint();
+                if (motion.Complete) { RebuildWeights(); RebuildFrameList(); }
+                if (completed != motion.CompletedSamples || motion.Warmed < AuthorSurfaceMotion.WarmupSteps) Repaint();
             }
             catch (Exception ex) { StopMotion("本次动作检查已结束：" + ex.GetBaseException().Message); }
         }
@@ -90,9 +96,9 @@ namespace AvatarWorkbench.Authoring
         internal bool ShowMotionFrame(int frame)
         {
             if (!MotionCurrent()) { if (motion != null) StopMotion("动作取样已过期，请重新检查。"); return false; }
-            if (!motion.Show(frame)) return false;
+            if (!motion.ShowAtWeight(frame, viewWeight)) return false;
             chosenFrame = frame;
-            result = motion.Frames[frame].Result.For(contactSet);
+            result = motion.Frames[frame].At(viewWeight).For(contactSet);
             index = 0;
             leftPose = new PoseStamp(first); rightPose = new PoseStamp(second);
             focusPreview?.Invoke(null);
@@ -120,7 +126,7 @@ namespace AvatarWorkbench.Authoring
             frameLabels = new string[frames.Count];
             for (int i = 0; i < frames.Count; i++)
             {
-                long count = frames[i].Result.For(contactSet).CrossingPairs;
+                long count = frames[i].At(viewWeight).For(contactSet).CrossingPairs;
                 frameLabels[i] = "第 " + (i + 1) + " 帧 · " + count + " 对";
                 if (count > 0) { if (groupFirst < 0) groupFirst = i; crossedFrames++; }
                 if (count > peak) { peak = count; groupWorst = i; }
@@ -132,9 +138,67 @@ namespace AvatarWorkbench.Authoring
         {
             if (!MotionCurrent() || !motion.Complete || motion.Frames[0].Result.For(set) == null || contactSet == set) return;
             contactSet = set;
+            RebuildWeights(); RebuildFrameList();
+            if (motion.Displayed >= 0) ShowMotionFrame(motion.Displayed);
+            Repaint();
+        }
+
+        void PickShape()
+        {
+            var skin = first as SkinnedMeshRenderer;
+            var mesh = skin ? skin.sharedMesh : null;
+            if (skin != shapeOwner || mesh != choiceMesh)
+            {
+                shapeOwner = skin; choiceMesh = mesh; sampleShape = -1;
+                shapeChoices = mesh ? new[] { "保持当前形态" }.Concat(
+                    Enumerable.Range(0, mesh.blendShapeCount).Select(mesh.GetBlendShapeName)).ToArray() : Array.Empty<string>();
+            }
+            if (shapeChoices.Length <= 1) return;
+            sampleShape = EditorGUILayout.Popup("第一层形态复核", sampleShape + 1, shapeChoices) - 1;
+            if (sampleShape >= 0) EditorGUILayout.LabelField("在同一组动骨姿势上，分档检查这个形态。其他形态保持当前值。", EditorStyles.wordWrappedMiniLabel);
+        }
+
+        void RebuildWeights()
+        {
+            weightLabels = new string[motion.Weights.Length];
+            peakShapePairs = -1;
+            for (int w = 0; w < weightLabels.Length; w++)
+            {
+                int crossed = 0;
+                long worst = 0;
+                for (int f = 0; f < motion.Frames.Count; f++)
+                {
+                    long count = motion.Frames[f].At(w).For(contactSet).CrossingPairs;
+                    if (count > 0) crossed++;
+                    worst = Math.Max(worst, count);
+                    if (count > peakShapePairs) { peakShapePairs = count; peakWeight = w; peakFrame = f; }
+                }
+                weightLabels[w] = motion.Weights[w].ToString("G9") + " · " + crossed + " 帧相交 · 峰值 " + worst + " 对";
+            }
+        }
+
+        internal void SelectWeight(int value)
+        {
+            if (!MotionCurrent() || !motion.Complete || value < 0 || value >= motion.Weights.Length || value == viewWeight) return;
+            viewWeight = value;
             RebuildFrameList();
             if (motion.Displayed >= 0) ShowMotionFrame(motion.Displayed);
             Repaint();
+        }
+
+        void DrawWeights()
+        {
+            if (motion.Weights.Length == 0) return;
+            EditorGUILayout.LabelField("已检查形态 · " + motion.ShapeName, EditorStyles.boldLabel);
+            int next = EditorGUILayout.Popup("查看形态值", viewWeight, weightLabels);
+            if (next != viewWeight) SelectWeight(next);
+            if (motion != null && peakShapePairs > 0 && GUILayout.Button("定位各档中最多的交线 · 值 " +
+                motion.Weights[peakWeight].ToString("G9") + "，第 " + (peakFrame + 1) + " 帧"))
+            {
+                viewWeight = peakWeight;
+                RebuildFrameList();
+                ShowMotionFrame(peakFrame);
+            }
         }
 
         void PickAccessoryRoot()
@@ -186,6 +250,7 @@ namespace AvatarWorkbench.Authoring
             if (previewParts == null || !previewRoot) return;
             if (motion == null)
             {
+                PickShape();
                 PickMotionChain();
                 PickAccessoryRoot();
                 using (new EditorGUI.DisabledScope(!first || !second))
@@ -196,6 +261,8 @@ namespace AvatarWorkbench.Authoring
             {
                 string status = motion.Warmed < AuthorSurfaceMotion.WarmupSteps ? "动骨预热 " + motion.Warmed + " / " + AuthorSurfaceMotion.WarmupSteps :
                     "动作取样 " + motion.Frames.Count + " / " + AuthorSurfaceMotion.FrameCount;
+                if (motion.Weights.Length > 0 && motion.Warmed >= AuthorSurfaceMotion.WarmupSteps)
+                    status += " · 形态取样 " + motion.CompletedSamples + " / " + (motion.Weights.Length * AuthorSurfaceMotion.FrameCount);
                 EditorGUILayout.LabelField(status);
                 if (GUILayout.Button("取消动作检查")) StopMotion("已取消动作检查，可继续修改。");
                 return;
@@ -206,10 +273,12 @@ namespace AvatarWorkbench.Authoring
                 var set = (AuthorSurfaceIntersection.ContactSet)GUILayout.Toolbar((int)contactSet, ContactLabels);
                 if (set != contactSet) SelectContactSet(set);
                 if (motion == null) return;
-                var faces = motion.Frames[chosenFrame].Result.For(contactSet).OpposingFaces;
+                var faces = motion.Frames[chosenFrame].At(viewWeight).For(contactSet).OpposingFaces;
                 EditorGUILayout.LabelField("本帧对照面 " + faces + " · 有附件骨权重的连接面计入附件内部。", EditorStyles.wordWrappedMiniLabel);
                 if (faces == 0) EditorGUILayout.HelpBox("这帧所选范围没有可对照的三角面。请检查附件根和材质槽。", MessageType.Info);
             }
+            DrawWeights();
+            if (motion == null) return;
             EditorGUILayout.LabelField("动骨摆动 · " + motion.Frames.Count + " 帧，" + crossedFrames + " 帧有交线", EditorStyles.boldLabel);
             EditorGUILayout.LabelField("角色共启用 " + motion.RegisteredChains + " 条动骨链。相对角色首帧姿势：", EditorStyles.wordWrappedMiniLabel);
             EditorGUILayout.LabelField("第一层 · " + motion.FirstEvidence.Description, EditorStyles.wordWrappedMiniLabel);
@@ -219,7 +288,7 @@ namespace AvatarWorkbench.Authoring
                 EditorGUILayout.HelpBox("本次动作没有带动所选范围。请核对目标动骨是否启用、范围是否正确。", MessageType.Warning);
             if (crossedFrames > 0)
                 EditorGUILayout.LabelField("首次在第 " + (groupFirst + 1) + " 帧，最多在第 " + (groupWorst + 1) +
-                    " 帧（" + motion.Frames[groupWorst].Result.For(contactSet).CrossingPairs + " 对）。", EditorStyles.wordWrappedLabel);
+                    " 帧（" + motion.Frames[groupWorst].At(viewWeight).For(contactSet).CrossingPairs + " 对）。", EditorStyles.wordWrappedLabel);
             chosenFrame = EditorGUILayout.Popup("选择动作帧", chosenFrame, frameLabels);
             if (GUILayout.Button("在原预览查看这一帧")) ShowMotionFrame(chosenFrame);
             if (motion == null) return;

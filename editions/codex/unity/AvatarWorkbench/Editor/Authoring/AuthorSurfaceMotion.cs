@@ -20,6 +20,10 @@ namespace AvatarWorkbench.Authoring
         {
             internal AuthorSurfaceIntersection.Result Result;
             internal JointChange[] Changes;
+            internal AuthorSurfaceIntersection.Result[] Shapes;
+
+            internal AuthorSurfaceIntersection.Result At(int weightIndex) =>
+                weightIndex < 0 ? Result : Shapes[weightIndex];
         }
 
         internal struct JointChange
@@ -46,7 +50,33 @@ namespace AvatarWorkbench.Authoring
         bool[] originalActive;
         Task<AuthorSurfaceIntersection.Result> pending;
         JointChange[] captured, replayed;
-        int warmup;
+        int warmup, captureWeight;
+        readonly int shapeIndex;
+        readonly SkinnedMeshRenderer originalSkin;
+        readonly Mesh shapeMesh;
+        readonly string shapeName;
+        float originalWeight, displayedWeight;
+        bool shapeReplayed;
+        AuthorSurfaceIntersection.Result[] shapeResults;
+        internal float[] Weights { get; } = Array.Empty<float>();
+        internal int OriginalWeightIndex { get; } = -1;
+        internal string ShapeName => shapeName;
+        internal int CompletedSamples => Frames.Count * Math.Max(1, Weights.Length) + (shapeResults == null ? 0 : captureWeight);
+
+        internal static float[] SampleWeights(Mesh mesh, int key, float current)
+        {
+            if (!mesh || key < 0 || key >= mesh.blendShapeCount || float.IsNaN(current) || float.IsInfinity(current))
+                throw new InvalidOperationException("所选形态或当前形态值无效。");
+            int frames = mesh.GetBlendShapeFrameCount(key);
+            if (frames == 0) throw new InvalidOperationException("所选形态没有可采样的形变帧。");
+            float low = Mathf.Min(0f, mesh.GetBlendShapeFrameWeight(key, 0));
+            float high = Mathf.Max(0f, mesh.GetBlendShapeFrameWeight(key, frames - 1));
+            var values = new SortedSet<float> { low, high, 0f, current };
+            for (int i = 1; i < 4; i++) values.Add(Mathf.Lerp(low, high, i * .25f));
+            var sorted = new float[values.Count];
+            values.CopyTo(sorted);
+            return sorted;
+        }
         internal MotionEvidence FirstEvidence { get; private set; }
         internal MotionEvidence SecondEvidence { get; private set; }
         internal int RegisteredChains { get; private set; }
@@ -58,7 +88,7 @@ namespace AvatarWorkbench.Authoring
         internal int Worst { get; private set; } = -1;
         internal int FirstCrossing { get; private set; } = -1;
 
-        internal AuthorSurfaceMotion(GameObject root, Renderer first, int firstSlot, Renderer second, int secondSlot, Transform firstChain, Transform accessoryRoot = null)
+        internal AuthorSurfaceMotion(GameObject root, Renderer first, int firstSlot, Renderer second, int secondSlot, Transform firstChain, Transform accessoryRoot = null, int sampleShape = -1)
         {
             originalA = first; originalB = second; originalChain = firstChain; slotA = firstSlot; slotB = secondSlot;
             try
@@ -71,6 +101,19 @@ namespace AvatarWorkbench.Authoring
                     !firstChain.IsChildOf(accessoryRoot) || !accessoryRoot.IsChildOf(root.transform) || first != second ||
                     (firstSlot >= 0 && secondSlot >= 0 && firstSlot != secondSlot)))
                     throw new InvalidOperationException("本次附件分组与当前骨链或材质槽不匹配。");
+                shapeIndex = sampleShape;
+                if (sampleShape != -1)
+                {
+                    originalSkin = first as SkinnedMeshRenderer;
+                    if (!originalSkin) throw new InvalidOperationException("选择带形态键的蒙皮衣片作为第一层。");
+                    shapeMesh = originalSkin.sharedMesh;
+                    if (!shapeMesh || sampleShape < 0 || sampleShape >= shapeMesh.blendShapeCount)
+                        throw new InvalidOperationException("所选形态已失效，请重新选择衣片和形态。");
+                    originalWeight = originalSkin.GetBlendShapeWeight(sampleShape);
+                    shapeName = shapeMesh.GetBlendShapeName(sampleShape);
+                    Weights = SampleWeights(shapeMesh, sampleShape, originalWeight);
+                    OriginalWeightIndex = Array.IndexOf(Weights, originalWeight);
+                }
                 var contactType = RequireAvailable("VRC.Dynamics.ContactManager");
                 var physicsType = RequireAvailable("VRC.Dynamics.PhysBoneManager");
                 simulation = EditorSceneManager.NewPreviewScene();
@@ -95,7 +138,16 @@ namespace AvatarWorkbench.Authoring
                     ids.Add(src, i);
                     originalPositions[i] = dst.localPosition = src.localPosition;
                     originalRotations[i] = dst.localRotation = src.localRotation;
-                    originalScales[i] = dst.localScale = src.localScale;
+                    originalScales[i] = src.localScale;
+                    // MA's animated mesh cuts can give a bone a NaN scale. Instantiate preserves
+                    // that state, while writing it through Transform.localScale is rejected by Unity.
+                    if (!SameScale(dst.localScale, originalScales[i]))
+                    {
+                        var scale = originalScales[i];
+                        if (float.IsNaN(scale.sqrMagnitude) || float.IsInfinity(scale.sqrMagnitude))
+                            throw new InvalidOperationException("模拟副本没有保留当前隐藏骨骼的缩放：" + src.name);
+                        dst.localScale = scale;
+                    }
                     originalActive[i] = src.gameObject.activeSelf; parents[i] = src.parent;
                 }
                 expectedRestRotations = (Quaternion[])originalRotations.Clone();
@@ -182,7 +234,7 @@ namespace AvatarWorkbench.Authoring
                     if (first) { reference[i] = now; continue; }
                     for (int j = 0; j < 16; j++)
                     {
-                        if (Mathf.Abs(now[j] - reference[i][j]) <= .00001f) continue;
+                        if (now[j].Equals(reference[i][j]) || Mathf.Abs(now[j] - reference[i][j]) <= .00001f) continue;
                         any = true;
                         if (!moved[i]) { moved[i] = true; MovedJoints++; }
                         break;
@@ -194,6 +246,9 @@ namespace AvatarWorkbench.Authoring
             internal string Description => StaticMesh ? "静态网格，挂点变化 " + MovedFrames + " 帧" :
                 "实际运动 " + MovedJoints + " / " + JointCount + " 根加权骨，" + MovedFrames + " 帧";
         }
+
+        internal static bool SameScale(Vector3 a, Vector3 b) =>
+            a.x.Equals(b.x) && a.y.Equals(b.y) && a.z.Equals(b.z);
 
         // q and -q represent the very same rotation. Do not tolerate an actual manual edit.
         static bool SameRotation(Quaternion a, Quaternion b) => a.Equals(b) ||
@@ -210,8 +265,18 @@ namespace AvatarWorkbench.Authoring
                 if (!pending.IsCompleted) return;
                 int i = Frames.Count;
                 var result = pending.GetAwaiter().GetResult();
-                Frames.Add(new Frame { Result = result, Changes = captured });
-                pending = null; captured = null;
+                if (shapeResults != null)
+                {
+                    shapeResults[captureWeight++] = result;
+                    if (captureWeight < Weights.Length)
+                    {
+                        BeginSample();
+                        return;
+                    }
+                    result = shapeResults[OriginalWeightIndex];
+                }
+                Frames.Add(new Frame { Result = result, Changes = captured, Shapes = shapeResults });
+                pending = null; captured = null; shapeResults = null; captureWeight = 0;
                 if (result.CrossingPairs > 0 && FirstCrossing < 0) FirstCrossing = i;
                 if (Worst < 0 || result.CrossingPairs > Frames[Worst].Result.CrossingPairs) Worst = i;
                 if (Complete) EndSimulation();
@@ -237,17 +302,35 @@ namespace AvatarWorkbench.Authoring
                     delta.Add(new JointChange { Index = i, Position = t.localPosition, Rotation = t.localRotation });
             }
             captured = delta.ToArray();
-            pending = AuthorSurfaceIntersection.CheckMotionAsync(a, slotA, b, slotB, chain, cancellation.Token, group);
+            if (Weights.Length > 0) shapeResults = new AuthorSurfaceIntersection.Result[Weights.Length];
+            BeginSample();
         }
+
+        void BeginSample()
+        {
+            var skin = shapeResults == null ? null : (SkinnedMeshRenderer)a;
+            try
+            {
+                if (skin) skin.SetBlendShapeWeight(shapeIndex, Weights[captureWeight]);
+                // Unity captures both surfaces synchronously before the intersection runs on a worker.
+                pending = AuthorSurfaceIntersection.CheckMotionAsync(a, slotA, b, slotB, chain, cancellation.Token, group);
+            }
+            finally { if (skin) skin.SetBlendShapeWeight(shapeIndex, originalWeight); }
+        }
+
+        bool SameShape() => originalSkin && shapeMesh && originalSkin.sharedMesh == shapeMesh &&
+            shapeIndex < shapeMesh.blendShapeCount && shapeMesh.GetBlendShapeName(shapeIndex) == shapeName;
 
         internal bool Current()
         {
             if (disposed || target == null || !originalA || !originalB || (!ReferenceEquals(originalChain, null) && !originalChain)) return false;
+            if (Weights.Length > 0 && (!SameShape() ||
+                originalSkin.GetBlendShapeWeight(shapeIndex) != (shapeReplayed ? displayedWeight : originalWeight))) return false;
             int k = 0;
             for (int i = 0; i < target.Length; i++)
             {
                 var t = target[i];
-                if (!t || t.parent != parents[i] || t.gameObject.activeSelf != originalActive[i] || !t.localScale.Equals(originalScales[i])) return false;
+                if (!t || t.parent != parents[i] || t.gameObject.activeSelf != originalActive[i] || !SameScale(t.localScale, originalScales[i])) return false;
                 bool changed = replayed != null && k < replayed.Length && replayed[k].Index == i;
                 Vector3 p = changed ? replayed[k].Position : originalPositions[i];
                 Quaternion q = changed ? replayed[k++].Rotation : expectedRestRotations[i];
@@ -256,9 +339,12 @@ namespace AvatarWorkbench.Authoring
             return true;
         }
 
-        internal bool Show(int frame)
+        internal bool Show(int frame) => ShowAtWeight(frame, OriginalWeightIndex);
+
+        internal bool ShowAtWeight(int frame, int weightIndex)
         {
             if (!Complete || frame < 0 || frame >= Frames.Count || !Current()) return false;
+            if (Weights.Length == 0 ? weightIndex != -1 : (weightIndex < 0 || weightIndex >= Weights.Length)) return false;
             RestoreReplay();
             replayed = (JointChange[])Frames[frame].Changes.Clone();
             for (int i = 0; i < replayed.Length; i++)
@@ -269,12 +355,21 @@ namespace AvatarWorkbench.Authoring
                 change.Position = t.localPosition; change.Rotation = t.localRotation;
                 replayed[i] = change;
             }
+            if (weightIndex >= 0)
+            {
+                displayedWeight = Weights[weightIndex];
+                originalSkin.SetBlendShapeWeight(shapeIndex, displayedWeight);
+                shapeReplayed = true;
+            }
             Displayed = frame;
             return true;
         }
 
         internal void RestoreReplay()
         {
+            if (shapeReplayed && SameShape() && originalSkin.GetBlendShapeWeight(shapeIndex) == displayedWeight)
+                originalSkin.SetBlendShapeWeight(shapeIndex, originalWeight);
+            shapeReplayed = false;
             if (replayed != null)
                 foreach (var c in replayed)
                 {

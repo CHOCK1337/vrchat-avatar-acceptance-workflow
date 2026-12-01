@@ -22,6 +22,9 @@ namespace AvatarWorkbench.Authoring
         {
             scene = new PreviewRenderUtility();
             scene.AddSingleGO(processed);
+            // A second draw in the same editor frame can follow a manual pose or BlendShape change.
+            foreach (var skin in processed.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                skin.forceMatrixRecalculationPerRender = true;
             scene.camera.fieldOfView = 30;
             scene.camera.clearFlags = CameraClearFlags.SolidColor;
             scene.camera.backgroundColor = QualitySettings.activeColorSpace==ColorSpace.Linear

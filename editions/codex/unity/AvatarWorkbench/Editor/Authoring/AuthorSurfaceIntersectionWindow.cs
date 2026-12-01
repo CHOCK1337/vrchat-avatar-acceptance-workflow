@@ -23,6 +23,16 @@ namespace AvatarWorkbench.Authoring
         double nextPoseCheck;
         bool poseChanged;
 
+        // Ordinary matrices retain Unity's pose tolerance. Animated cut bones can contain
+        // stable NaNs, which Unity's matrix equality otherwise reports as a change every tick.
+        internal static bool SamePoseMatrix(Matrix4x4 a, Matrix4x4 b)
+        {
+            if (a == b) return true;
+            for (int i = 0; i < 16; i++)
+                if (!a[i].Equals(b[i])) return false;
+            return true;
+        }
+
         sealed class PoseStamp
         {
             readonly Renderer renderer;
@@ -50,14 +60,14 @@ namespace AvatarWorkbench.Authoring
             internal bool Current()
             {
                 if (!renderer || !renderer.enabled || !renderer.gameObject.activeInHierarchy || renderer.forceRenderingOff ||
-                    !mesh || AuthorSurfaceIntersection.MeshOf(renderer) != mesh || renderer.localToWorldMatrix != matrix) return false;
+                    !mesh || AuthorSurfaceIntersection.MeshOf(renderer) != mesh || !SamePoseMatrix(renderer.localToWorldMatrix, matrix)) return false;
                 if (!(renderer is SkinnedMeshRenderer skin)) return true;
-                if (skin.rootBone != rootBone || (rootBone && rootBone.localToWorldMatrix != rootMatrix) ||
+                if (skin.rootBone != rootBone || (rootBone && !SamePoseMatrix(rootBone.localToWorldMatrix, rootMatrix)) ||
                     mesh.blendShapeCount != weights.Length) return false;
                 var currentBones = skin.bones;
                 if (bones.Length != currentBones.Length) return false;
                 for (int i = 0; i < bones.Length; i++)
-                    if (bones[i] != currentBones[i] || (bones[i] && bones[i].localToWorldMatrix != boneMatrices[i])) return false;
+                    if (bones[i] != currentBones[i] || (bones[i] && !SamePoseMatrix(bones[i].localToWorldMatrix, boneMatrices[i]))) return false;
                 for (int i = 0; i < weights.Length; i++)
                     if (weights[i] != skin.GetBlendShapeWeight(i)) return false;
                 return true;
