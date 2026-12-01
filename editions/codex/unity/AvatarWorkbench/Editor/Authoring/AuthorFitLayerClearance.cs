@@ -11,7 +11,7 @@ namespace AvatarWorkbench.Authoring
         {
             internal long[] BodyCounts;
             internal int AdjustedVertices;
-            internal string[] Conflicts;
+            internal Renderer[] Conflicts;
         }
 
         sealed class Sample
@@ -130,7 +130,7 @@ namespace AvatarWorkbench.Authoring
                     active = nextPoints;
                     mesh.vertices = active;
                 }
-                result.Conflicts = opponents.Where(conflicts.Contains).Select(layer => layer.name).Distinct().ToArray();
+                result.Conflicts = opponents.Where(conflicts.Contains).ToArray();
                 return result;
             }
             finally

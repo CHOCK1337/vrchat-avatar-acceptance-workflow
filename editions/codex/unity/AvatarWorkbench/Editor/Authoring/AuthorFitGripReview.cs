@@ -37,6 +37,86 @@ namespace AvatarWorkbench.Authoring
             internal int RestoredVertices;
         }
 
+        internal sealed class GripReview
+        {
+            internal AuthorGarmentFitBuild.HandCheck[] Checks;
+            internal long[][] Counts;
+
+            internal bool Protects(GripReview before)
+            {
+                return Counts.Length == before.Counts.Length && Checks.Select((check, i) =>
+                    check.pose == before.Checks[i].pose && check.shape == before.Checks[i].shape &&
+                    AuthorFitLocalPatch.LayersPreserved(before.Counts[i], Counts[i])).All(passed => passed);
+            }
+
+            internal AuthorGarmentFitBuild.HandCheck[] UpdateReport(AuthorGarmentFitBuild.HandCheck[] previous)
+            {
+                for (int i = 0; i < Checks.Length; i++)
+                {
+                    var check = Checks[i];
+                    var old = previous.Single(p => p.pose == check.pose && p.shape == check.shape);
+                    check.before = old.before;
+                    check.leftBefore = old.leftBefore;
+                    check.rightBefore = old.rightBefore;
+                    foreach (var finger in check.fingers) finger.before = old.fingers.Single(f => f.bone == finger.bone).before;
+                }
+                return Checks;
+            }
+        }
+
+        internal static GripReview CheckCurrent(Animator rig, SkinnedMeshRenderer garment, SkinnedMeshRenderer body,
+            Renderer[] layers, Action<int> pose, Action follow, Action checkpoint)
+        {
+            pose(1);
+            var hands = AuthorHandPoses.Capture(rig, garment);
+            if (hands == null) { pose(0); return null; }
+            var vertices = HandVertices(garment, rig.GetBoneTransform(HumanBodyBones.LeftHand),
+                rig.GetBoneTransform(HumanBodyBones.RightHand));
+            var shapes = Shapes(garment, vertices, hands.Sides);
+            var samples = Samples(shapes, hands.Sides);
+            var regions = AuthorHandContactRegions.Create(rig, garment, AuthorMeshFold.Capture(garment.sharedMesh).Indices, hands.Sides);
+            var opponents = new Renderer[] { body }.Concat(layers).ToArray();
+            var checks = new AuthorGarmentFitBuild.HandCheck[samples.Length];
+            var counts = new long[samples.Length][];
+            try
+            {
+                for (int i = 0; i < samples.Length; i++)
+                {
+                    var sample = samples[i];
+                    pose(1);
+                    hands.Apply(sample.Grip);
+                    follow();
+                    AuthorFitLimbClearance.RestoreWeights(garment, sample.Shape.Weights);
+                    sample.Before = Measure(garment, opponents, regions, checkpoint);
+                    checks[i] = Describe(sample, sample.Before, regions);
+                    counts[i] = sample.Before.Layers.Concat(sample.Before.Regions).ToArray();
+                }
+                return new GripReview { Checks = checks, Counts = counts };
+            }
+            finally
+            {
+                AuthorFitLimbClearance.RestoreWeights(garment, shapes[0].Weights);
+                pose(0);
+            }
+        }
+
+        static Sample[] Samples(List<ShapeState> shapes, int both)
+            => shapes.SelectMany(shape => Enumerable.Range(0, AuthorHandPoses.Both + 1)
+                .Where(side => (side & both) == side)
+                .Select(side => new Sample { Grip = side, Shape = shape })).ToArray();
+
+        static Measurement Measure(SkinnedMeshRenderer garment, Renderer[] opponents, AuthorHandContactRegions regions, Action checkpoint)
+        {
+            checkpoint?.Invoke();
+            var contacts = opponents.Select(other => AuthorSurfaceIntersection.ContactCountsByFace(garment, other)).ToArray();
+            return new Measurement
+            {
+                Contacts = contacts,
+                Layers = contacts.Select(layer => layer.Values.Sum()).ToArray(),
+                Regions = regions.CountPairs(contacts[0])
+            };
+        }
+
         internal static Result Refine(Animator rig, Animator authored, SkinnedMeshRenderer garment, SkinnedMeshRenderer body,
             SkinnedMeshRenderer originalGarment, SkinnedMeshRenderer originalBody, Renderer[] layers,
             Action<int> pose, Action follow, Action checkpoint)
@@ -55,9 +135,7 @@ namespace AvatarWorkbench.Authoring
             var shapes = Shapes(garment, handVertices, hands.Sides);
             var rawWeights = AuthorFitLimbClearance.ShapeWeights(originalGarment);
             var weights = shapes[0].Weights;
-            var samples = shapes.SelectMany(shape => Enumerable.Range(0, AuthorHandPoses.Both + 1)
-                .Where(side => (side & hands.Sides) == side)
-                .Select(side => new Sample { Grip = side, Shape = shape })).ToArray();
+            var samples = Samples(shapes, hands.Sides);
             var result = new Result();
             Mesh trial = null, rawTrial = null;
 
@@ -69,22 +147,12 @@ namespace AvatarWorkbench.Authoring
                 AuthorFitLimbClearance.RestoreWeights(garment, shape.Weights);
             }
 
-            Measurement Measure()
-            {
-                checkpoint?.Invoke();
-                var contacts = opponents.Select(other => AuthorSurfaceIntersection.ContactCountsByFace(garment, other)).ToArray();
-                return new Measurement
-                {
-                    Contacts = contacts,
-                    Layers = contacts.Select(layer => layer.Values.Sum()).ToArray(),
-                    Regions = regions.CountPairs(contacts[0])
-                };
-            }
+            Measurement ReadContacts() => Measure(garment, opponents, regions, checkpoint);
 
             Measurement Inspect(Sample sample)
             {
                 SampleHand(sample.Grip, sample.Shape);
-                return Measure();
+                return ReadContacts();
             }
 
             void RestorePose(int mode)
@@ -129,7 +197,7 @@ namespace AvatarWorkbench.Authoring
                 for (int i = 0; i < reviewed.Length; i++)
                 {
                     RestorePose(i);
-                    reviewed[i] = Measure();
+                    reviewed[i] = ReadContacts();
                 }
                 var rawPoses = AuthorFitClearance.PrepareAuthored(authored, originalGarment, originalBody);
                 var initialRaw = rawPoses.Measure(checkpoint);
@@ -173,7 +241,7 @@ namespace AvatarWorkbench.Authoring
                     for (int i = 0; i < reviewed.Length; i++)
                     {
                         RestorePose(i);
-                        var measurement = Measure();
+                        var measurement = ReadContacts();
                         passed &= ProtectRegressions(reviewed[i], measurement, rollback);
                         bodyCounts[i] = measurement.Body;
                     }

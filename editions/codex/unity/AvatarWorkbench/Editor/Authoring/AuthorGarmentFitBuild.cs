@@ -41,6 +41,7 @@ namespace AvatarWorkbench.Authoring
             public HandCheck[] handChecks;
             public int handRestoredVertices;
             [NonSerialized] internal AuthorMeshFold.Snapshot correctionBaseline;
+            [NonSerialized] internal readonly HashSet<string> clearancePeers = new HashSet<string>();
             public int turned, collapsed, shapeCount, targetBoneSlots, garmentBoneSlots;
             public bool needsReview;
         }
@@ -519,6 +520,9 @@ namespace AvatarWorkbench.Authoring
                     row.collapsed = check.Collapsed;
                     row.needsReview = check.NeedsReview;
                     row.summary = check.Summary;
+                    if (check.LayerConflicts != null)
+                        foreach (var peer in check.LayerConflicts.Where(r => r.transform.IsChildOf(outfit.transform)))
+                            row.clearancePeers.Add(PathOf(peer, outfit));
                 }
                 else
                 {

@@ -73,7 +73,7 @@ namespace AvatarWorkbench.Authoring.Tests
 
                 var repaired = AuthorFitLayerClearance.KeepImprovement(garment, mesh, new Renderer[] { body, layer },
                     Poses, initial, proposed, mesh.triangles, null);
-                Assert.That(repaired.Conflicts, Is.EqualTo(new[] { "Outer" }));
+                Assert.That(repaired.Conflicts, Is.EqualTo(new Renderer[] { layer }));
                 Assert.That(repaired.AdjustedVertices, Is.EqualTo(3));
                 Assert.That(AuthorSurfaceIntersection.Check(garment, -1, layer, -1).CrossingPairs, Is.Zero);
                 if (partialRelief)
@@ -95,6 +95,49 @@ namespace AvatarWorkbench.Authoring.Tests
             finally
             {
                 Object.DestroyImmediate(avatar);
+                foreach (var mesh in meshes) Object.DestroyImmediate(mesh);
+            }
+        }
+
+        [Test]
+        public void PairedClearanceRejectsContactTransferredToEitherClothingLayer()
+        {
+            var root = new GameObject("Review");
+            var meshes = new List<Mesh>();
+            try
+            {
+                MeshRenderer Layer(string name, params Vector3[] vertices)
+                {
+                    var part = new GameObject(name);
+                    part.transform.SetParent(root.transform, false);
+                    var mesh = new Mesh { vertices = vertices, triangles = new[] { 0, 1, 2 } };
+                    meshes.Add(mesh);
+                    part.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    return part.AddComponent<MeshRenderer>();
+                }
+                Vector3 At(float x, float y, float z) => new Vector3(x, y, z);
+                var inner = Layer("Inner", At(0, 0, 0), At(1, 0, 0), At(0, 0, 1));
+                var outer = Layer("Outer", At(.35f, .13f, -.2f), At(.35f, .63f, -.2f), At(.35f, .48f, .85f));
+                var body = Layer("Body", At(.4f, -.25f, -.2f), At(.4f, .25f, -.2f), At(.4f, .1f, .85f));
+                var fastener = Layer("Fastener", At(0, 1.04f, 0), At(1, 1.04f, 0), At(0, 1.04f, 1));
+                var a = meshes[0].vertices;
+                var b = meshes[1].vertices;
+                var frame = new AuthorFitPairPatch.Frame(inner, outer, new Renderer[] { body, fastener });
+                Assert.That(frame.First[0], Is.EqualTo(1));
+                Assert.That(frame.Pair, Is.Zero);
+
+                meshes[0].vertices = a.Select(p => p + Vector3.up * .38f).ToArray();
+                Assert.That(frame.Review(out _, out _, out _), Is.False, "Moving only the inner layer creates a new crossing.");
+                meshes[1].vertices = b.Select(p => p + Vector3.up * .38f).ToArray();
+                Assert.That(frame.Review(out long innerBody, out long outerBody, out long pair), Is.True);
+                Assert.That(new[] { innerBody, outerBody, pair }, Is.EqualTo(new long[] { 0, 0, 0 }));
+
+                meshes[1].vertices = b.Select(p => p + Vector3.up * .7f).ToArray();
+                Assert.That(frame.Review(out _, out _, out _), Is.False, "The follower may not push into the fastener.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
                 foreach (var mesh in meshes) Object.DestroyImmediate(mesh);
             }
         }

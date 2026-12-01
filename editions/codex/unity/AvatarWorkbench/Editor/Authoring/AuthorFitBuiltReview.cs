@@ -161,6 +161,7 @@ namespace AvatarWorkbench.Authoring
             report.notes.Add("构建后检查 FX、站立、抬臂、屈膝。每个姿势先同步单源、全权重、全轴的 Unity 父约束，再测交面。动骨和 VRChat 约束请单独复核。");
             var clothingLayers = AuthorFitLayerClearance.VisibleLayers(builtOutfit);
             var authoredLayers = AuthorFitLayerClearance.VisibleLayers(outfit.transform);
+            var editable = new Dictionary<string, (AuthorGarmentFitBuild.PartReport row, SkinnedMeshRenderer raw, SkinnedMeshRenderer part)>();
             foreach (var row in report.parts)
             {
                 var raw = AuthorGarmentFitReportReview.At(outfit.transform, row.path);
@@ -192,6 +193,9 @@ namespace AvatarWorkbench.Authoring
                         Pose(0);
                         Action checkpoint = () => progress?.Invoke("修正实际姿势与相邻衣层 " + part.name, .935f);
                         var repair = AuthorFitClearance.Repair(rig, part, builtBody, checkpoint, EveryPose, layers: layers);
+                        if (repair.LayerConflicts != null)
+                            foreach (var peer in repair.LayerConflicts.Where(r => r.transform.IsChildOf(builtOutfit)))
+                                row.clearancePeers.Add(Relative(peer.transform, builtOutfit));
                         if (repair.Steps == 0 && repair.LayerSummary != null) row.summary += " 构建后" + repair.LayerSummary.TrimStart();
                         var next = repair.Steps == 0 ? row.builtBefore : Counts(part);
                         var points = trial.vertices;
@@ -304,7 +308,8 @@ namespace AvatarWorkbench.Authoring
                         }
                     }
                 }
-                if (!AuthorFitBuiltReview.SameBoundsBasis(raw, authoredAvatar.transform, part, copy.transform))
+                bool boundsReliable = AuthorFitBuiltReview.SameBoundsBasis(raw, authoredAvatar.transform, part, copy.transform);
+                if (!boundsReliable)
                 {
                     row.needsReview = true;
                     report.status = "NeedsReview";
@@ -312,6 +317,58 @@ namespace AvatarWorkbench.Authoring
                 }
                 else if (AuthorSkinnedBounds.ExpandToSampledPoses(raw, part, EveryPose))
                     row.summary += " 已保存四个构建姿势的蒙皮可见范围。";
+                if (poseReliable && boundsReliable && Visible(raw) && Visible(body) && row.correctionBaseline != null)
+                    editable.Add(row.path, (row, raw, part));
+            }
+
+            if (report.builtMenuVerified)
+            {
+                var refined = new HashSet<string>();
+                foreach (var entry in editable.Values.OrderByDescending(entry => entry.row.builtAfter.Sum()))
+                {
+                    var row = entry.row;
+                    if (refined.Contains(row.path) || row.builtAfter.All(n => n == 0)) continue;
+                    foreach (var path in row.clearancePeers.OrderBy(name => name, StringComparer.Ordinal))
+                    {
+                        if (refined.Contains(path) || !editable.TryGetValue(path, out var peer) ||
+                            peer.part == entry.part || peer.raw.sharedMesh == entry.raw.sharedMesh ||
+                            !AuthorFitPairPatch.Part.Matches(entry.raw, entry.part) ||
+                            !AuthorFitPairPatch.Part.Matches(peer.raw, peer.part)) continue;
+                        Action checkpoint = () => progress?.Invoke("协同检查衣片 " + entry.part.name + " 与 " + peer.part.name, .948f);
+                        using (var first = new AuthorFitPairPatch.Part(entry.raw, entry.part, row.correctionBaseline, row.handChecks))
+                        using (var second = new AuthorFitPairPatch.Part(peer.raw, peer.part, peer.row.correctionBaseline, peer.row.handChecks))
+                        {
+                            var patch = AuthorFitPairPatch.Search(rig, authored, first, second, builtBody, body,
+                                clothingLayers, authoredLayers, Pose, parents.Apply, checkpoint);
+                            if (patch == null)
+                            {
+                                row.summary += " 与 " + path + " 的协同调整未通过逐姿复核。";
+                                continue;
+                            }
+                            var firstGrip = patch.FirstGrip?.UpdateReport(row.handChecks);
+                            var secondGrip = patch.SecondGrip?.UpdateReport(peer.row.handChecks);
+                            first.Prepare(patch.First);
+                            second.Prepare(patch.Second);
+                            first.Keep(owned);
+                            second.Keep(owned);
+                            row.builtAfter = patch.FirstCounts;
+                            peer.row.builtAfter = patch.SecondCounts;
+                            row.builtCorrection = peer.row.builtCorrection = true;
+                            if (firstGrip != null) row.handChecks = firstGrip;
+                            if (secondGrip != null) peer.row.handChecks = secondGrip;
+                            row.summary += " 已与 " + path + " 协同调整接触区。两层交面 " + string.Join(" / ", patch.PairCounts) + "。";
+                            peer.row.summary += " 已与 " + row.path + " 协同调整接触区。";
+                            refined.Add(row.path);
+                            refined.Add(path);
+                        }
+                        AuthorSkinnedBounds.ExpandToSampledPoses(entry.raw, entry.part, EveryPose);
+                        AuthorSkinnedBounds.ExpandToSampledPoses(peer.raw, peer.part, EveryPose);
+                        break;
+                    }
+                }
+            }
+            foreach (var row in report.parts.Where(row => row.builtAfter != null))
+            {
                 if (row.builtAfter.Any(n => n != 0)) { row.needsReview = true; report.status = "NeedsReview"; }
                 row.summary += " 构建后身体交面 " + string.Join(" / ", row.builtAfter) + "。";
             }

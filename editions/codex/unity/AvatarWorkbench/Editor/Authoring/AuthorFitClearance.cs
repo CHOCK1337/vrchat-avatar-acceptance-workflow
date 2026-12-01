@@ -14,6 +14,7 @@ namespace AvatarWorkbench.Authoring
             internal int Turned, Collapsed, Steps;
             internal bool NeedsReview;
             internal string Summary, LayerSummary;
+            internal Renderer[] LayerConflicts;
         }
 
         internal static Result Repair(Animator target, SkinnedMeshRenderer garmentPart, SkinnedMeshRenderer targetBody,
@@ -110,18 +111,20 @@ namespace AvatarWorkbench.Authoring
                             review = earlier;
                         }
                     }
+                    report.LayerConflicts = review.Conflicts;
+                    var conflictNames = review.Conflicts.Select(layer => layer.name).Distinct();
                     if (review.BodyCounts == null)
                     {
                         report.After = report.Before;
                         report.Steps = 0;
-                        report.LayerSummary = " 衣层复核保留本次修形前的几何，需检查 " + string.Join("、", review.Conflicts) + "。";
+                        report.LayerSummary = " 衣层复核保留本次修形前的几何，需检查 " + string.Join("、", conflictNames) + "。";
                     }
                     else
                     {
                         report.After = review.BodyCounts.Sum();
                         current = mesh.vertices;
                         if (review.AdjustedVertices > 0)
-                            report.LayerSummary += $" 衣层复核为 {string.Join("、", review.Conflicts)} 限制 {review.AdjustedVertices} 个冲突顶点的位移，保留有效避让。";
+                            report.LayerSummary += $" 衣层复核为 {string.Join("、", conflictNames)} 限制 {review.AdjustedVertices} 个冲突顶点的位移，保留有效避让。";
                     }
                 }
                 if (report.Steps > 0)
@@ -151,6 +154,8 @@ namespace AvatarWorkbench.Authoring
             Renderer[] layers, Vector3[] previous, Vector3[] proposed, Action checkpoint)
             => layers.Length == 0 || AuthorFitLayerClearance.Preserves(garment, garment.sharedMesh, previous, proposed,
                 new Renderer[] { body }.Concat(layers).ToArray(), new Poses(target).Each, checkpoint);
+
+        internal static Action<Action> AuthoredPoses(Animator target) => new Poses(target).Each;
 
         internal static long MeasureAuthored(Animator target, SkinnedMeshRenderer garment, SkinnedMeshRenderer body)
             => Measure(new Poses(target).Each, garment, body, null);
