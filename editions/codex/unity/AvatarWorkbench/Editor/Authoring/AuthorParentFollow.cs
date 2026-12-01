@@ -76,6 +76,8 @@ namespace AvatarWorkbench.Authoring
                 if (link.constraint) link.constraint.enabled = enabled;
         }
 
+        internal Transform SourceOf(Transform node) => ordered.FirstOrDefault(link => link.node == node).source;
+
         internal void Apply()
         {
             foreach (var link in ordered)

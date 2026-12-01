@@ -94,6 +94,7 @@ namespace AvatarWorkbench.Authoring
         {
             var window = GetWindow<AuthorSurfaceIntersectionWindow>("衣片穿插检查");
             window.Clear();
+            window.fitColliderContext = null;
             window.ShapeLinks = null;
             window.FrameMotionSurface = null;
             window.previewRoot = root;
@@ -121,6 +122,7 @@ namespace AvatarWorkbench.Authoring
         void UseScene()
         {
             Clear();
+            fitColliderContext = null;
             previewParts = null; previewPaths = null; previewRoot = null; focusPreview = null;
             ShapeLinks = null;
             FrameMotionSurface = null;

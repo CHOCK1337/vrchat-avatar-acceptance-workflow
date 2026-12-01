@@ -157,6 +157,17 @@ namespace AvatarWorkbench.Authoring.Tests
         }
 
         [Test]
+        public void ColliderRepairRequiresEveryFrameToBeNoWorseAndKeepsTheWeightedBonesMoving()
+        {
+            var before = new long[] { 0, 8, 4, 0 };
+            Assert.That(AuthorFitContactCollider.Improved(before, new long[] { 0, 3, 0, 0 }, 3, 3), Is.True);
+            Assert.That(AuthorFitContactCollider.Improved(before, new long[] { 1, 0, 0, 0 }, 3, 3), Is.False);
+            Assert.That(AuthorFitContactCollider.Improved(before, new long[] { 0, 0, 0, 0 }, 3, 0), Is.False);
+            Assert.That(AuthorFitContactCollider.Improved(before, before, 3, 3), Is.False);
+            Assert.That(AuthorFitContactCollider.Improved(before, new long[] { 0, 3, 0 }, 3, 3), Is.False);
+        }
+
+        [Test]
         public void MotionRequiresAnOwnedPreviewAndLeavesNormalSceneUntouched()
         {
             var avatar = new GameObject("Current scene");

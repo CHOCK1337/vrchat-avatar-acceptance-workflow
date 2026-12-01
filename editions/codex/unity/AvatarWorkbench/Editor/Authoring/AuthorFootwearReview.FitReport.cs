@@ -60,6 +60,7 @@ namespace AvatarWorkbench.Authoring
                 window.RefreshFrame();
                 window.Show();
                 window.OpenReportIntersection();
+                window.reportInspection.BindFitCollider(candidate, report, roots[0], window.reportGarment, window.reportBody);
                 return window;
             }
             catch { window.Clear(); throw; }

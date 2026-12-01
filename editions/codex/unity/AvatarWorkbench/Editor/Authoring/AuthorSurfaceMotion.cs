@@ -98,11 +98,13 @@ namespace AvatarWorkbench.Authoring
 
         internal int Warmed => warmup;
         internal bool Complete => Frames.Count == FrameCount;
+        internal Transform ParentSource(Transform node) => heldPreviewParents?.SourceOf(node);
         internal int Displayed { get; private set; } = -1;
         internal int Worst { get; private set; } = -1;
         internal int FirstCrossing { get; private set; } = -1;
 
-        internal AuthorSurfaceMotion(GameObject root, Renderer first, int firstSlot, Renderer second, int secondSlot, Transform firstChain, Transform accessoryRoot = null, int sampleShape = -1, AuthorShapeLinks shapeLinks = null)
+        internal AuthorSurfaceMotion(GameObject root, Renderer first, int firstSlot, Renderer second, int secondSlot, Transform firstChain,
+            Transform accessoryRoot = null, int sampleShape = -1, AuthorShapeLinks shapeLinks = null, Action<GameObject> configure = null)
         {
             originalA = first; originalB = second; originalChain = firstChain; slotA = firstSlot; slotB = secondSlot;
             try
@@ -198,6 +200,7 @@ namespace AvatarWorkbench.Authoring
                 AuthorSurfaceIntersection.MotionBones(a, slotA, b, slotB, chain, out var left, out var right);
                 FirstEvidence = new MotionEvidence(clone.transform, left, a);
                 SecondEvidence = new MotionEvidence(clone.transform, right, b);
+                configure?.Invoke(clone);
                 AddManager(contactType);
                 physics = new WorkbenchPhysicsPreview(clone, AddManager(physicsType));
                 physics.SetRunning(true);

@@ -11,6 +11,23 @@ namespace AvatarWorkbench.Authoring
         internal Action<Bounds> FrameMotionSurface;
         static AuthorSurfaceIntersectionWindow motionOwner;
         AuthorSurfaceMotion motion;
+        sealed class FitColliderContext
+        {
+            internal GameObject Source;
+            internal Hash128 SourceHash;
+            internal AuthorGarmentFitBuild.FitReport Report;
+            internal Transform Outfit;
+            internal SkinnedMeshRenderer Cloth, Body;
+        }
+        sealed class ColliderTrial
+        {
+            internal AuthorFitContactCollider Plan;
+            internal long[] Original;
+            internal int MovedJoints;
+            internal GameObject Saved;
+        }
+        FitColliderContext fitColliderContext;
+        ColliderTrial colliderTrial;
         Transform motionChain, accessoryRoot, optionsForChain;
         Transform[] accessoryOptions = Array.Empty<Transform>();
         string[] accessoryLabels = Array.Empty<string>();
@@ -44,6 +61,7 @@ namespace AvatarWorkbench.Authoring
         {
             var previous = motion;
             motion = null; frameLabels = null;
+            colliderTrial = null;
             if (motionOwner == this) motionOwner = null;
             previous?.Dispose();
         }
@@ -56,6 +74,9 @@ namespace AvatarWorkbench.Authoring
         }
 
         internal void BeginMotion(Renderer a, int slotA, Renderer b, int slotB, Transform chain)
+            => CaptureMotion(a, slotA, b, slotB, chain, null);
+
+        void CaptureMotion(Renderer a, int slotA, Renderer b, int slotB, Transform chain, ColliderTrial trial)
         {
             Clear();
             first = a; firstSlot = slotA; second = b; secondSlot = slotB; motionChain = chain;
@@ -70,8 +91,10 @@ namespace AvatarWorkbench.Authoring
                     throw new InvalidOperationException("同一网格请选两个不同的材质槽，或在第一层选一条蒙皮骨链。");
                 leftPose = new PoseStamp(a); rightPose = new PoseStamp(b);
                 int shape = shapeOwner == a && choiceMesh == AuthorSurfaceIntersection.MeshOf(a) ? sampleShape : -1;
+                Action<GameObject> configure = trial == null ? null : (Action<GameObject>)trial.Plan.Apply;
                 motion = new AuthorSurfaceMotion(previewRoot, a, slotA, b, slotB, chain, accessoryRoot, shape,
-                    followBindings ? ShapeLinks : null);
+                    followBindings ? ShapeLinks : null, configure);
+                colliderTrial = trial;
                 viewWeight = motion.OriginalWeightIndex;
                 contactSet = AuthorSurfaceIntersection.ContactSet.All;
                 motionOwner = this;
@@ -84,6 +107,74 @@ namespace AvatarWorkbench.Authoring
 
         bool MotionCurrent() => motion != null && previewRoot && leftPose != null && rightPose != null &&
             leftPose.Current() && rightPose.Current() && motion.Current();
+
+        internal void BindFitCollider(GameObject source, AuthorGarmentFitBuild.FitReport report, Transform outfit,
+            SkinnedMeshRenderer cloth, SkinnedMeshRenderer body)
+        {
+            fitColliderContext = new FitColliderContext { Source = source, Report = report, Outfit = outfit, Cloth = cloth, Body = body,
+                SourceHash = AssetDatabase.GetAssetDependencyHash(AssetDatabase.GetAssetPath(source)) };
+        }
+
+        bool CanReviewCollider => fitColliderContext != null && fitColliderContext.Source && fitColliderContext.Outfit &&
+            first == fitColliderContext.Cloth && second == fitColliderContext.Body && firstSlot == -1 && secondSlot == -1 &&
+            !motionChain && motion?.Complete == true && motion.Weights.Length == 0;
+
+        long[] MotionCounts() => motion.Frames.Select(f => f.Result.CrossingPairs).ToArray();
+
+        bool ColliderImproved => colliderTrial != null && AuthorFitContactCollider.Improved(colliderTrial.Original,
+            MotionCounts(), colliderTrial.MovedJoints, motion.FirstEvidence.MovedJoints);
+
+        internal void BeginFitColliderTrial()
+        {
+            if (!CanReviewCollider || colliderTrial != null || !MotionCurrent() || crossedFrames == 0)
+                throw new InvalidOperationException("请先在报告的衣片和身体上完成整片动骨复核。");
+            if (!ShowMotionFrame(groupWorst)) return;
+            ColliderTrial trial;
+            try
+            {
+                var context = fitColliderContext;
+                var plan = AuthorFitContactCollider.Propose(previewRoot, context.Outfit, context.Cloth, context.Body,
+                    motion.Frames[groupWorst].Result, motion.ParentSource);
+                trial = new ColliderTrial { Plan = plan, Original = MotionCounts(), MovedJoints = motion.FirstEvidence.MovedJoints };
+            }
+            finally { LeaveMotionFrame(); }
+            if (motion != null) CaptureMotion(first, firstSlot, second, secondSlot, null, trial);
+        }
+
+        internal GameObject SaveFitColliderTrial()
+        {
+            if (!CanReviewCollider || !MotionCurrent() || !ColliderImproved)
+                throw new InvalidOperationException("贴体胶囊未通过本组逐帧对照，原候选可以继续使用。");
+            var context = fitColliderContext;
+            if (AssetDatabase.GetAssetDependencyHash(AssetDatabase.GetAssetPath(context.Source)) != context.SourceHash)
+                throw new InvalidOperationException("候选或依赖已改变，请从报告重新试测。");
+            return colliderTrial.Saved ? colliderTrial.Saved :
+                (colliderTrial.Saved = colliderTrial.Plan.SaveVariant(context.Source, context.Report, ColliderComparison));
+        }
+
+        string ColliderComparison => $"36 帧峰值 {colliderTrial.Original.Max()} → {motion.Frames.Max(f => f.Result.CrossingPairs)} 对";
+
+        void DrawFitCollider()
+        {
+            if (!CanReviewCollider) return;
+            try
+            {
+                if (colliderTrial == null)
+                {
+                    if (crossedFrames > 0 && motion.FirstEvidence.MovedJoints > 0 &&
+                        GUILayout.Button("试测衣装专属碰撞体")) BeginFitColliderTrial();
+                    return;
+                }
+                EditorGUILayout.LabelField(colliderTrial.Plan.Description, EditorStyles.wordWrappedLabel);
+                EditorGUILayout.LabelField(ColliderComparison);
+                if (ColliderImproved)
+                {
+                    if (GUILayout.Button("另存碰撞体候选")) EditorGUIUtility.PingObject(SaveFitColliderTrial());
+                }
+                else EditorGUILayout.HelpBox("有帧退化或衣片随动减少，可继续查看原候选和手动处理。", MessageType.Info);
+            }
+            catch (InvalidOperationException ex) { message = ex.Message; }
+        }
 
         void UpdateMotion()
         {
@@ -325,6 +416,7 @@ namespace AvatarWorkbench.Authoring
                 if (GUILayout.Button("恢复检查前的姿势")) LeaveMotionFrame();
             }
             if (GUILayout.Button("结束动作复查")) StopMotion("已结束动作复查。");
+            else DrawFitCollider();
         }
     }
 }
