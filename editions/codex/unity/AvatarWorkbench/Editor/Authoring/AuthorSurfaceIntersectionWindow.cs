@@ -231,7 +231,7 @@ namespace AvatarWorkbench.Authoring
         {
             if (result == null) return null;
             bool left = AuthorSkinnedBounds.OutsideRenderedBounds(first, result.FirstWorldBounds);
-            bool right = AuthorSkinnedBounds.OutsideRenderedBounds(second, result.SecondWorldBounds);
+            bool right = result.OpposingFaces > 0 && AuthorSkinnedBounds.OutsideRenderedBounds(second, result.SecondWorldBounds);
             if (!left && !right) return null;
             string names = left && right && first != second ? first.name + "、" + second.name : (left ? first : second).name;
             return names + " 的取样面超出蒙皮包围盒，切近景或换角度时可能整片消失。在可编辑的衣装副本中，打开对应 Skinned Mesh Renderer 的组件菜单，选择 Avatar Workbench → 扩展包围盒以包含当前姿势。";

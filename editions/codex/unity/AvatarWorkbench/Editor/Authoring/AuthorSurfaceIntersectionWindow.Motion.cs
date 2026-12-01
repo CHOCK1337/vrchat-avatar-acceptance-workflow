@@ -11,7 +11,12 @@ namespace AvatarWorkbench.Authoring
         internal Action<Bounds> FrameMotionSurface;
         static AuthorSurfaceIntersectionWindow motionOwner;
         AuthorSurfaceMotion motion;
-        Transform motionChain;
+        Transform motionChain, accessoryRoot, optionsForChain;
+        Transform[] accessoryOptions = Array.Empty<Transform>();
+        string[] accessoryLabels = Array.Empty<string>();
+        AuthorSurfaceIntersection.ContactSet contactSet;
+        static readonly string[] ContactLabels = { "全部", "附件范围外", "附件内部及连接面" };
+        int groupFirst, groupWorst, crossedFrames;
         SkinnedMeshRenderer chainRenderer;
         Mesh chainMesh;
         Transform[] chainChoices = Array.Empty<Transform>();
@@ -54,7 +59,8 @@ namespace AvatarWorkbench.Authoring
                 if (!chain && a == b && (slotA < 0 || slotB < 0 || slotA == slotB))
                     throw new InvalidOperationException("同一网格请选两个不同的材质槽，或在第一层选一条蒙皮骨链。");
                 leftPose = new PoseStamp(a); rightPose = new PoseStamp(b);
-                motion = new AuthorSurfaceMotion(previewRoot, a, slotA, b, slotB, chain);
+                motion = new AuthorSurfaceMotion(previewRoot, a, slotA, b, slotB, chain, accessoryRoot);
+                contactSet = AuthorSurfaceIntersection.ContactSet.All;
                 motionOwner = this;
                 capturedAt = DateTime.Now.ToString("HH:mm:ss");
                 chosenFrame = 0;
@@ -75,11 +81,7 @@ namespace AvatarWorkbench.Authoring
             {
                 int frames = motion.Frames.Count;
                 motion.Tick();
-                if (motion.Complete)
-                {
-                    chosenFrame = Mathf.Max(0, motion.Worst);
-                    frameLabels = motion.Frames.Select((f,i) => "第 " + (i + 1) + " 帧 · " + f.Result.CrossingPairs + " 对").ToArray();
-                }
+                if (motion.Complete) RebuildFrameList();
                 if (frames != motion.Frames.Count || motion.Warmed < AuthorSurfaceMotion.WarmupSteps) Repaint();
             }
             catch (Exception ex) { StopMotion("本次动作检查已结束：" + ex.GetBaseException().Message); }
@@ -90,7 +92,7 @@ namespace AvatarWorkbench.Authoring
             if (!MotionCurrent()) { if (motion != null) StopMotion("动作取样已过期，请重新检查。"); return false; }
             if (!motion.Show(frame)) return false;
             chosenFrame = frame;
-            result = motion.Frames[frame].Result;
+            result = motion.Frames[frame].Result.For(contactSet);
             index = 0;
             leftPose = new PoseStamp(first); rightPose = new PoseStamp(second);
             focusPreview?.Invoke(null);
@@ -108,6 +110,50 @@ namespace AvatarWorkbench.Authoring
             result = null;
             focusPreview?.Invoke(null);
             Repaint();
+        }
+
+        void RebuildFrameList()
+        {
+            var frames = motion.Frames;
+            groupFirst = -1; groupWorst = 0; crossedFrames = 0;
+            long peak = -1;
+            frameLabels = new string[frames.Count];
+            for (int i = 0; i < frames.Count; i++)
+            {
+                long count = frames[i].Result.For(contactSet).CrossingPairs;
+                frameLabels[i] = "第 " + (i + 1) + " 帧 · " + count + " 对";
+                if (count > 0) { if (groupFirst < 0) groupFirst = i; crossedFrames++; }
+                if (count > peak) { peak = count; groupWorst = i; }
+            }
+            chosenFrame = motion.Displayed >= 0 ? motion.Displayed : groupWorst;
+        }
+
+        internal void SelectContactSet(AuthorSurfaceIntersection.ContactSet set)
+        {
+            if (!MotionCurrent() || !motion.Complete || motion.Frames[0].Result.For(set) == null || contactSet == set) return;
+            contactSet = set;
+            RebuildFrameList();
+            if (motion.Displayed >= 0) ShowMotionFrame(motion.Displayed);
+            Repaint();
+        }
+
+        void PickAccessoryRoot()
+        {
+            bool canGroup = motionChain && first == second && (firstSlot == secondSlot || firstSlot < 0 || secondSlot < 0);
+            if (!canGroup) { optionsForChain = null; accessoryRoot = null; return; }
+            var current = motionChain;
+            if (current != optionsForChain)
+            {
+                optionsForChain = current; accessoryRoot = null;
+                var options = new List<Transform>();
+                for (var t = current ? current.parent : null; t && t != previewRoot.transform; t = t.parent) options.Add(t);
+                accessoryOptions = options.ToArray();
+                accessoryLabels = new[] { "不分组" }.Concat(options.Select(t => AnimationUtility.CalculateTransformPath(t, previewRoot.transform))).ToArray();
+            }
+            if (accessoryOptions.Length == 0) return;
+            int previous = Array.IndexOf(accessoryOptions, accessoryRoot) + 1;
+            int selected = EditorGUILayout.Popup("附件共同根（可选）", previous, accessoryLabels);
+            if (selected != previous) accessoryRoot = selected == 0 ? null : accessoryOptions[selected - 1];
         }
 
         void PickMotionChain()
@@ -141,6 +187,7 @@ namespace AvatarWorkbench.Authoring
             if (motion == null)
             {
                 PickMotionChain();
+                PickAccessoryRoot();
                 using (new EditorGUI.DisabledScope(!first || !second))
                     if (GUILayout.Button("检查 36 帧动骨摆动")) BeginMotion(first, firstSlot, second, secondSlot, motionChain);
                 return;
@@ -153,17 +200,26 @@ namespace AvatarWorkbench.Authoring
                 if (GUILayout.Button("取消动作检查")) StopMotion("已取消动作检查，可继续修改。");
                 return;
             }
-            int crossed = motion.Frames.Count(f => f.Result.CrossingPairs > 0);
-            EditorGUILayout.LabelField("动骨摆动 · " + motion.Frames.Count + " 帧，" + crossed + " 帧有交线", EditorStyles.boldLabel);
+            if (motion.Frames[0].Result.Accessory != null)
+            {
+                EditorGUILayout.LabelField("附件共同根 · " + accessoryRoot.name, EditorStyles.wordWrappedMiniLabel);
+                var set = (AuthorSurfaceIntersection.ContactSet)GUILayout.Toolbar((int)contactSet, ContactLabels);
+                if (set != contactSet) SelectContactSet(set);
+                if (motion == null) return;
+                var faces = motion.Frames[chosenFrame].Result.For(contactSet).OpposingFaces;
+                EditorGUILayout.LabelField("本帧对照面 " + faces + " · 有附件骨权重的连接面计入附件内部。", EditorStyles.wordWrappedMiniLabel);
+                if (faces == 0) EditorGUILayout.HelpBox("这帧所选范围没有可对照的三角面。请检查附件根和材质槽。", MessageType.Info);
+            }
+            EditorGUILayout.LabelField("动骨摆动 · " + motion.Frames.Count + " 帧，" + crossedFrames + " 帧有交线", EditorStyles.boldLabel);
             EditorGUILayout.LabelField("角色共启用 " + motion.RegisteredChains + " 条动骨链。相对角色首帧姿势：", EditorStyles.wordWrappedMiniLabel);
             EditorGUILayout.LabelField("第一层 · " + motion.FirstEvidence.Description, EditorStyles.wordWrappedMiniLabel);
-            EditorGUILayout.LabelField("第二层 · " + motion.SecondEvidence.Description, EditorStyles.wordWrappedMiniLabel);
+            EditorGUILayout.LabelField((motion.Frames[0].Result.Accessory != null ? "第二层整体 · " : "第二层 · ") + motion.SecondEvidence.Description, EditorStyles.wordWrappedMiniLabel);
             if ((motionChain && motion.FirstEvidence.MovedFrames == 0) ||
                 (motion.FirstEvidence.MovedFrames == 0 && motion.SecondEvidence.MovedFrames == 0))
                 EditorGUILayout.HelpBox("本次动作没有带动所选范围。请核对目标动骨是否启用、范围是否正确。", MessageType.Warning);
-            if (crossed > 0)
-                EditorGUILayout.LabelField("首次在第 " + (motion.FirstCrossing + 1) + " 帧，最多在第 " + (motion.Worst + 1) +
-                    " 帧（" + motion.Frames[motion.Worst].Result.CrossingPairs + " 对）。", EditorStyles.wordWrappedLabel);
+            if (crossedFrames > 0)
+                EditorGUILayout.LabelField("首次在第 " + (groupFirst + 1) + " 帧，最多在第 " + (groupWorst + 1) +
+                    " 帧（" + motion.Frames[groupWorst].Result.For(contactSet).CrossingPairs + " 对）。", EditorStyles.wordWrappedLabel);
             chosenFrame = EditorGUILayout.Popup("选择动作帧", chosenFrame, frameLabels);
             if (GUILayout.Button("在原预览查看这一帧")) ShowMotionFrame(chosenFrame);
             if (motion == null) return;

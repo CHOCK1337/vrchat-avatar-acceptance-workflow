@@ -39,7 +39,7 @@ namespace AvatarWorkbench.Authoring
         GameObject clone;
         WorkbenchPhysicsPreview physics;
         Renderer a, b;
-        Transform chain;
+        Transform chain, group;
         Transform[] target, simulated, parents;
         Vector3[] originalPositions, originalScales;
         Quaternion[] originalRotations, expectedRestRotations;
@@ -58,7 +58,7 @@ namespace AvatarWorkbench.Authoring
         internal int Worst { get; private set; } = -1;
         internal int FirstCrossing { get; private set; } = -1;
 
-        internal AuthorSurfaceMotion(GameObject root, Renderer first, int firstSlot, Renderer second, int secondSlot, Transform firstChain)
+        internal AuthorSurfaceMotion(GameObject root, Renderer first, int firstSlot, Renderer second, int secondSlot, Transform firstChain, Transform accessoryRoot = null)
         {
             originalA = first; originalB = second; originalChain = firstChain; slotA = firstSlot; slotB = secondSlot;
             try
@@ -67,6 +67,10 @@ namespace AvatarWorkbench.Authoring
                     throw new InvalidOperationException("请从有效的构建预览选择两层网格。");
                 if (!first.transform.IsChildOf(root.transform) || !second.transform.IsChildOf(root.transform) ||
                     (firstChain && !firstChain.IsChildOf(root.transform))) throw new InvalidOperationException("部件已离开当前预览。");
+                if (!ReferenceEquals(accessoryRoot, null) && (!accessoryRoot || !firstChain || firstChain == accessoryRoot ||
+                    !firstChain.IsChildOf(accessoryRoot) || !accessoryRoot.IsChildOf(root.transform) || first != second ||
+                    (firstSlot >= 0 && secondSlot >= 0 && firstSlot != secondSlot)))
+                    throw new InvalidOperationException("本次附件分组与当前骨链或材质槽不匹配。");
                 var contactType = RequireAvailable("VRC.Dynamics.ContactManager");
                 var physicsType = RequireAvailable("VRC.Dynamics.PhysBoneManager");
                 simulation = EditorSceneManager.NewPreviewScene();
@@ -97,6 +101,7 @@ namespace AvatarWorkbench.Authoring
                 expectedRestRotations = (Quaternion[])originalRotations.Clone();
                 a = CopyOf(first, ids); b = CopyOf(second, ids);
                 chain = firstChain ? simulated[ids[firstChain]] : null;
+                group = accessoryRoot ? simulated[ids[accessoryRoot]] : null;
                 AuthorSurfaceIntersection.MotionBones(a, slotA, b, slotB, chain, out var left, out var right);
                 FirstEvidence = new MotionEvidence(clone.transform, left, a);
                 SecondEvidence = new MotionEvidence(clone.transform, right, b);
@@ -232,7 +237,7 @@ namespace AvatarWorkbench.Authoring
                     delta.Add(new JointChange { Index = i, Position = t.localPosition, Rotation = t.localRotation });
             }
             captured = delta.ToArray();
-            pending = AuthorSurfaceIntersection.CheckMotionAsync(a, slotA, b, slotB, chain, cancellation.Token);
+            pending = AuthorSurfaceIntersection.CheckMotionAsync(a, slotA, b, slotB, chain, cancellation.Token, group);
         }
 
         internal bool Current()

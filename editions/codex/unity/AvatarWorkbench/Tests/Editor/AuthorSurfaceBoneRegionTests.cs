@@ -156,6 +156,53 @@ namespace AvatarWorkbench.Authoring.Tests
             CollectionAssert.Contains(right, child);
         }
 
+        [Test] public void AccessoryBreakdownKeepsMixedConnectionsAndAnUncappedTotal()
+        {
+            var elsewhere = skin.bones[0];
+            var edge = new[] { new Vector3(0, -.6f, -1), new Vector3(0, -.6f, 1), new Vector3(0, .6f, 0) };
+            var vertices = new List<Vector3> { new Vector3(-1, -1, 0), new Vector3(1, -1, 0), new Vector3(0, 1, 0) };
+            vertices.AddRange(edge); vertices.AddRange(edge);
+            var weights = new BoneWeight[vertices.Count];
+            for (int i = 0; i < weights.Length; i++)
+                weights[i] = new BoneWeight { boneIndex0 = i < 3 ? 0 : 2, weight0 = 1 };
+            // Only one vertex on this opposing face has nonzero accessory influence.
+            weights[6] = new BoneWeight { boneIndex0 = 2, weight0 = .99f, boneIndex1 = 1, weight1 = .01f };
+            var bones = new[] { child, chain, elsewhere };
+            mesh.Clear(); mesh.vertices = vertices.ToArray();
+            mesh.bindposes = Array.ConvertAll(bones, t => t.worldToLocalMatrix * root.transform.localToWorldMatrix);
+            mesh.boneWeights = weights; skin.bones = bones;
+            var ids = new List<int> { 0, 1, 2 };
+            for (int i = 0; i < 74; i++) ids.AddRange(new[] { 3, 4, 5 });
+            ids.AddRange(new[] { 6, 7, 8 }); mesh.triangles = ids.ToArray();
+
+            var result = AuthorSurfaceIntersection.CheckMotionAsync(skin, 0, skin, 0, child, CancellationToken.None, chain)
+                .GetAwaiter().GetResult();
+            Assert.That(result.CrossingPairs, Is.EqualTo(75));
+            Assert.That(result.Outside.CrossingPairs, Is.EqualTo(74));
+            Assert.That(result.Accessory.CrossingPairs, Is.EqualTo(1));
+            Assert.That(result.Outside.OpposingFaces + result.Accessory.OpposingFaces, Is.EqualTo(result.OpposingFaces));
+            Assert.That(result.Samples.Count, Is.EqualTo(64));
+            Assert.That(result.Outside.Samples.Count, Is.EqualTo(64));
+            Assert.That(result.Accessory.Samples[0].SecondTriangle, Is.EqualTo(75));
+            Assert.That(result.For(AuthorSurfaceIntersection.ContactSet.Outside), Is.SameAs(result.Outside));
+            Assert.Throws<InvalidOperationException>(() => AuthorSurfaceIntersection.CheckMotionAsync(skin, 0, skin, 0,
+                child, CancellationToken.None, elsewhere));
+        }
+
+        [Test] public void EmptyAccessoryCategoryIsDifferentFromAValidNonIntersectingSurface()
+        {
+            mesh.subMeshCount = 1;
+            // The selected flat face uses child. Its only opposing face at x=6 is on chain.
+            mesh.SetTriangles(new[] { 6, 7, 8, 0, 1, 2 }, 0);
+            var result = AuthorSurfaceIntersection.CheckMotionAsync(skin, 0, skin, 0, child, CancellationToken.None, chain)
+                .GetAwaiter().GetResult();
+            Assert.That(result.Outside.OpposingFaces, Is.Zero);
+            Assert.That(result.Accessory.OpposingFaces, Is.EqualTo(1));
+            Assert.That(result.Accessory.CrossingPairs, Is.Zero);
+            Assert.That(result.Accessory.Samples, Is.Empty);
+            Assert.That(result.Accessory.SecondWorldBounds.Contains(root.transform.TransformPoint(new Vector3(6, 0, 0))), Is.True);
+        }
+
         [Test] public void EmptyOrDestroyedBoneSelectionCannotReportClean()
         {
             var missing = new GameObject("Unrelated").transform;

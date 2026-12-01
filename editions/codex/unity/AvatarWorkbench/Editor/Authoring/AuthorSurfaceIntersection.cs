@@ -23,10 +23,30 @@ namespace AvatarWorkbench.Authoring
             public Vector3 WorldPoint => (WorldStart + WorldEnd) * .5f;
         }
 
+        internal enum ContactSet { All, Outside, Accessory }
+
         internal sealed class Result
         {
             public long CrossingPairs;
             internal Bounds FirstWorldBounds, SecondWorldBounds;
+            internal Result Outside, Accessory;
+            internal int OpposingFaces;
+
+            internal Result For(ContactSet set)
+            {
+                switch (set)
+                {
+                    case ContactSet.Outside: return Outside;
+                    case ContactSet.Accessory: return Accessory;
+                    default: return this;
+                }
+            }
+
+            internal void IncludeOpposing(Vector3 low, Vector3 high)
+            {
+                if (OpposingFaces++ == 0) SecondWorldBounds.SetMinMax(low, high);
+                else { SecondWorldBounds.Encapsulate(low); SecondWorldBounds.Encapsulate(high); }
+            }
             public int FirstExcluded, SecondExcluded;
             public readonly List<Sample> Samples = new List<Sample>();
             internal int RepresentativeRegionCount;
@@ -44,13 +64,14 @@ namespace AvatarWorkbench.Authoring
             public Matrix4x4 ToWorld;
             public int FirstSlot;
             public int[][] Indices;
-            public bool[] VertexMask;
+            public bool[] VertexMask, AccessoryVertices;
         }
 
         struct Face
         {
             public Vector3 A, B, C, Normal, Low, High;
             public int Slot, Triangle;
+            public bool OnAccessory;
         }
 
         sealed class SampleGrid
@@ -65,10 +86,16 @@ namespace AvatarWorkbench.Authoring
             readonly Cell[] cells = new Cell[SampleLimit];
             readonly Vector3 low, scale, origin;
             readonly Result result;
+            readonly SampleGrid outside, accessory;
 
             internal SampleGrid(Result result, Vector3 low, Vector3 high, Vector3 origin)
             {
                 this.result = result;
+                if (result.Accessory != null)
+                {
+                    outside = new SampleGrid(result.Outside, low, high, origin);
+                    accessory = new SampleGrid(result.Accessory, low, high, origin);
+                }
                 this.low = low;
                 this.origin = origin;
                 var size = high - low;
@@ -80,6 +107,8 @@ namespace AvatarWorkbench.Authoring
 
             internal void Record(Face a, Face b, Vector3 start, Vector3 end)
             {
+                // Route every hit before applying the display sample cap to the combined set.
+                if (accessory != null) (b.OnAccessory ? accessory : outside).Record(a, b, start, end);
                 bool initial = result.CrossingPairs++ < SampleLimit;
                 var position = Vector3.Scale((start + end) * .5f - low, scale);
                 int index = CellAxis(position.x) + CellsPerAxis * (CellAxis(position.y) + CellsPerAxis * CellAxis(position.z));
@@ -103,6 +132,8 @@ namespace AvatarWorkbench.Authoring
 
             internal void Finish()
             {
+                outside?.Finish();
+                accessory?.Finish();
                 if (result.CrossingPairs <= SampleLimit) return;
                 var selected = new List<Sample>(SampleLimit);
                 foreach (var cell in cells)
@@ -250,9 +281,13 @@ namespace AvatarWorkbench.Authoring
         }
 
         internal static Task<Result> CheckMotionAsync(Renderer first, int firstSlot, Renderer second,
-            int secondSlot, Transform firstChain, CancellationToken token)
+            int secondSlot, Transform firstChain, CancellationToken token, Transform accessoryRoot = null)
         {
             token.ThrowIfCancellationRequested();
+            bool grouped = !ReferenceEquals(accessoryRoot, null);
+            if (grouped && (!accessoryRoot || !firstChain || accessoryRoot == firstChain || !firstChain.IsChildOf(accessoryRoot) ||
+                first != second || (firstSlot >= 0 && secondSlot >= 0 && firstSlot != secondSlot)))
+                throw new InvalidOperationException("附件根须是第一层骨链的上级，且两层须在同一网格的重叠材质槽。");
             if (ReferenceEquals(firstChain, null)) return CheckAsync(first, firstSlot, second, secondSlot, token);
             Validate(first, firstSlot, second, secondSlot, true);
             if (!firstChain || !(first is SkinnedMeshRenderer skin) || !skin.sharedMesh)
@@ -265,17 +300,21 @@ namespace AvatarWorkbench.Authoring
                 ? new Surface { Points = a.Points, Indices = a.Indices, FirstSlot = a.FirstSlot, ToWorld = a.ToWorld }
                 : Capture(second, secondSlot);
 
-            SelectBoneVertices(skin, firstChain, split, out a.VertexMask, out b.VertexMask);
+            SelectBoneVertices(skin, firstChain, split, accessoryRoot, out a.VertexMask, out b.VertexMask, out b.AccessoryVertices);
             return Task.Run(() => Scan(a, b, token), token);
         }
 
-        static void SelectBoneVertices(SkinnedMeshRenderer skin, Transform firstChain, bool split,
-            out bool[] inside, out bool[] outside)
+        static void SelectBoneVertices(SkinnedMeshRenderer skin, Transform firstChain, bool split, Transform accessoryRoot,
+            out bool[] inside, out bool[] outside, out bool[] accessoryVertices)
         {
             var bones = skin.bones;
             var chain = new bool[bones.Length];
+            var accessoryBones = accessoryRoot ? new bool[bones.Length] : null;
             for (int i = 0; i < bones.Length; i++)
+            {
                 chain[i] = bones[i] && bones[i].IsChildOf(firstChain);
+                if (accessoryBones != null) accessoryBones[i] = bones[i] && bones[i].IsChildOf(accessoryRoot);
+            }
             var mesh = skin.sharedMesh;
             var counts = mesh.GetBonesPerVertex();
             var weights = mesh.GetAllBoneWeights();
@@ -283,6 +322,7 @@ namespace AvatarWorkbench.Authoring
                 throw new InvalidOperationException("当前蒙皮衣片没有可读取的逐顶点骨权重。");
             inside = new bool[counts.Length];
             outside = split ? new bool[counts.Length] : null;
+            accessoryVertices = accessoryRoot ? new bool[counts.Length] : null;
             int cursor = 0;
             for (int vertex = 0; vertex < counts.Length; vertex++)
             {
@@ -295,6 +335,7 @@ namespace AvatarWorkbench.Authoring
                     if (w.boneIndex < 0 || w.boneIndex >= bones.Length || !bones[w.boneIndex])
                         throw new InvalidOperationException("蒙皮权重引用了缺失的骨骼，请先复核绑定。");
                     if (chain[w.boneIndex]) influence += w.weight;
+                    if (accessoryBones != null && accessoryBones[w.boneIndex]) accessoryVertices[vertex] = true;
                 }
                 inside[vertex] = influence > .5f;
                 if (split) outside[vertex] = influence == 0f;
@@ -313,7 +354,7 @@ namespace AvatarWorkbench.Authoring
                 if (!chain || !(first is SkinnedMeshRenderer skin) || !skin.sharedMesh)
                     throw new InvalidOperationException("所选骨链或蒙皮衣片已失效，请重新选择。");
                 bool split = first == second && (firstSlot == secondSlot || firstSlot == -1 || secondSlot == -1);
-                SelectBoneVertices(skin, chain, split, out inside, out outside);
+                SelectBoneVertices(skin, chain, split, null, out inside, out outside, out _);
             }
             left = BonesOnFaces(first, firstSlot, inside, chain);
             right = BonesOnFaces(second, secondSlot, outside, null);
@@ -403,7 +444,8 @@ namespace AvatarWorkbench.Authoring
                     {
                         A = a, B = b, C = c, Normal = normal / length,
                         Low = Vector3.Min(a, Vector3.Min(b, c)), High = Vector3.Max(a, Vector3.Max(b, c)),
-                        Slot = s.FirstSlot + slot, Triangle = i / 3
+                        Slot = s.FirstSlot + slot, Triangle = i / 3,
+                        OnAccessory = s.AccessoryVertices != null && (s.AccessoryVertices[ia] || s.AccessoryVertices[ib] || s.AccessoryVertices[ic])
                     };
                 }
             }
@@ -507,12 +549,20 @@ namespace AvatarWorkbench.Authoring
             var high = a[0].High;
             foreach (var f in a) { low = Vector3.Min(low, f.Low); high = Vector3.Max(high, f.High); }
             result.FirstWorldBounds.SetMinMax(origin + low, origin + high);
+            result.OpposingFaces = b.Length;
+            if (second.AccessoryVertices != null)
+            {
+                result.Outside = new Result { FirstWorldBounds = result.FirstWorldBounds };
+                result.Accessory = new Result { FirstWorldBounds = result.FirstWorldBounds };
+            }
             var otherLow = b[0].Low;
             var otherHigh = b[0].High;
             int kept = 0;
             for (int i = 0; i < b.Length; i++)
             {
                 if ((i & 1023) == 0) token.ThrowIfCancellationRequested();
+                if (result.Accessory != null)
+                    (b[i].OnAccessory ? result.Accessory : result.Outside).IncludeOpposing(origin + b[i].Low, origin + b[i].High);
                 otherLow = Vector3.Min(otherLow, b[i].Low);
                 otherHigh = Vector3.Max(otherHigh, b[i].High);
                 if (Overlap(low, high, b[i].Low, b[i].High)) b[kept++] = b[i];
