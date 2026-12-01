@@ -145,6 +145,9 @@ namespace UnityMCP.Editor
         // Constructor called on editor startup (and again after every domain reload).
         static UnityMCPConnection()
         {
+            // Import workers share the project identity with the editor that launched them.
+            if (AssetDatabase.IsAssetImportWorkerProcess()) return;
+
             Application.logMessageReceived += HandleLogMessage;
             isLoggingEnabled = true;
 

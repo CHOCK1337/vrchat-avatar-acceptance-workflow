@@ -8,6 +8,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from unittest import mock
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools'))
@@ -44,6 +45,75 @@ class DistributionTests(unittest.TestCase):
     def put(self,path,data):
         path.parent.mkdir(parents=True,exist_ok=True)
         path.write_bytes(data)
+    def legacy_bridge(self):
+        legacy=b'original embedded bridge fixture'
+        p=mock.patch.object(install,'LEGACY_BRIDGE_SHA',install.sha(legacy))
+        p.start();self.addCleanup(p.stop)
+        files,report=self.plan()
+        bridge=self.project/install.EMBEDDED_BRIDGE
+        self.assertEqual('EMBEDDED_INSTALL',report['unity_mcp'])
+        self.assertIn(b'AssetDatabase.IsAssetImportWorkerProcess()',files[bridge])
+        files[bridge]=legacy
+        install.apply_files(files,report,self.root)
+        return bridge,legacy
+
+    def test_owned_bridge_upgrades_through_receipt_history_and_rolls_back(self):
+        bridge,legacy=self.legacy_bridge()
+        # A later installation reused the bridge; the original ownership receipt is one hop back.
+        extras={self.project/'other-install.txt':b'other'}
+        install.apply_files(extras,{'project':str(self.project),'unity_mcp':'EXISTING_REUSED'},self.root)
+        files,report=self.plan()
+        self.assertEqual('EMBEDDED_UPDATE',report['unity_mcp'])
+        self.assertEqual(legacy,bridge.read_bytes())
+        self.assertEqual([bridge],[p for p in files if self.project/'Packages' in p.parents])
+        result=install.apply_files(files,report,self.root)
+        self.assertIn(b'AssetDatabase.IsAssetImportWorkerProcess()',bridge.read_bytes())
+        self.assertEqual('UNCHANGED',self.apply()['status'])
+        undo=subprocess.run([sys.executable,str(ROOT/'tools/rollback.py'),'--receipt',result['rollback'],'--apply'],capture_output=True)
+        self.assertEqual(0,undo.returncode,undo.stderr)
+        self.assertEqual(legacy,bridge.read_bytes())
+
+    def test_owned_bridge_preserves_local_and_external_dependencies(self):
+        bridge,legacy=self.legacy_bridge()
+        self.put(bridge,legacy+b' user changes')
+        files,report=self.plan()
+        self.assertNotIn(bridge,files)
+        self.assertEqual('EXISTING_REUSED',report['unity_mcp'])
+        self.put(bridge,legacy)
+        self.put(self.project/'Packages/manifest.json',install.encoded({'dependencies':{'com.claude.unity-mcp':'file:../other'}}))
+        self.assertNotIn(bridge,self.plan()[0])
+
+    def test_plain_embedded_package_is_not_claimed_even_if_bytes_match(self):
+        bridge=self.project/install.EMBEDDED_BRIDGE
+        self.put(bridge,b'identical third party')
+        self.put(bridge.with_name('UnityMCP.Editor.asmdef'),b'{}')
+        with mock.patch.object(install,'LEGACY_BRIDGE_SHA',install.sha(bridge.read_bytes())):
+            self.assertEqual('EXISTING_REUSED',self.apply()['unity_mcp'])
+            self.assertNotIn(bridge,self.plan()[0])
+            self.assertEqual(b'identical third party',bridge.read_bytes())
+
+    def test_bridge_ignores_ownership_record_redirected_outside_host_backup(self):
+        bridge,legacy=self.legacy_bridge()
+        current=self.project/'.avatar-workbench-codex/install-receipt.json'
+        receipt=install.read(current)
+        foreign=self.base/'unrelated/rollback/slot/restore.json'
+        self.put(foreign,Path(receipt['rollback']).read_bytes())
+        self.put(current,install.encoded(dict(receipt,rollback=str(foreign))))
+        files,report=self.plan()
+        self.assertNotIn(bridge,files)
+        self.assertEqual('EXISTING_REUSED',report['unity_mcp'])
+        self.assertEqual(legacy,bridge.read_bytes())
+
+    def test_owned_bridge_refuses_changes_since_preview_before_writing(self):
+        bridge,legacy=self.legacy_bridge()
+        files,report=self.plan()
+        before=(self.project/'.avatar-workbench-codex/install-receipt.json').read_bytes()
+        self.put(bridge,legacy+b' changed after preview')
+        with self.assertRaisesRegex(ValueError,'FILE_CHANGED_DURING_INSTALL'):
+            install.apply_files(files,report,self.root)
+        self.assertEqual(before,(self.project/'.avatar-workbench-codex/install-receipt.json').read_bytes())
+        self.assertEqual(legacy+b' changed after preview',bridge.read_bytes())
+
     def test_preview_has_no_writes(self):
         before=set(self.base.rglob('*'))
         files,report=self.plan()
