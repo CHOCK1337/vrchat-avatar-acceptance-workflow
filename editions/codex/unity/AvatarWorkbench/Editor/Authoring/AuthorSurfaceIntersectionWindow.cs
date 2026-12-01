@@ -33,7 +33,7 @@ namespace AvatarWorkbench.Authoring
             return true;
         }
 
-        sealed class PoseStamp
+        internal sealed class PoseStamp
         {
             readonly Renderer renderer;
             readonly Mesh mesh;

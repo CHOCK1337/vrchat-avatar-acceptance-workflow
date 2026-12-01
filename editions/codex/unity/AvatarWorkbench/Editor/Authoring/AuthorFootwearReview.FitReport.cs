@@ -9,10 +9,16 @@ namespace AvatarWorkbench.Authoring
     internal sealed partial class AuthorFootwearReview
     {
         SkinnedMeshRenderer reportGarment, reportBody;
+        Renderer reportOpponent;
+        Transform reportOutfit;
+        GameObject reportCandidate;
+        Hash128 reportCandidateHash;
+        AuthorGarmentFitBuild.FitReport fitReport;
         string reportPoseLabel;
         AuthorSurfaceIntersectionWindow reportInspection;
         bool ReviewingReport => reportGarment && reportBody;
         static readonly string[] ReportModes = { "完整穿搭", "隐藏身体", "只看衣片", "只看这两层" };
+        static readonly string[] LayerModes = { "完整穿搭", "隐藏所选层", "只看衣片", "只看这两层" };
         static readonly string[] ReportViews = { "正面", "斜侧", "反向斜侧", "背面" };
 
         internal static AuthorFootwearReview OpenFitReport(GameObject candidate, AuthorGarmentFitBuild.FitReport report,
@@ -53,6 +59,11 @@ namespace AvatarWorkbench.Authoring
                     throw new InvalidOperationException("当前构建缺少报告姿势需要的人形骨架。可在候选中手动复核。");
                 AuthorFitBuiltReview.SetPose(rig, authored, pose);
                 window.rest = window.feet.Select(f => f.rotation).ToArray();
+                window.reportOutfit = roots[0];
+                window.reportCandidate = candidate;
+                window.reportCandidateHash = AssetDatabase.GetAssetDependencyHash(AssetDatabase.GetAssetPath(candidate));
+                window.fitReport = report;
+                window.reportOpponent = window.reportBody;
                 window.roles[Array.IndexOf(window.parts, window.reportBody)] = 1;
                 window.roles[Array.IndexOf(window.parts, window.reportGarment)] = 2;
                 window.reportPoseLabel = $"{AuthorFitBuiltReview.PoseNames[pose]} · {menu} · 报告记录 {part.builtAfter[pose]} 对交面";
@@ -60,7 +71,6 @@ namespace AvatarWorkbench.Authoring
                 window.RefreshFrame();
                 window.Show();
                 window.OpenReportIntersection();
-                window.reportInspection.BindFitCollider(candidate, report, roots[0], window.reportGarment, window.reportBody);
                 return window;
             }
             catch { window.Clear(); throw; }
@@ -72,21 +82,29 @@ namespace AvatarWorkbench.Authoring
             reportInspection = AuthorSurfaceIntersectionWindow.OpenPreview(copy, parts, FocusIntersection);
             reportInspection.ShapeLinks = shapeLinks;
             reportInspection.FrameMotionSurface = FrameMotionSurface;
-            reportInspection.BeginFocused(reportGarment, reportBody);
+            if (reportOpponent == reportBody && reportCandidate)
+                reportInspection.BindFitCollider(reportCandidate, fitReport, reportOutfit, reportGarment, reportBody, reportCandidateHash);
+            reportInspection.BeginFocused(reportGarment, reportOpponent);
         }
 
         void ForgetReport()
         {
+            StopOriginalLayerScan(null);
             if (reportInspection) reportInspection.ReleasePreview(copy);
             reportInspection = null;
             reportGarment = reportBody = null;
+            reportOpponent = null;
+            reportOutfit = null;
+            reportCandidate = null;
+            fitReport = null;
             reportPoseLabel = null;
         }
 
         void DrawReportControls()
         {
             EditorGUILayout.LabelField(reportPoseLabel, EditorStyles.wordWrappedLabel);
-            int next = GUILayout.Toolbar(mode, ReportModes);
+            DrawOriginalLayers();
+            int next = GUILayout.Toolbar(mode, reportOpponent == reportBody ? ReportModes : LayerModes);
             if (next != mode)
             {
                 var marker = surfaceMarker;
@@ -96,7 +114,7 @@ namespace AvatarWorkbench.Authoring
             }
             if (GUILayout.Button("查看整块衣片"))
             {
-                if (reportInspection && reportInspection.TryMeasuredBounds(copy, reportGarment, reportBody, out var bounds))
+                if (reportInspection && reportInspection.TryMeasuredBounds(copy, reportGarment, reportOpponent, out var bounds))
                     FrameMotionSurface(bounds);
                 else FrameMotionSurface(reportGarment.bounds);
             }

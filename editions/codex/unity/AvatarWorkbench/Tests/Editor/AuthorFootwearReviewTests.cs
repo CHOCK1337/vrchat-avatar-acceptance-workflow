@@ -64,6 +64,50 @@ namespace AvatarWorkbench.Authoring.Tests
             return texture.GetPixels32().Select(pixel => pixel.r > 150 && pixel.g < 60).ToArray();
         }
 
+        [Test]
+        public void OriginalLayerReviewKeepsVisibleSkinAndStaticMeshesOutsideTheOutfit()
+        {
+            var avatar = new GameObject("Target");
+            var mesh = new Mesh();
+            GameObject Child(Transform parent, string name)
+            {
+                var child = new GameObject(name);
+                child.transform.SetParent(parent, false);
+                return child;
+            }
+            SkinnedMeshRenderer Skin(Transform parent, string name)
+            {
+                var skin = Child(parent, name).AddComponent<SkinnedMeshRenderer>();
+                skin.sharedMesh = mesh;
+                return skin;
+            }
+
+            try
+            {
+                var outfit = Child(avatar.transform, "New clothes");
+                outfit.AddComponent<SkinnedMeshRenderer>().sharedMesh = mesh;
+                Skin(outfit.transform, "Layer");
+                var body = Skin(avatar.transform, "Body");
+                var anotherSkin = Skin(avatar.transform, "Body");
+                var staticLayer = Child(avatar.transform, "Body");
+                staticLayer.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var staticRenderer = staticLayer.AddComponent<MeshRenderer>();
+                Skin(avatar.transform, "Disabled").enabled = false;
+                Skin(avatar.transform, "Inactive").gameObject.SetActive(false);
+                Skin(avatar.transform, "Hidden").forceRenderingOff = true;
+                Child(avatar.transform, "Empty").AddComponent<SkinnedMeshRenderer>();
+
+                var all = avatar.GetComponentsInChildren<Renderer>(true);
+                Assert.That(AuthorFootwearReview.VisibleOriginalLayers(all, outfit.transform, body),
+                    Is.EquivalentTo(new Renderer[] { anotherSkin, staticRenderer }));
+            }
+            finally
+            {
+                Object.DestroyImmediate(avatar);
+                Object.DestroyImmediate(mesh);
+            }
+        }
+
         [Test] public void IsolationKeepsOriginalVisibilityAcrossEveryComparison()
         {
             for (int role = 0; role < 3; role++)

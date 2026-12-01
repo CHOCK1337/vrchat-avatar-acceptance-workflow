@@ -75,6 +75,7 @@ namespace AvatarWorkbench.Authoring
 
         void Update()
         {
+            UpdateOriginalLayers();
             if (waiting == null || waiting.progress < 1) return;
             string message = waiting.issue;
             Clear();
@@ -211,6 +212,7 @@ namespace AvatarWorkbench.Authoring
 
         internal void RefreshFrame()
         {
+            if (layerScan != null) StopOriginalLayerScan("显示组合已改变。可在完整穿搭下重新检查。");
             AuthorSurfaceIntersectionWindow.PreviewChanging(copy);
             surfaceMarker = null;
             InvalidateComparison(false);

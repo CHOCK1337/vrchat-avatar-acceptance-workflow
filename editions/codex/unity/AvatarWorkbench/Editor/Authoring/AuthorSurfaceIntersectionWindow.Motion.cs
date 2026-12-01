@@ -109,10 +109,10 @@ namespace AvatarWorkbench.Authoring
             leftPose.Current() && rightPose.Current() && motion.Current();
 
         internal void BindFitCollider(GameObject source, AuthorGarmentFitBuild.FitReport report, Transform outfit,
-            SkinnedMeshRenderer cloth, SkinnedMeshRenderer body)
+            SkinnedMeshRenderer cloth, SkinnedMeshRenderer body, Hash128 sourceHash)
         {
             fitColliderContext = new FitColliderContext { Source = source, Report = report, Outfit = outfit, Cloth = cloth, Body = body,
-                SourceHash = AssetDatabase.GetAssetDependencyHash(AssetDatabase.GetAssetPath(source)) };
+                SourceHash = sourceHash };
         }
 
         bool CanReviewCollider => fitColliderContext != null && fitColliderContext.Source && fitColliderContext.Outfit &&
