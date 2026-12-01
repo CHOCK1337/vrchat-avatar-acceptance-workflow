@@ -16,7 +16,6 @@ namespace AvatarWorkbench.Authoring
         internal readonly PreviewRenderUtility Preview;
         internal readonly GameObject Outfit, Body;
         readonly GameObject published;
-        readonly string openedInput;
         internal readonly string[] Parts;
         readonly Dictionary<string,PropertyPatch> edits = new Dictionary<string,PropertyPatch>();
         readonly Dictionary<string,string> originals=new Dictionary<string,string>();
@@ -25,6 +24,8 @@ namespace AvatarWorkbench.Authoring
         internal int ChangeCount => edits.Count;
         internal bool CanUndo => undo.Count > 0;
         internal readonly bool ReadOnly;
+        internal readonly string Revision;
+        internal PropertyPatch[] DraftValues()=>edits.Values.ToArray();
 
         internal AuthorVisualSession(AuthorProject project, AuthorTarget target, bool savedOnly = false)
         {
@@ -32,7 +33,8 @@ namespace AvatarWorkbench.Authoring
             published=AuthorService.Output(project,target);
             if (!published || !target.body) throw new InvalidOperationException("请先生成当前目标，再打开可视化修正。");
             ReadOnly=savedOnly || !AuthorService.IsCurrent(project,target);
-            openedInput=ReadOnly ? null : AuthorAssets.Input(project,target);
+            Revision=ReadOnly?null:RevisionOf(AuthorAssets.ReadManifest(project,target));
+            if(!ReadOnly&&Revision==null)throw new InvalidOperationException("生成记录已更新。请重新打开可视化修正。");
             Preview=new PreviewRenderUtility();
             try {
                 var root=EditorUtility.CreateGameObjectWithHideFlags("衣装修正工作副本",HideFlags.HideAndDontSave);
@@ -70,12 +72,12 @@ namespace AvatarWorkbench.Authoring
                 if(shader.GetPropertyType(i)==ShaderPropertyType.Color && (shader.GetPropertyFlags(i)&ShaderPropertyFlags.HideInInspector)==0)
                     yield return shader.GetPropertyName(i);
         }
-        internal void Set(string path,PatchKind kind,string field,string value,bool record=true)
+        internal bool Set(string path,PatchKind kind,string field,string value,bool record=true)
         {
             if(ReadOnly) throw new InvalidOperationException("正在查看上次有效衣装。提交当前更新后可继续编辑。");
             var node=Node(path);
             string before=AuthorPatches.Read(node,kind,field);
-            if(AuthorPatches.Same(kind,before,value)) return;
+            if(AuthorPatches.Same(kind,before,value))return false;
             var edit=new PropertyPatch{path=path,kind=kind,field=field,authorValue=value};
             if(!originals.TryGetValue(edit.Key,out string original)) originals[edit.Key]=original=before;
             if(kind==PatchKind.MaterialColor) {
@@ -99,11 +101,25 @@ namespace AvatarWorkbench.Authoring
             else throw new ArgumentOutOfRangeException(nameof(kind));
             if(record) undo.Push(new PropertyPatch{path=path,kind=kind,field=field,authorValue=before});
             if(AuthorPatches.Same(kind,original,value)) edits.Remove(edit.Key);else edits[edit.Key]=edit;
+            return true;
         }
-        internal void Undo()
+        internal bool Undo()
         {
-            if(undo.Count==0)return;
-            var last=undo.Pop(); Set(last.path,last.kind,last.field,last.authorValue,false);
+            if(undo.Count==0)return false;
+            var last=undo.Pop();
+            return Set(last.path,last.kind,last.field,last.authorValue,false);
+        }
+        internal void RestoreDraft(PropertyPatch[] values)
+        {
+            try
+            {
+                foreach(var value in values)Set(value.path,value.kind,value.field,value.authorValue);
+            }
+            catch
+            {
+                Cancel();
+                throw;
+            }
         }
         internal void Cancel()
         {
@@ -113,10 +129,14 @@ namespace AvatarWorkbench.Authoring
             }
             undo.Clear();
         }
+        static string RevisionOf(AuthorBuildManifest manifest) =>
+            manifest==null?null:AuthorAssets.Hash(manifest.input+"\n"+manifest.output+"\n"+manifest.baseline);
+
         internal BuildJob Save()
         {
             if(edits.Count==0) throw new InvalidOperationException("请先调整部件。");
-            if(openedInput!=AuthorAssets.Input(Project,Target)||!AuthorService.IsCurrent(Project,Target))
+            if(Revision==null || !AuthorService.IsCurrent(Project,Target) ||
+                Revision!=RevisionOf(AuthorAssets.ReadManifest(Project,Target)))
                 throw new InvalidOperationException("来源或目标已经更新。请重新生成并打开修正预览。");
             AuthorPatches.SaveDraft(Project,Target,edits.Values);
             var job=AuthorService.StartBuild(Project,Target);

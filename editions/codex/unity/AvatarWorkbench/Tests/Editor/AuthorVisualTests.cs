@@ -38,6 +38,12 @@ namespace AvatarWorkbench.Authoring.Tests
         [TearDown] public void TearDown()
         {
             if(project){
+                var directory=AuthorVisualWindow.DraftDirectory(project,Target);
+                if(Directory.Exists(directory))
+                {
+                    foreach(var path in Directory.GetFiles(directory))File.Delete(path);
+                    Directory.Delete(directory);
+                }
                 var generated=AuthorAssets.Root+"/Generated/"+project.productId;
                 if(AssetDatabase.IsValidFolder(generated))AssetDatabase.DeleteAsset(generated);
                 AssetDatabase.DeleteAsset(AuthorAssets.ProjectDir(project));
@@ -114,6 +120,69 @@ namespace AvatarWorkbench.Authoring.Tests
                 AssetDatabase.DeleteAsset(AuthorAssets.ProjectDir(other));
             }
         }
+        [Test] public void ClosingRecoversExplicitEditsAndCancellingClearsThem()
+        {
+            var directory=AuthorVisualWindow.DraftDirectory(project,Target);
+            AuthorVisualWindow window=null;
+            try
+            {
+                window=AuthorVisualWindow.Open(project,Target.id);
+                window.SelectPart("Cuff");
+                window.SetPosition(Vector3.right*.025f);
+                window.Close();
+                var path=Directory.GetFiles(directory,"*.json").Single();
+                var bytes=File.ReadAllBytes(path);
+                window=AuthorVisualWindow.Open(project,Target.id);
+                window.SelectPart("Cuff");
+                Assert.That(window.PendingCount,Is.EqualTo(1));
+                Assert.That(window.PositionValue.x,Is.EqualTo(.025f).Within(1e-5));
+                if(Application.platform==RuntimePlatform.WindowsEditor)
+                {
+                    using(File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read))
+                    {
+                        window.CancelDraft();
+                        Assert.That(window.PendingCount,Is.EqualTo(1));
+                        CollectionAssert.AreEqual(bytes,File.ReadAllBytes(path));
+                    }
+                }
+                window.CancelDraft();
+                Assert.That(window.PendingCount,Is.Zero);
+                Assert.That(File.Exists(path),Is.False);
+                Assert.That(Target.patches.entries,Is.Empty);
+            }
+            finally{if(window)window.Close();}
+        }
+
+        [Test] public void ANewPublishedRevisionKeepsItsDraftSeparate()
+        {
+            var directory=AuthorVisualWindow.DraftDirectory(project,Target);
+            AuthorVisualWindow window=null;
+            try
+            {
+                window=AuthorVisualWindow.Open(project,Target.id);
+                window.SelectPart("Cuff");
+                window.SetPosition(Vector3.right*.025f);
+                window.Close();
+                var old=Directory.GetFiles(directory,"*.json").Single();
+                var bytes=File.ReadAllBytes(old);
+
+                project.productName="Garment v2";AuthorAssets.Save(project);
+                Finish(AuthorService.StartBuild(project,Target));
+                window=AuthorVisualWindow.Open(project,Target.id);
+                window.SelectPart("Cuff");
+                Assert.That(window.PendingCount,Is.Zero);
+                Assert.That(window.PositionValue,Is.EqualTo(Vector3.zero));
+                window.SetPosition(Vector3.right*.04f);
+                window.Close();
+                Assert.That(Directory.GetFiles(directory,"*.json").Length,Is.EqualTo(2));
+                CollectionAssert.AreEqual(bytes,File.ReadAllBytes(old));
+                window=AuthorVisualWindow.Open(project,Target.id);
+                window.SelectPart("Cuff");
+                Assert.That(window.PositionValue.x,Is.EqualTo(.04f).Within(1e-5));
+            }
+            finally{if(window)window.Close();}
+        }
+
         [Test] public void UndoAndCancel_RestoreWorkingCopyWithoutSaving()
         {
             var old=File.ReadAllBytes(AuthorAssets.Final(project,Target));

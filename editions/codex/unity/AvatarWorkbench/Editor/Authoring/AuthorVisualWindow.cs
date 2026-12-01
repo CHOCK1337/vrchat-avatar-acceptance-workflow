@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace AvatarWorkbench.Authoring
 {
-    public sealed class AuthorVisualWindow : EditorWindow
+    public sealed partial class AuthorVisualWindow : EditorWindow
     {
         [SerializeField] AuthorProject project;
         [SerializeField] string targetId,partPath="", colorProp="", query="";
@@ -61,6 +61,7 @@ namespace AvatarWorkbench.Authoring
 
         void OpenTarget(AuthorProject p,string id,bool inspectSaved)
         {
+            FlushDraftRecovery();
             var selected=p.targets.Single(t=>t.id==id);
             var fresh=new AuthorVisualSession(p,selected,inspectSaved);
             draft?.Dispose();draft=fresh;project=p;targetId=id;savedOnly=inspectSaved;needsOpen=false;
@@ -68,13 +69,20 @@ namespace AvatarWorkbench.Authoring
             titleContent=new GUIContent(selected.body.name+" · "+(savedOnly?"已保存衣装":"衣装修正"),p.productName);
             notice=savedOnly?"已保存衣装的只读预览。":
                 draft.ReadOnly?"上次有效衣装。请回到作者工具处理当前更新，再继续编辑。":"";
+            LoadDraftRecovery();
             SelectPart(draft.Parts.Contains(partPath)?partPath:draft.Parts[0]);
             Repaint();
         }
         void OnEnable(){needsOpen=true;EditorApplication.update+=Watch;}
-        void OnDisable(){EditorApplication.update-=Watch;draft?.Dispose();draft=null;canvas=null;}
+        void OnDisable()
+        {
+            EditorApplication.update-=Watch;
+            if(!FlushDraftRecovery())Debug.LogWarning(recoveryWriteIssue);
+            draft?.Dispose();draft=null;canvas=null;
+        }
         void Watch()
         {
+            if(recoveryPending&&EditorApplication.timeSinceStartup>=writeDraftAt)FlushDraftRecovery();
             if(needsOpen&&project&&saving==null){
                 needsOpen=false;Run(()=>OpenTarget(project,targetId,savedOnly));return;
             }
@@ -111,17 +119,39 @@ namespace AvatarWorkbench.Authoring
         public void SetPosition(Vector3 absoluteLocal)=>Move(absoluteLocal,true);
         void Move(Vector3 absoluteLocal,bool record)
         {
-            draft.Set(partPath,PatchKind.Position,"",AuthorPatches.Numbers(absoluteLocal.x,absoluteLocal.y,absoluteLocal.z),record);
+            if(draft.Set(partPath,PatchKind.Position,"",AuthorPatches.Numbers(absoluteLocal.x,absoluteLocal.y,absoluteLocal.z),record))ScheduleDraftRecovery();
             Repaint();
         }
         public void SetColor(Color color)
         {
-            draft.Set(partPath,PatchKind.MaterialColor,slot+":"+colorProp,AuthorPatches.Numbers(color.r,color.g,color.b,color.a));Repaint();
+            if(draft.Set(partPath,PatchKind.MaterialColor,slot+":"+colorProp,AuthorPatches.Numbers(color.r,color.g,color.b,color.a)))ScheduleDraftRecovery();Repaint();
         }
-        public void SetMenuLabel(string value){draft.Set(AuthorBridge.MenuNode,PatchKind.MenuLabel,"",value);Repaint();}
-        public void UndoDraft(){draft.Undo();Repaint();}
-        public void CancelDraft(){draft.Cancel();Repaint();}
-        public BuildJob SaveDraft(){saving=draft.Save();notice="正在生成已保存的修正。";Repaint();return saving;}
+        public void SetMenuLabel(string value)
+        {
+            if(draft.Set(AuthorBridge.MenuNode,PatchKind.MenuLabel,"",value))ScheduleDraftRecovery();
+            Repaint();
+        }
+        public void UndoDraft()
+        {
+            if(draft.Undo())ScheduleDraftRecovery();
+            Repaint();
+        }
+        public void CancelDraft()
+        {
+            if(draft.ChangeCount==0)return;
+            if(ForgetDraft(draft.Revision))
+            {
+                draft.Cancel();recoveryPending=false;notice="已取消草稿。";
+            }
+            Repaint();
+        }
+        public BuildJob SaveDraft()
+        {
+            saving=draft.Save();
+            ScheduleDraftRecovery();
+            FlushDraftRecovery();
+            notice="正在生成已保存的修正。";Repaint();return saving;
+        }
         public void FocusPart(){canvas.Focus();Repaint();}
         public string CapturePreview(string pngPath)=>canvas.Capture(pngPath);
 
@@ -208,6 +238,7 @@ namespace AvatarWorkbench.Authoring
                 if(!draft.ReadOnly)DrawDraftButtons();
             }
             if(!string.IsNullOrEmpty(notice))EditorGUILayout.HelpBox(notice,MessageType.Info);
+            DrawDraftRecovery();
             EditorGUILayout.EndScrollView();
             var rect=GUILayoutUtility.GetRect(100,100,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
             canvas.Draw(rect,Move,saving==null&&!draft.ReadOnly);
