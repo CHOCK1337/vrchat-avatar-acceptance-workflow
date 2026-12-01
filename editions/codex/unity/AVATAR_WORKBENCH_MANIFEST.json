@@ -51,7 +51,7 @@
     "Editor/WorkbenchModelSettingsWindow.cs.meta": "c0ea73fc9da22d3cbeeecf246e3e5fc15058cf6b30da96bdc5ce592ae211cf76",
     "Editor/WorkbenchOptimizationWindow.cs": "261e7b8962fa89d79cf8a7cdea473cc193f3ac32c52d2e4e969c22f565dd0ab6",
     "Editor/WorkbenchOptimizationWindow.cs.meta": "00c750669d5d3f3147450c72f47534794b7d877ab6cae97591782dc5d17453db",
-    "Editor/WorkbenchPhysicsPreview.cs": "a298a8d69232a415c3b3be7dc55eecad726963d3d5240008bfacfa3c0de67fcb",
+    "Editor/WorkbenchPhysicsPreview.cs": "d9de6ee352b0c173e8264d8a5e3bbd11f698ced8929352a43f998ef5ca8c5e14",
     "Editor/WorkbenchPhysicsPreview.cs.meta": "9945395cee6d3902cb90a3d06aa9f82c8ee0d27164f5c25c5302ec4dfa79b477",
     "Editor/WorkbenchPreview.cs": "70c4df6c321a04cc4697964ff0639c75beeba0f2dab147ccd758c02bcd7d7e61",
     "Editor/WorkbenchPreview.cs.meta": "10acc34fd966d24811e8cf794eb7d2a9ae0f1d020bd65895e88b188014646f31",
@@ -214,7 +214,9 @@
     "Tests/Editor/AuthorFootCoverageTests.cs": "89152a994d60f45e9763b3a6e4d1022bcc65f75fdfd2473ff0949c6802b4552a",
     "Tests/Editor/AuthorFootCoverageTests.cs.meta": "1d6936715f5482b00ae91075912def7626651a7c3e39df3f7e6f8e47d78aea55",
     "Tests/Editor/AuthorFootwearComparisonTests.cs": "d2e769219ee8f328b24af28efa2ac90ecbd3d628c45b2a0f41966b601fc38cbd",
-    "Tests/Editor/AuthorFootwearComparisonTests.cs.meta": "cc0509904bbd34718a348f6184402a0dff0512ea9a14923059d240927ae93aa2"
+    "Tests/Editor/AuthorFootwearComparisonTests.cs.meta": "cc0509904bbd34718a348f6184402a0dff0512ea9a14923059d240927ae93aa2",
+    "Tests/Editor/WorkbenchPhysicsReferenceTests.cs": "24baf48074bb2f36584e7a44e0445d1d05f6d51355b74d17f98cbcec8eb86b04",
+    "Tests/Editor/WorkbenchPhysicsReferenceTests.cs.meta": "442633d72209f2a7fc5d2050cec3a5dae3f031b4551debbd6cba54aec434d2e0"
   },
   "baseline_files": {
     "BOOTH_NOTICE.md": [
@@ -366,7 +368,8 @@
       "5a0d182fb06c3e218bf5b2050eff8fcf91ad309770accc3a18864ffdc1813ae6"
     ],
     "Editor/WorkbenchPhysicsPreview.cs": [
-      "ffe9c619e96d6118d7761027d1e98fa55cc90a70a89fd6f464ebd23b10ec432f"
+      "ffe9c619e96d6118d7761027d1e98fa55cc90a70a89fd6f464ebd23b10ec432f",
+      "a298a8d69232a415c3b3be7dc55eecad726963d3d5240008bfacfa3c0de67fcb"
     ],
     "Editor/WorkbenchPhysicsPreview.cs.meta": [
       "9945395cee6d3902cb90a3d06aa9f82c8ee0d27164f5c25c5302ec4dfa79b477"

@@ -143,7 +143,9 @@ namespace AvatarWorkbench
             }
         }
 
-        void RequireOwned(object reference)
+        void RequireOwned(object reference) => RequireOwned(root, reference);
+
+        static void RequireOwned(GameObject root, object reference)
         {
             if (reference == null) return;
             if (reference is Object asset && !asset) return;
@@ -156,12 +158,17 @@ namespace AvatarWorkbench
 
         void CheckReferences(FieldInfo field, object owner)
         {
-            var value = field.GetValue(owner);
-            if (value is IEnumerable list)
+            CheckReferenceValue(root, field.GetValue(owner));
+        }
+
+        internal static void CheckReferenceValue(GameObject root, object value)
+        {
+            // Transform implements IEnumerable over its children, including when it represents a missing SDK root.
+            if (!(value is Object) && value is IEnumerable list)
             {
-                foreach (var item in list) RequireOwned(item);
+                foreach (var item in list) RequireOwned(root, item);
             }
-            else RequireOwned(value);
+            else RequireOwned(root, value);
         }
 
         void CheckDefinition(object definition)
