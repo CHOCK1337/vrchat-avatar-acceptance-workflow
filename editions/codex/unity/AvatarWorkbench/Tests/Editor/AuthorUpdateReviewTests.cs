@@ -149,6 +149,66 @@ namespace AvatarWorkbench.Authoring.Tests
             Assert.That(AuthorUpdateReview.Get(project,Target).pending,Is.False);
         }
 
+        [Test] public void CommittedCandidateRecoversFromLockedSummaryAfterLaterBuild()
+        {
+            if(Application.platform!=RuntimePlatform.WindowsEditor)Assert.Ignore("用于验证 Windows 原子替换和文件共享。");
+            Shadow(.625f);
+            Assert.That(Run(AuthorUpdateReview.Prepare(project,Target)).state,Is.EqualTo(BuildState.AwaitingCommit));
+            var pending=AuthorUpdateReview.Get(project,Target);
+            var path="Library/AvatarWorkbenchAuthor/Reviews/"+project.productId+"/"+Target.id+"/review.json";
+            var bytes=File.ReadAllBytes(path);
+            Assert.That(pending.candidateId,Is.Not.Null.And.Not.Empty);
+
+            using(File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read))
+            {
+                var committed=Run(AuthorUpdateReview.Commit(project,Target));
+                Assert.That(committed.state,Is.EqualTo(BuildState.Ready),committed.issue);
+                Assert.That(committed.issue,Does.Contain("释放后可生成下一份候选"));
+                Assert.That(AuthorUpdateReview.Get(project,Target).pending,Is.False);
+                Assert.That(pending.pending,Is.True);
+                Assert.Throws<InvalidOperationException>(()=>AuthorUpdateReview.Commit(project,Target));
+                Assert.That(AuthorAssets.ReadManifest(project,Target).publishedReviewKey,Is.EqualTo(pending.candidateId));
+
+                Shadow(.75f);
+                Assert.That(Run(AuthorService.StartBuild(project,Target)).state,Is.EqualTo(BuildState.Ready));
+                var reloaded=AuthorUpdateReview.ReadStored(project,Target,out bool cacheable);
+                Assert.That(cacheable,Is.True);
+                Assert.That(reloaded.candidateId,Is.EqualTo(pending.candidateId));
+                Assert.That(reloaded.pending,Is.False);
+                Assert.That(reloaded.canCommit,Is.False);
+                Assert.That(reloaded.notice,Does.Contain("恢复摘要"));
+                CollectionAssert.AreEqual(bytes,File.ReadAllBytes(path));
+            }
+
+            Assert.That(Directory.GetFiles(Path.GetDirectoryName(path),"*.tmp"),Is.Empty);
+            Shadow(.8125f);
+            Assert.That(Run(AuthorUpdateReview.Prepare(project,Target)).state,Is.EqualTo(BuildState.AwaitingCommit));
+            var next=AuthorUpdateReview.ReadStored(project,Target,out _);
+            Assert.That(next.pending,Is.True);
+            Assert.That(next.canCommit,Is.True);
+            Assert.That(next.candidateId,Is.Not.EqualTo(pending.candidateId));
+        }
+
+        [Test] public void StaleLegacyCandidateCallsForAComparisonWithoutClaimingPublication()
+        {
+            Shadow(.625f);
+            Assert.That(Run(AuthorUpdateReview.Prepare(project,Target)).state,Is.EqualTo(BuildState.AwaitingCommit));
+            var pending=AuthorUpdateReview.Get(project,Target);
+            var legacy=JsonUtility.FromJson<AuthorUpdateReport>(JsonUtility.ToJson(pending));
+            legacy.candidateId=null;
+            var path="Library/AvatarWorkbenchAuthor/Reviews/"+project.productId+"/"+Target.id+"/review.json";
+            File.WriteAllText(path,JsonUtility.ToJson(legacy));
+            var bytes=File.ReadAllBytes(path);
+            Assert.That(AuthorUpdateReview.ReadStored(project,Target,out _).canCommit,Is.True);
+
+            Shadow(.75f);
+            var stale=AuthorUpdateReview.ReadStored(project,Target,out _);
+            Assert.That(stale.pending,Is.False);
+            Assert.That(stale.canCommit,Is.False);
+            Assert.That(stale.notice,Does.Contain("重新生成候选"));
+            CollectionAssert.AreEqual(bytes,File.ReadAllBytes(path));
+        }
+
         [Test] public void FailedPublicationKeepsPendingReview()
         {
             Shadow(.625f);

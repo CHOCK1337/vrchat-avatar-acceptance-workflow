@@ -45,7 +45,17 @@ namespace AvatarWorkbench.Authoring
         public static bool IsCurrent(AuthorProject p,AuthorTarget t)=>string.IsNullOrEmpty(Validate(p,t))&&AuthorAssets.Current(p,t);
         public static GameObject Output(AuthorProject p,AuthorTarget t)=>AssetDatabase.LoadAssetAtPath<GameObject>(AuthorAssets.Final(p,t));
         public static GameObject Baseline(AuthorProject p,AuthorTarget t)=>AssetDatabase.LoadAssetAtPath<GameObject>(AuthorAssets.Baseline(p,t));
-        public static void Recover(){if(active!=null)throw new InvalidOperationException("请先取消正在运行的生成作业。");AuthorTransaction.Recover();}
+        public static void Recover()
+        {
+            if(active!=null)throw new InvalidOperationException("请先取消正在运行的生成作业。");
+            RecoverPendingWrites();
+        }
+        static void RecoverPendingWrites()
+        {
+            if(!AuthorTransaction.Pending)return;
+            AuthorTransaction.Recover();
+            AuthorUpdateReview.InvalidateAfterRecovery();
+        }
         public static bool RecoveryPending=>active==null && AuthorTransaction.Pending;
         internal static void RequireEditable(AuthorProject p,AuthorTarget t)
         {
@@ -153,7 +163,7 @@ namespace AvatarWorkbench.Authoring
                 if(j.cancelRequested){End(BuildState.Cancelled,"已在写入边界取消。");return;}
                 if(j.state==BuildState.Queued){
                     if(j.approval!=null && (!j.approval.pending || !j.approval.canCommit || !AuthorUpdateReview.Matches(p,t,j.approval))) {End(BuildState.NeedsReview,"候选或输入已改变，请重新比较。");return;}
-                    if(AuthorTransaction.Pending)AuthorTransaction.Recover();
+                    RecoverPendingWrites();
                     AuthorBridge.Validate(p,t);ClearReview(t);
                     if(j.approval?.fastMaterial==true)j.fastMaterialStamp=j.approval.fastMaterialStamp;
                     if(j.fastMaterialRequested && !AuthorAssets.Current(p,t))
@@ -275,10 +285,18 @@ namespace AvatarWorkbench.Authoring
                 }
                 t.patches.baselineVersion=AuthorAssets.Dep(Baseline(p,t));t.patches.targetId=t.id;AuthorAssets.Save(p);
                 var m=new AuthorBuildManifest{productId=p.productId,targetId=t.id,generator=AuthorAssets.Generator,input=AuthorAssets.Input(p,t),output=AuthorAssets.Dep(Output(p,t)),baseline=t.patches.baselineVersion,finalPath=AuthorAssets.Final(p,t),previous=writing.PreviousSnapshot(previous?.output),upgradeChanges=changes,route=t.body==p.sourceBody?"Native MA":string.IsNullOrEmpty(j.fastMaterialStamp)?"MochiFitter / manual":"MochiFitter / material trial",state="Ready",convertedMeshes=convertedMeshes,assetMap=new[]{AuthorAssets.ObjectId(Baseline(p,t)),AuthorAssets.ObjectId(Output(p,t))}};
+                m.publishedReviewKey=j.approval!=null?AuthorUpdateReview.PublicationKey(j.approval):previous?.publishedReviewKey;
                 File.WriteAllText(AuthorAssets.Manifest(p,t),JsonUtility.ToJson(m,true));AssetDatabase.ImportAsset(AuthorAssets.Manifest(p,t));
                 AuthorUpdateReview.Freeze(p,t,writing,m.input);
                 writing.Commit();j.saveMs=save.ElapsedMilliseconds;End(BuildState.Ready,"衣装已生成。");
-                if(j.approval!=null)try{AuthorUpdateReview.Completed(j);}catch(IOException ex){j.issue+=" 更新摘要未能保存："+ex.Message;}
+                if(j.approval!=null)try{AuthorUpdateReview.Completed(j);}
+                catch(Exception error) when (error is IOException || error is UnauthorizedAccessException)
+                {
+                    if(error is IOException io && AuthorAssets.IsFileBusy(io))
+                        j.issue+=" 更新摘要未能保存。文件被占用，释放后可生成下一份候选。";
+                    else
+                        j.issue+=" 更新摘要未能保存。请检查工程 Library 的写入权限和磁盘空间。 "+error.Message;
+                }
             }catch(Exception ex){Debug.LogException(ex);if(active!=null)End(BuildState.Failed,ex.GetBaseException().Message);}
             finally{if((usingDraft || !string.IsNullOrEmpty(j.fastMaterialStamp)) && j.state!=BuildState.Ready){t.converted=original;t.convertedFor=originalFor;}}
         }

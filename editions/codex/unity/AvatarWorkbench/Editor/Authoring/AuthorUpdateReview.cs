@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using Stopwatch = System.Diagnostics.Stopwatch;
@@ -16,7 +17,7 @@ namespace AvatarWorkbench.Authoring
     [Serializable] public sealed class AuthorUpdateReport
     {
         public bool pending, canCommit, fastMaterial;
-        public string previousImage, candidateImage, notice, input, outputStamp;
+        public string previousImage, candidateImage, notice, input, outputStamp, candidateId;
         public List<AuthorUpdateRow> rows = new List<AuthorUpdateRow>();
         public long checkMs, officialWaitMs, officialRunMs, replayMs, saveMs, candidateMs, commitMs, baselineRecordMs;
         public string fastMaterialStamp;
@@ -53,11 +54,63 @@ namespace AvatarWorkbench.Authoring
             var key=Key(p,t);
             if (!reports.TryGetValue(key,out var report))
             {
-                var path=Folder(p,t)+"/review.json";
-                report=File.Exists(path)?JsonUtility.FromJson<AuthorUpdateReport>(File.ReadAllText(path)):null;
-                reports[key]=report;
+                report=ReadStored(p,t,out bool cacheable);
+                if(cacheable)reports[key]=report;
             }
             return report;
+        }
+
+        internal static AuthorUpdateReport ReadStored(AuthorProject p,AuthorTarget t,out bool cacheable)
+        {
+            var path=Folder(p,t)+"/review.json";
+            var report=File.Exists(path)?JsonUtility.FromJson<AuthorUpdateReport>(File.ReadAllText(path)):null;
+            cacheable=true;
+            if(report?.pending!=true || !report.canCommit)return report;
+
+            // A manifest inside an unfinished transaction can still be rolled back.
+            if(AuthorTransaction.Pending)
+            {
+                cacheable=false;
+                return report;
+            }
+            try
+            {
+                var manifest=AuthorAssets.ReadManifest(p,t);
+                if(manifest?.state!="Ready")return report;
+                if(manifest.publishedReviewKey==PublicationKey(report))
+                {
+                    MarkPublished(report);
+                    report.notice+=" 已根据成品的提交记录恢复摘要。";
+                }
+                else if(string.IsNullOrEmpty(report.candidateId) && !Matches(p,t,report))
+                {
+                    report.pending=false;report.canCommit=false;
+                    report.notice="这份旧候选已与当前输入或成品不符。请重新生成候选。";
+                }
+            }
+            catch(Exception error) when (error is IOException || error is UnauthorizedAccessException)
+            {
+                cacheable=false;
+            }
+            return report;
+        }
+
+        internal static void InvalidateAfterRecovery()=>reports.Clear();
+
+        internal static string PublicationKey(AuthorUpdateReport report)
+        {
+            if(!string.IsNullOrEmpty(report.candidateId))return report.candidateId;
+            // These fields were already persisted for candidates made before candidate IDs.
+            return "legacy-"+AuthorAssets.Hash(string.Join("\n",report.input,report.outputStamp,
+                report.fastMaterialStamp,report.previousImage,report.candidateImage,
+                report.imageSlot.ToString(CultureInfo.InvariantCulture),
+                report.candidateMs.ToString(CultureInfo.InvariantCulture)));
+        }
+
+        static void MarkPublished(AuthorUpdateReport report)
+        {
+            report.pending=false;report.canCommit=false;
+            report.notice=("已提交此候选。 "+report.notice).Trim();
         }
 
         static AuthorUpdateReport Copy(AuthorUpdateReport report)
@@ -67,6 +120,12 @@ namespace AvatarWorkbench.Authoring
 
         static void Store(AuthorProject p,AuthorTarget t,AuthorUpdateReport report)
         {
+            WriteSummary(p,t,report);
+            reports[Key(p,t)]=report;
+        }
+
+        static void WriteSummary(AuthorProject p,AuthorTarget t,AuthorUpdateReport report)
+        {
             try
             {
                 AuthorAssets.WriteAtomicText(Folder(p,t)+"/review.json",JsonUtility.ToJson(report,true));
@@ -75,7 +134,6 @@ namespace AvatarWorkbench.Authoring
             {
                 throw new IOException("更新记录仍被占用，请重试。 "+error.Message,error.HResult);
             }
-            reports[Key(p,t)]=report;
         }
 
         public static void ObserveOfficial(AuthorProject p,AuthorTarget t)=>AuthorUpdateConversionTiming.Observe(p,t);
@@ -194,7 +252,7 @@ namespace AvatarWorkbench.Authoring
             var old=AuthorUpdateSnapshot.Read(previous);
             if(old!=null && old.input!=AuthorAssets.ReadManifest(p,t)?.input)old=null;
             var current=AuthorUpdateSnapshot.Parameters(raw);
-            var report=new AuthorUpdateReport{pending=true,canCommit=conflicts.Count==0,input=job.input,
+            var report=new AuthorUpdateReport{pending=true,canCommit=conflicts.Count==0,input=job.input,candidateId=AuthorAssets.Id(),
                 outputStamp=OutputStamp(p,t),imageSlot=Get(p,t)?.imageSlot==0?1:0,checkMs=job.checkMs,replayMs=job.replayMs,
                 officialWaitMs=job.officialWaitMs,officialRunMs=job.officialRunMs,
                 fastMaterial=!string.IsNullOrEmpty(job.fastMaterialStamp),fastMaterialStamp=job.fastMaterialStamp};
@@ -255,8 +313,10 @@ namespace AvatarWorkbench.Authoring
         {
             if(job.state!=BuildState.Ready || job.approval==null)return;
             var completed=Copy(job.approval);
-            completed.pending=false;completed.canCommit=false;completed.saveMs=job.saveMs;
-            completed.notice="已提交此候选。 "+completed.notice;
+            MarkPublished(completed);
+            completed.saveMs=job.saveMs;
+            // The clothing transaction is complete even if the summary cannot be replaced.
+            reports[Key(job.project,job.target)]=completed;
             if(job.reusedStandaloneMeshes>0)
                 completed.notice+=" 沿用 "+job.reusedStandaloneMeshes+" 份已校验的独立网格。";
 
@@ -275,7 +335,7 @@ namespace AvatarWorkbench.Authoring
                 }
             }
             completed.commitMs=job.ElapsedMs;
-            Store(job.project,job.target,completed);
+            WriteSummary(job.project,job.target,completed);
         }
     }
 }

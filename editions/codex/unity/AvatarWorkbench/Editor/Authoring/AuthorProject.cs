@@ -57,7 +57,7 @@ namespace AvatarWorkbench.Authoring
         public string productId, targetId, generator, input, output, baseline, finalPath, previous, route;
         public string[] assetMap, upgradeChanges;
         public AuthorMeshCopySet convertedMeshes;
-        public string state;
+        public string state, publishedReviewKey;
     }
 
     [Serializable] public sealed class VerificationRecord
