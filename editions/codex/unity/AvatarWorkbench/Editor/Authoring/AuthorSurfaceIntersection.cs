@@ -26,6 +26,7 @@ namespace AvatarWorkbench.Authoring
         internal sealed class Result
         {
             public long CrossingPairs;
+            internal Bounds FirstWorldBounds, SecondWorldBounds;
             public int FirstExcluded, SecondExcluded;
             public readonly List<Sample> Samples = new List<Sample>();
             internal int RepresentativeRegionCount;
@@ -43,6 +44,7 @@ namespace AvatarWorkbench.Authoring
             public Matrix4x4 ToWorld;
             public int FirstSlot;
             public int[][] Indices;
+            public bool[] VertexMask;
         }
 
         struct Face
@@ -150,10 +152,10 @@ namespace AvatarWorkbench.Authoring
             return null;
         }
 
-        static void Validate(Renderer a, int slotA, Renderer b, int slotB)
+        static void Validate(Renderer a, int slotA, Renderer b, int slotB, bool splitByBone = false)
         {
             if (!a || !b) throw new InvalidOperationException("请选择两个网格部件。");
-            if (a == b && (slotA < 0 || slotB < 0 || slotA == slotB))
+            if (!splitByBone && a == b && (slotA < 0 || slotB < 0 || slotA == slotB))
                 throw new InvalidOperationException("比较已合并的衣片时，请在同一渲染器上明确选择两个不同的材质槽。");
             if (EditorUtility.IsPersistent(a) || EditorUtility.IsPersistent(b) || a.gameObject.scene != b.gameObject.scene)
                 throw new InvalidOperationException("两个部件须来自同一个已打开的场景或预览。");
@@ -193,22 +195,27 @@ namespace AvatarWorkbench.Authoring
                         data.GetVertices(points);
                         surface.Points = points.ToArray();
                     }
-                    for (int i = 0; i < surface.Indices.Length; i++)
-                    {
-                        int sub = first + i;
-                        var descriptor = data.GetSubMesh(sub);
-                        if (descriptor.topology != MeshTopology.Triangles)
-                            throw new InvalidOperationException(renderer.name + " 槽 " + sub + " 不是三角网格，请选择一个三角形材质槽。");
-                        using (var indices = new NativeArray<int>(descriptor.indexCount, Allocator.Temp, NativeArrayOptions.UninitializedMemory))
-                        {
-                            data.GetIndices(indices, sub, true);
-                            surface.Indices[i] = indices.ToArray();
-                        }
-                    }
+                    ReadIndices(data, renderer.name, first, surface.Indices);
                     return surface;
                 }
             }
             finally { if (baked) Object.DestroyImmediate(baked); }
+        }
+
+        static void ReadIndices(Mesh.MeshData data, string label, int first, int[][] indicesBySlot)
+        {
+            for (int i = 0; i < indicesBySlot.Length; i++)
+            {
+                int sub = first + i;
+                var descriptor = data.GetSubMesh(sub);
+                if (descriptor.topology != MeshTopology.Triangles)
+                    throw new InvalidOperationException(label + " 槽 " + sub + " 不是三角网格，请选择一个三角形材质槽。");
+                using (var indices = new NativeArray<int>(descriptor.indexCount, Allocator.Temp, NativeArrayOptions.UninitializedMemory))
+                {
+                    data.GetIndices(indices, sub, true);
+                    indicesBySlot[i] = indices.ToArray();
+                }
+            }
         }
 
         internal static Result Check(Renderer first, int firstSlot, Renderer second, int secondSlot)
@@ -226,7 +233,137 @@ namespace AvatarWorkbench.Authoring
             return Task.Run(() => Scan(a, b, token), token);
         }
 
-        static Face[] Faces(Surface s, Vector3 origin, CancellationToken token, out int excluded)
+        internal static Transform[] WeightedBones(SkinnedMeshRenderer skin)
+        {
+            if (!skin || !skin.sharedMesh) return Array.Empty<Transform>();
+            var bones = skin.bones;
+            var used = new HashSet<Transform>();
+            var result = new List<Transform>();
+            var weights = skin.sharedMesh.GetAllBoneWeights();
+            foreach (var weight in weights)
+            {
+                if (weight.weight <= 0f || weight.boneIndex < 0 || weight.boneIndex >= bones.Length) continue;
+                var bone = bones[weight.boneIndex];
+                if (bone && used.Add(bone)) result.Add(bone);
+            }
+            return result.ToArray();
+        }
+
+        internal static Task<Result> CheckMotionAsync(Renderer first, int firstSlot, Renderer second,
+            int secondSlot, Transform firstChain, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (ReferenceEquals(firstChain, null)) return CheckAsync(first, firstSlot, second, secondSlot, token);
+            Validate(first, firstSlot, second, secondSlot, true);
+            if (!firstChain || !(first is SkinnedMeshRenderer skin) || !skin.sharedMesh)
+                throw new InvalidOperationException("所选骨链或蒙皮衣片已失效，请重新选择。");
+
+            var a = Capture(first, firstSlot);
+            bool sameMesh = first == second;
+            bool split = sameMesh && (firstSlot == secondSlot || firstSlot == -1 || secondSlot == -1);
+            var b = sameMesh && firstSlot == secondSlot
+                ? new Surface { Points = a.Points, Indices = a.Indices, FirstSlot = a.FirstSlot, ToWorld = a.ToWorld }
+                : Capture(second, secondSlot);
+
+            SelectBoneVertices(skin, firstChain, split, out a.VertexMask, out b.VertexMask);
+            return Task.Run(() => Scan(a, b, token), token);
+        }
+
+        static void SelectBoneVertices(SkinnedMeshRenderer skin, Transform firstChain, bool split,
+            out bool[] inside, out bool[] outside)
+        {
+            var bones = skin.bones;
+            var chain = new bool[bones.Length];
+            for (int i = 0; i < bones.Length; i++)
+                chain[i] = bones[i] && bones[i].IsChildOf(firstChain);
+            var mesh = skin.sharedMesh;
+            var counts = mesh.GetBonesPerVertex();
+            var weights = mesh.GetAllBoneWeights();
+            if (counts.Length != mesh.vertexCount || counts.Length == 0)
+                throw new InvalidOperationException("当前蒙皮衣片没有可读取的逐顶点骨权重。");
+            inside = new bool[counts.Length];
+            outside = split ? new bool[counts.Length] : null;
+            int cursor = 0;
+            for (int vertex = 0; vertex < counts.Length; vertex++)
+            {
+                float influence = 0;
+                int end = cursor + counts[vertex];
+                for (; cursor < end; cursor++)
+                {
+                    var w = weights[cursor];
+                    if (w.weight <= 0) continue;
+                    if (w.boneIndex < 0 || w.boneIndex >= bones.Length || !bones[w.boneIndex])
+                        throw new InvalidOperationException("蒙皮权重引用了缺失的骨骼，请先复核绑定。");
+                    if (chain[w.boneIndex]) influence += w.weight;
+                }
+                inside[vertex] = influence > .5f;
+                if (split) outside[vertex] = influence == 0f;
+            }
+        }
+
+        // Called once per motion run. Include only bones that can affect triangles admitted by the same filter as the scan.
+        internal static void MotionBones(Renderer first, int firstSlot, Renderer second, int secondSlot,
+            Transform chain, out Transform[] left, out Transform[] right)
+        {
+            bool hasChain = !ReferenceEquals(chain, null);
+            Validate(first, firstSlot, second, secondSlot, hasChain);
+            bool[] inside = null, outside = null;
+            if (hasChain)
+            {
+                if (!chain || !(first is SkinnedMeshRenderer skin) || !skin.sharedMesh)
+                    throw new InvalidOperationException("所选骨链或蒙皮衣片已失效，请重新选择。");
+                bool split = first == second && (firstSlot == secondSlot || firstSlot == -1 || secondSlot == -1);
+                SelectBoneVertices(skin, chain, split, out inside, out outside);
+            }
+            left = BonesOnFaces(first, firstSlot, inside, chain);
+            right = BonesOnFaces(second, secondSlot, outside, null);
+        }
+
+        static bool IncludesFace(bool[] mask, int a, int b, int c) =>
+            mask == null || (mask[a] && mask[b] && mask[c]);
+
+        static Transform[] BonesOnFaces(Renderer renderer, int slot, bool[] mask, Transform chain)
+        {
+            if (!(renderer is SkinnedMeshRenderer skin)) return Array.Empty<Transform>();
+            var mesh = skin.sharedMesh;
+            if (!mesh || slot < -1 || slot >= mesh.subMeshCount)
+                throw new InvalidOperationException("所选蒙皮网格或材质槽已失效。");
+            var used = new bool[mesh.vertexCount];
+            using (var read = MeshUtility.AcquireReadOnlyMeshData(mesh))
+            {
+                var ids = new int[slot < 0 ? mesh.subMeshCount : 1][];
+                ReadIndices(read[0], renderer.name, Math.Max(0, slot), ids);
+                foreach (var group in ids)
+                    for (int i = 0; i < group.Length; i += 3)
+                    {
+                        int a = group[i], b = group[i + 1], c = group[i + 2];
+                        if (IncludesFace(mask, a, b, c)) used[a] = used[b] = used[c] = true;
+                    }
+            }
+            var bones = skin.bones;
+            var counts = mesh.GetBonesPerVertex();
+            var weights = mesh.GetAllBoneWeights();
+            var unique = new HashSet<Transform>();
+            for (int vertex = 0, cursor = 0; vertex < counts.Length; vertex++)
+            {
+                int end = cursor + counts[vertex];
+                if (!used[vertex]) { cursor = end; continue; }
+                for (; cursor < end; cursor++)
+                {
+                    var w = weights[cursor];
+                    if (w.weight <= 0) continue;
+                    if (w.boneIndex < 0 || w.boneIndex >= bones.Length || !bones[w.boneIndex])
+                        throw new InvalidOperationException("所选区域的蒙皮权重引用了缺失的骨骼。");
+                    var bone = bones[w.boneIndex];
+                    if (!chain || bone.IsChildOf(chain)) unique.Add(bone);
+                }
+            }
+            var result = new Transform[unique.Count];
+            unique.CopyTo(result);
+            return result;
+        }
+
+        static void TransformPoints(Surface s, Vector3 origin, CancellationToken token)
         {
             var transform = s.ToWorld;
             transform.m03 -= origin.x;
@@ -237,20 +374,31 @@ namespace AvatarWorkbench.Authoring
                 if ((i & 1023) == 0) token.ThrowIfCancellationRequested();
                 s.Points[i] = transform.MultiplyPoint3x4(s.Points[i]);
             }
+        }
+
+        static Face[] Faces(Surface s, CancellationToken token, out int excluded)
+        {
             int count = 0;
             foreach (var slot in s.Indices) count += slot.Length / 3;
             var faces = new Face[count];
             int n = 0;
+            excluded = 0;
             for (int slot = 0; slot < s.Indices.Length; slot++)
             {
                 var ids = s.Indices[slot];
                 for (int i = 0; i < ids.Length; i += 3)
                 {
                     if ((i & 1023) == 0) token.ThrowIfCancellationRequested();
-                    Vector3 a = s.Points[ids[i]], b = s.Points[ids[i + 1]], c = s.Points[ids[i + 2]];
+                    int ia = ids[i], ib = ids[i + 1], ic = ids[i + 2];
+                    if (!IncludesFace(s.VertexMask, ia, ib, ic)) continue;
+                    Vector3 a = s.Points[ia], b = s.Points[ib], c = s.Points[ic];
                     var normal = Vector3.Cross(b - a, c - a);
                     float length = normal.magnitude;
-                    if (!(length > 1e-14f) || float.IsInfinity(length)) continue;
+                    if (!(length > 1e-14f) || float.IsInfinity(length))
+                    {
+                        excluded++;
+                        continue;
+                    }
                     faces[n++] = new Face
                     {
                         A = a, B = b, C = c, Normal = normal / length,
@@ -259,8 +407,7 @@ namespace AvatarWorkbench.Authoring
                     };
                 }
             }
-            excluded = faces.Length - n;
-            if (excluded != 0) Array.Resize(ref faces, n);
+            if (n != faces.Length) Array.Resize(ref faces, n);
             return faces;
         }
 
@@ -347,20 +494,30 @@ namespace AvatarWorkbench.Authoring
         {
             Vector3 origin = first.ToWorld.MultiplyPoint3x4(Vector3.zero);
             var result = new Result();
-            var a = Faces(first, origin, token, out result.FirstExcluded);
-            var b = Faces(second, origin, token, out result.SecondExcluded);
+            TransformPoints(first, origin, token);
+            if (!ReferenceEquals(first.Points, second.Points)) TransformPoints(second, origin, token);
+            var a = Faces(first, token, out result.FirstExcluded);
+            var b = Faces(second, token, out result.SecondExcluded);
+            if ((first.VertexMask != null && a.Length == 0) || (second.VertexMask != null && b.Length == 0))
+                throw new InvalidOperationException("所选骨链或对照区域没有完整三角面，请改选骨链、材质槽或对照衣片。");
             if (a.Length == 0 || b.Length == 0)
                 throw new InvalidOperationException("所选槽没有可计算的有效三角面。");
             // Keep a small accessory check local even when the opposing body mesh is large.
             var low = a[0].Low;
             var high = a[0].High;
             foreach (var f in a) { low = Vector3.Min(low, f.Low); high = Vector3.Max(high, f.High); }
+            result.FirstWorldBounds.SetMinMax(origin + low, origin + high);
+            var otherLow = b[0].Low;
+            var otherHigh = b[0].High;
             int kept = 0;
             for (int i = 0; i < b.Length; i++)
             {
                 if ((i & 1023) == 0) token.ThrowIfCancellationRequested();
+                otherLow = Vector3.Min(otherLow, b[i].Low);
+                otherHigh = Vector3.Max(otherHigh, b[i].High);
                 if (Overlap(low, high, b[i].Low, b[i].High)) b[kept++] = b[i];
             }
+            result.SecondWorldBounds.SetMinMax(origin + otherLow, origin + otherHigh);
             if (kept == 0) return result;
             if (kept != b.Length) Array.Resize(ref b, kept);
             var order = new int[b.Length];

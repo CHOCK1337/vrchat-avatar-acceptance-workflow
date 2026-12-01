@@ -7,7 +7,7 @@ using UnityEngine;
 
 namespace AvatarWorkbench.Authoring
 {
-    internal sealed class AuthorSurfaceIntersectionWindow : EditorWindow
+    internal sealed partial class AuthorSurfaceIntersectionWindow : EditorWindow
     {
         Renderer first, second;
         Renderer[] previewParts;
@@ -84,6 +84,7 @@ namespace AvatarWorkbench.Authoring
         {
             var window = GetWindow<AuthorSurfaceIntersectionWindow>("衣片穿插检查");
             window.Clear();
+            window.FrameMotionSurface = null;
             window.previewRoot = root;
             window.previewParts = parts.Where(r => r && AuthorSurfaceIntersection.MeshOf(r)).ToArray();
             window.previewPaths = new string[window.previewParts.Length + 1];
@@ -105,6 +106,7 @@ namespace AvatarWorkbench.Authoring
         {
             Clear();
             previewParts = null; previewPaths = null; previewRoot = null; focusPreview = null;
+            FrameMotionSurface = null;
             first = second = null; firstSlot = secondSlot = -1;
         }
 
@@ -113,6 +115,7 @@ namespace AvatarWorkbench.Authoring
 
         void Clear()
         {
+            DisposeMotion();
             if (cancel != null) { cancel.Cancel(); cancel.Dispose(); cancel = null; }
             pending = null;
             focusPreview?.Invoke(null);
@@ -167,6 +170,7 @@ namespace AvatarWorkbench.Authoring
 
         void Update()
         {
+            if (motion != null) { UpdateMotion(); return; }
             if (pending != null && pending.IsCompleted)
             {
                 var finished = pending;
@@ -204,7 +208,7 @@ namespace AvatarWorkbench.Authoring
         internal bool FocusSample(int sampleIndex)
         {
             if (result == null || sampleIndex < 0 || sampleIndex >= result.Samples.Count || poseChanged ||
-                !leftPose.Current() || !rightPose.Current()) return false;
+                !leftPose.Current() || !rightPose.Current() || (motion != null && !motion.Current())) return false;
             index = sampleIndex;
             var sample = result.Samples[index];
             if (focusPreview != null)
@@ -223,7 +227,27 @@ namespace AvatarWorkbench.Authoring
             return true;
         }
 
+        internal string BoundsWarning()
+        {
+            if (result == null) return null;
+            bool left = AuthorSkinnedBounds.OutsideRenderedBounds(first, result.FirstWorldBounds);
+            bool right = AuthorSkinnedBounds.OutsideRenderedBounds(second, result.SecondWorldBounds);
+            if (!left && !right) return null;
+            string names = left && right && first != second ? first.name + "、" + second.name : (left ? first : second).name;
+            return names + " 的取样面超出蒙皮包围盒，切近景或换角度时可能整片消失。在可编辑的衣装副本中，打开对应 Skinned Mesh Renderer 的组件菜单，选择 Avatar Workbench → 扩展包围盒以包含当前姿势。";
+        }
+
+        Vector2 scroll;
         void OnGUI()
+        {
+            using (var area = new EditorGUILayout.ScrollViewScope(scroll))
+            {
+                scroll = area.scrollPosition;
+                DrawContents();
+            }
+        }
+
+        void DrawContents()
         {
             if (previewParts != null)
             {
@@ -240,10 +264,11 @@ namespace AvatarWorkbench.Authoring
                 if (GUILayout.Button("取消此次检查")) { Clear(); message = "已取消，可继续修改。"; }
                 else EditorGUILayout.LabelField("正在检查 " + capturedAt + " 的姿势…");
             }
-            else using (new EditorGUI.DisabledScope(!first || !second))
+            else if (motion == null) using (new EditorGUI.DisabledScope(!first || !second))
             {
                 if (GUILayout.Button("检查当前姿势")) Begin(first, firstSlot, second, secondSlot);
             }
+            if (pending == null) DrawMotion();
             if (!string.IsNullOrEmpty(message)) EditorGUILayout.HelpBox(message, MessageType.Info);
             if (poseChanged) EditorGUILayout.HelpBox("取样后部件或姿势已改变。重新检查可定位新姿势。", MessageType.Info);
             if (result == null)
@@ -251,8 +276,13 @@ namespace AvatarWorkbench.Authoring
                 if (pending == null && previewParts == null) EditorGUILayout.LabelField("从 Hierarchy 拖入两个网格部件，在需要的穿搭和姿势下取样。", EditorStyles.wordWrappedLabel);
                 return;
             }
-            EditorGUILayout.LabelField(capturedAt + " 的网格快照 · 相互穿过的三角面对 " + result.CrossingPairs, EditorStyles.boldLabel);
+            EditorGUILayout.LabelField((motion != null ? "动作第 " + (motion.Displayed + 1) + " 帧" : capturedAt + " 的网格快照") + " · 相互穿过的三角面对 " + result.CrossingPairs, EditorStyles.boldLabel);
             EditorGUILayout.LabelField("按两个网格表面互相穿过计算，接触、共面、完全包在内部及材质透明度需结合穿搭画面查看。", EditorStyles.wordWrappedLabel);
+            if (!poseChanged)
+            {
+                string escaped = BoundsWarning();
+                if (escaped != null) EditorGUILayout.HelpBox(escaped, MessageType.Warning);
+            }
             if (result.FirstExcluded + result.SecondExcluded != 0)
                 EditorGUILayout.LabelField("跳过退化或隐藏后无有效坐标的三角面：" + result.FirstExcluded + " / " + result.SecondExcluded);
             if (result.Samples.Count == 0) return;

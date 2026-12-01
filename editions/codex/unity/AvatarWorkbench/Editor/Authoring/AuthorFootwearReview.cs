@@ -210,6 +210,7 @@ namespace AvatarWorkbench.Authoring
 
         internal void RefreshFrame()
         {
+            AuthorSurfaceIntersectionWindow.PreviewChanging(copy);
             surfaceMarker = null;
             InvalidateComparison(false);
             if (!copy) return;
@@ -254,7 +255,7 @@ namespace AvatarWorkbench.Authoring
         internal void FocusIntersection(AuthorSurfaceIntersection.Sample sample)
         {
             if (!this || !copy) return;
-            if (sample == null) { surfaceMarker = null; Repaint(); return; }
+            if (sample == null) { surfaceMarker = null; preview.Dirty = true; Repaint(); return; }
             center = sample.WorldPoint;
             zoom = 1f;
             distance = Mathf.Max(.09f, Vector3.Distance(sample.WorldStart, sample.WorldEnd) * 3f);
@@ -307,7 +308,7 @@ namespace AvatarWorkbench.Authoring
             DrawComparisonFrame(rect);
             DrawSurfaceMarker(rect);
             if (GUILayout.Button("检查此预览的两层网格"))
-                AuthorSurfaceIntersectionWindow.OpenPreview(copy, parts, FocusIntersection);
+                OpenSurfaceReview();
             DrawComparisonPanel();
             search = EditorGUILayout.TextField("筛选构建后的部件", search);
             scroll = EditorGUILayout.BeginScrollView(scroll);
@@ -327,6 +328,7 @@ namespace AvatarWorkbench.Authoring
         void OnDisable() => Clear();
         void Clear()
         {
+            AuthorSurfaceIntersectionWindow.PreviewChanging(copy);
             InvalidateComparison(true);
             drawnPixels = default; drawnViewport = default;
             if (requested == this) requested = null;

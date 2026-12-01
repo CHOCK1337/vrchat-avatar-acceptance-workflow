@@ -88,6 +88,7 @@ namespace AvatarWorkbench.Authoring
         internal void SampleToggle(int index,int value)
         {
             if (!graph.IsValid() || index<0 || index>=toggles.Length || value<0 || value>2) throw new ArgumentOutOfRangeException(nameof(index));
+            AuthorSurfaceIntersectionWindow.PreviewChanging(copy);
             for (int i=0;i<parts.Length;i++) parts[i].enabled = enabledAtBuild[i];
             for (int i=0;i<feet.Length;i++) feet[i].rotation = rest[i];
             selectedToggle=index; selectedValue=value;

@@ -1,0 +1,179 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+
+namespace AvatarWorkbench.Authoring
+{
+    internal sealed partial class AuthorSurfaceIntersectionWindow
+    {
+        internal Action<Bounds> FrameMotionSurface;
+        static AuthorSurfaceIntersectionWindow motionOwner;
+        AuthorSurfaceMotion motion;
+        Transform motionChain;
+        SkinnedMeshRenderer chainRenderer;
+        Mesh chainMesh;
+        Transform[] chainChoices = Array.Empty<Transform>();
+        string[] chainLabels = { "完整部件" };
+        string[] frameLabels;
+        int chosenFrame;
+
+        internal static void PreviewChanging(GameObject root)
+        {
+            if (root && motionOwner && motionOwner.previewRoot == root)
+                motionOwner.StopMotion("构建预览已改变。可在新穿搭或姿势下重新检查。");
+        }
+
+        void DisposeMotion()
+        {
+            var previous = motion;
+            motion = null; frameLabels = null;
+            if (motionOwner == this) motionOwner = null;
+            previous?.Dispose();
+        }
+
+        void StopMotion(string status)
+        {
+            Clear();
+            message = status;
+            Repaint();
+        }
+
+        internal void BeginMotion(Renderer a, int slotA, Renderer b, int slotB, Transform chain)
+        {
+            Clear();
+            first = a; firstSlot = slotA; second = b; secondSlot = slotB; motionChain = chain;
+            try
+            {
+                if (!previewRoot || previewParts == null || !previewParts.Contains(a) || !previewParts.Contains(b) || !a || !b)
+                    throw new InvalidOperationException("从构建预览选择需要检查的两层网格。");
+                if (!a.enabled || !b.enabled || a.forceRenderingOff || b.forceRenderingOff ||
+                    !a.gameObject.activeInHierarchy || !b.gameObject.activeInHierarchy)
+                    throw new InvalidOperationException("所选部件当前未显示，请先穿上目标衣装。");
+                if (!chain && a == b && (slotA < 0 || slotB < 0 || slotA == slotB))
+                    throw new InvalidOperationException("同一网格请选两个不同的材质槽，或在第一层选一条蒙皮骨链。");
+                leftPose = new PoseStamp(a); rightPose = new PoseStamp(b);
+                motion = new AuthorSurfaceMotion(previewRoot, a, slotA, b, slotB, chain);
+                motionOwner = this;
+                capturedAt = DateTime.Now.ToString("HH:mm:ss");
+                chosenFrame = 0;
+            }
+            catch (Exception ex) { StopMotion(ex.GetBaseException().Message); }
+            Repaint();
+        }
+
+        bool MotionCurrent() => motion != null && previewRoot && leftPose != null && rightPose != null &&
+            leftPose.Current() && rightPose.Current() && motion.Current();
+
+        void UpdateMotion()
+        {
+            if (motion.Complete && EditorApplication.timeSinceStartup < nextPoseCheck) return;
+            if (!MotionCurrent()) { StopMotion("部件、形态或姿势已改变，旧动作位置已清除。可重新检查。"); return; }
+            if (motion.Complete) { nextPoseCheck = EditorApplication.timeSinceStartup + .25; return; }
+            try
+            {
+                int frames = motion.Frames.Count;
+                motion.Tick();
+                if (motion.Complete)
+                {
+                    chosenFrame = Mathf.Max(0, motion.Worst);
+                    frameLabels = motion.Frames.Select((f,i) => "第 " + (i + 1) + " 帧 · " + f.Result.CrossingPairs + " 对").ToArray();
+                }
+                if (frames != motion.Frames.Count || motion.Warmed < AuthorSurfaceMotion.WarmupSteps) Repaint();
+            }
+            catch (Exception ex) { StopMotion("本次动作检查已结束：" + ex.GetBaseException().Message); }
+        }
+
+        internal bool ShowMotionFrame(int frame)
+        {
+            if (!MotionCurrent()) { if (motion != null) StopMotion("动作取样已过期，请重新检查。"); return false; }
+            if (!motion.Show(frame)) return false;
+            chosenFrame = frame;
+            result = motion.Frames[frame].Result;
+            index = 0;
+            leftPose = new PoseStamp(first); rightPose = new PoseStamp(second);
+            focusPreview?.Invoke(null);
+            if (result.Samples.Count > 0) FocusSample(0);
+            else FrameMotionSurface?.Invoke(result.FirstWorldBounds);
+            Repaint();
+            return true;
+        }
+
+        void LeaveMotionFrame()
+        {
+            if (!MotionCurrent()) { StopMotion("动作取样已过期，请重新检查。"); return; }
+            motion.RestoreReplay();
+            leftPose = new PoseStamp(first); rightPose = new PoseStamp(second);
+            result = null;
+            focusPreview?.Invoke(null);
+            Repaint();
+        }
+
+        void PickMotionChain()
+        {
+            var skin = first as SkinnedMeshRenderer;
+            if (skin != chainRenderer || (skin && skin.sharedMesh != chainMesh))
+            {
+                motionChain = null; chainRenderer = skin; chainMesh = skin ? skin.sharedMesh : null;
+                var choices = new HashSet<Transform>();
+                if (skin && chainMesh)
+                    foreach (var bone in AuthorSurfaceIntersection.WeightedBones(skin))
+                        for (var t = bone; t && t != previewRoot.transform && t.IsChildOf(previewRoot.transform); t = t.parent)
+                            if (!choices.Add(t)) break;
+                chainChoices = choices.OrderBy(t => AnimationUtility.CalculateTransformPath(t, previewRoot.transform), StringComparer.Ordinal).ToArray();
+                chainLabels = new[] { "完整部件" }.Concat(chainChoices.Select(t => AnimationUtility.CalculateTransformPath(t, previewRoot.transform))).ToArray();
+            }
+            if (chainChoices.Length == 0) return;
+            int old = Array.IndexOf(chainChoices, motionChain) + 1;
+            int next = EditorGUILayout.Popup("第一层运动范围", old, chainLabels);
+            if (next != old)
+            {
+                Clear();
+                motionChain = next == 0 ? null : chainChoices[next - 1];
+            }
+            if (motionChain) EditorGUILayout.LabelField("第一层只查三点各有过半权重受该骨链驱动的面。同网格重叠槽的第二层只查三点均不受该链驱动的面，混权连接处略过。", EditorStyles.wordWrappedMiniLabel);
+        }
+
+        void DrawMotion()
+        {
+            if (previewParts == null || !previewRoot) return;
+            if (motion == null)
+            {
+                PickMotionChain();
+                using (new EditorGUI.DisabledScope(!first || !second))
+                    if (GUILayout.Button("检查 36 帧动骨摆动")) BeginMotion(first, firstSlot, second, secondSlot, motionChain);
+                return;
+            }
+            if (!motion.Complete)
+            {
+                string status = motion.Warmed < AuthorSurfaceMotion.WarmupSteps ? "动骨预热 " + motion.Warmed + " / " + AuthorSurfaceMotion.WarmupSteps :
+                    "动作取样 " + motion.Frames.Count + " / " + AuthorSurfaceMotion.FrameCount;
+                EditorGUILayout.LabelField(status);
+                if (GUILayout.Button("取消动作检查")) StopMotion("已取消动作检查，可继续修改。");
+                return;
+            }
+            int crossed = motion.Frames.Count(f => f.Result.CrossingPairs > 0);
+            EditorGUILayout.LabelField("动骨摆动 · " + motion.Frames.Count + " 帧，" + crossed + " 帧有交线", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("角色共启用 " + motion.RegisteredChains + " 条动骨链。相对角色首帧姿势：", EditorStyles.wordWrappedMiniLabel);
+            EditorGUILayout.LabelField("第一层 · " + motion.FirstEvidence.Description, EditorStyles.wordWrappedMiniLabel);
+            EditorGUILayout.LabelField("第二层 · " + motion.SecondEvidence.Description, EditorStyles.wordWrappedMiniLabel);
+            if ((motionChain && motion.FirstEvidence.MovedFrames == 0) ||
+                (motion.FirstEvidence.MovedFrames == 0 && motion.SecondEvidence.MovedFrames == 0))
+                EditorGUILayout.HelpBox("本次动作没有带动所选范围。请核对目标动骨是否启用、范围是否正确。", MessageType.Warning);
+            if (crossed > 0)
+                EditorGUILayout.LabelField("首次在第 " + (motion.FirstCrossing + 1) + " 帧，最多在第 " + (motion.Worst + 1) +
+                    " 帧（" + motion.Frames[motion.Worst].Result.CrossingPairs + " 对）。", EditorStyles.wordWrappedLabel);
+            chosenFrame = EditorGUILayout.Popup("选择动作帧", chosenFrame, frameLabels);
+            if (GUILayout.Button("在原预览查看这一帧")) ShowMotionFrame(chosenFrame);
+            if (motion == null) return;
+            if (motion.Displayed >= 0)
+            {
+                if (FrameMotionSurface != null && result != null && result.Samples.Count > 0 &&
+                    GUILayout.Button("查看当前衣片范围")) FrameMotionSurface(result.FirstWorldBounds);
+                if (GUILayout.Button("恢复检查前的姿势")) LeaveMotionFrame();
+            }
+            if (GUILayout.Button("结束动作复查")) StopMotion("已结束动作复查。");
+        }
+    }
+}
