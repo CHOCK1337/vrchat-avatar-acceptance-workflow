@@ -26,6 +26,12 @@ namespace AvatarWorkbench.Authoring
         long peakShapePairs;
         SkinnedMeshRenderer shapeOwner;
         Mesh choiceMesh;
+        internal AuthorShapeLinks ShapeLinks;
+        bool followBindings = true;
+        AuthorShapeLinks lastLinks;
+        SkinnedMeshRenderer lastOwner;
+        int lastShape = -1;
+        string linkHint, linkProblem;
         string[] shapeChoices = Array.Empty<string>(), weightLabels;
 
         internal static void PreviewChanging(GameObject root)
@@ -64,7 +70,8 @@ namespace AvatarWorkbench.Authoring
                     throw new InvalidOperationException("同一网格请选两个不同的材质槽，或在第一层选一条蒙皮骨链。");
                 leftPose = new PoseStamp(a); rightPose = new PoseStamp(b);
                 int shape = shapeOwner == a && choiceMesh == AuthorSurfaceIntersection.MeshOf(a) ? sampleShape : -1;
-                motion = new AuthorSurfaceMotion(previewRoot, a, slotA, b, slotB, chain, accessoryRoot, shape);
+                motion = new AuthorSurfaceMotion(previewRoot, a, slotA, b, slotB, chain, accessoryRoot, shape,
+                    followBindings ? ShapeLinks : null);
                 viewWeight = motion.OriginalWeightIndex;
                 contactSet = AuthorSurfaceIntersection.ContactSet.All;
                 motionOwner = this;
@@ -155,7 +162,24 @@ namespace AvatarWorkbench.Authoring
             }
             if (shapeChoices.Length <= 1) return;
             sampleShape = EditorGUILayout.Popup("第一层形态复核", sampleShape + 1, shapeChoices) - 1;
-            if (sampleShape >= 0) EditorGUILayout.LabelField("在同一组动骨姿势上，分档检查这个形态。其他形态保持当前值。", EditorStyles.wordWrappedMiniLabel);
+            if (sampleShape < 0) return;
+            if (skin != lastOwner || ShapeLinks != lastLinks || sampleShape != lastShape)
+            {
+                lastOwner = skin; lastLinks = ShapeLinks; lastShape = sampleShape;
+                linkProblem = null; linkHint = null;
+                var matches = ShapeLinks?.Resolve(skin, sampleShape, out linkProblem);
+                if (matches != null && matches.Length != 0)
+                    linkHint = string.Join("、", matches.Select(r => r.TargetLabel + " / " + r.TargetKey));
+                followBindings = true;
+            }
+            if (linkHint != null || linkProblem != null)
+            {
+                followBindings = EditorGUILayout.ToggleLeft("跟随 MA 已绑定衣片", followBindings);
+                if (followBindings && linkProblem != null) EditorGUILayout.HelpBox(linkProblem, MessageType.Warning);
+                else if (followBindings) EditorGUILayout.LabelField("随动衣片 · " + linkHint, EditorStyles.wordWrappedMiniLabel);
+            }
+            if (!followBindings || (linkHint == null && linkProblem == null))
+                EditorGUILayout.LabelField("在同一组动骨姿势上分档检查第一层，其他形态保持当前值。", EditorStyles.wordWrappedMiniLabel);
         }
 
         void RebuildWeights()
@@ -190,6 +214,8 @@ namespace AvatarWorkbench.Authoring
         {
             if (motion.Weights.Length == 0) return;
             EditorGUILayout.LabelField("已检查形态 · " + motion.ShapeName, EditorStyles.boldLabel);
+            if (!string.IsNullOrEmpty(motion.LinkedNames))
+                EditorGUILayout.LabelField("随动衣片 · " + motion.LinkedNames, EditorStyles.wordWrappedMiniLabel);
             int next = EditorGUILayout.Popup("查看形态值", viewWeight, weightLabels);
             if (next != viewWeight) SelectWeight(next);
             if (motion != null && peakShapePairs > 0 && GUILayout.Button("定位各档中最多的交线 · 值 " +

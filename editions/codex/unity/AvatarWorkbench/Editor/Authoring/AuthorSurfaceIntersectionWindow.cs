@@ -94,6 +94,7 @@ namespace AvatarWorkbench.Authoring
         {
             var window = GetWindow<AuthorSurfaceIntersectionWindow>("衣片穿插检查");
             window.Clear();
+            window.ShapeLinks = null;
             window.FrameMotionSurface = null;
             window.previewRoot = root;
             window.previewParts = parts.Where(r => r && AuthorSurfaceIntersection.MeshOf(r)).ToArray();
@@ -116,6 +117,7 @@ namespace AvatarWorkbench.Authoring
         {
             Clear();
             previewParts = null; previewPaths = null; previewRoot = null; focusPreview = null;
+            ShapeLinks = null;
             FrameMotionSurface = null;
             first = second = null; firstSlot = secondSlot = -1;
         }

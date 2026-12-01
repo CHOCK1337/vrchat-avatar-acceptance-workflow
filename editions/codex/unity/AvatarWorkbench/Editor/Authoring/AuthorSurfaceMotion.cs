@@ -57,6 +57,19 @@ namespace AvatarWorkbench.Authoring
         readonly string shapeName;
         float originalWeight, displayedWeight;
         bool shapeReplayed;
+
+        sealed class Follower
+        {
+            internal SkinnedMeshRenderer Preview, Simulated;
+            internal Mesh Mesh;
+            internal string Key;
+            internal int Index;
+            internal float Initial, Displayed;
+            internal float[] Values;
+            internal bool Valid => Preview && Mesh && Preview.sharedMesh == Mesh && Mesh.GetBlendShapeIndex(Key) == Index;
+        }
+        readonly List<Follower> followers = new List<Follower>();
+        internal string LinkedNames { get; private set; }
         AuthorSurfaceIntersection.Result[] shapeResults;
         internal float[] Weights { get; } = Array.Empty<float>();
         internal int OriginalWeightIndex { get; } = -1;
@@ -88,7 +101,7 @@ namespace AvatarWorkbench.Authoring
         internal int Worst { get; private set; } = -1;
         internal int FirstCrossing { get; private set; } = -1;
 
-        internal AuthorSurfaceMotion(GameObject root, Renderer first, int firstSlot, Renderer second, int secondSlot, Transform firstChain, Transform accessoryRoot = null, int sampleShape = -1)
+        internal AuthorSurfaceMotion(GameObject root, Renderer first, int firstSlot, Renderer second, int secondSlot, Transform firstChain, Transform accessoryRoot = null, int sampleShape = -1, AuthorShapeLinks shapeLinks = null)
         {
             originalA = first; originalB = second; originalChain = firstChain; slotA = firstSlot; slotB = secondSlot;
             try
@@ -152,6 +165,29 @@ namespace AvatarWorkbench.Authoring
                 }
                 expectedRestRotations = (Quaternion[])originalRotations.Clone();
                 a = CopyOf(first, ids); b = CopyOf(second, ids);
+                if (sampleShape >= 0 && shapeLinks != null)
+                {
+                    var links = shapeLinks.Resolve(originalSkin, sampleShape, out string reason);
+                    if (reason != null) throw new InvalidOperationException(reason);
+                    var names = new List<string>();
+                    foreach (var link in links)
+                    {
+                        var skin = link.Target;
+                        var mesh = skin.sharedMesh;
+                        int index = mesh.GetBlendShapeIndex(link.TargetKey);
+                        float initial = skin.GetBlendShapeWeight(index);
+                        var values = Array.ConvertAll(Weights, w => link.Map(w));
+                        if (Array.Exists(values, v => float.IsNaN(v) || float.IsInfinity(v)) ||
+                            !Mathf.Approximately(initial, values[OriginalWeightIndex]))
+                            throw new InvalidOperationException(link.TargetLabel + " / " + link.TargetKey +
+                                " 的当前值与 MA 绑定不符。请检查菜单或手动修改，也可以选择只查第一层。");
+                        values[OriginalWeightIndex] = initial;
+                        followers.Add(new Follower { Preview = skin, Simulated = (SkinnedMeshRenderer)CopyOf(skin, ids),
+                            Mesh = mesh, Key = link.TargetKey, Index = index, Initial = initial, Values = values });
+                        names.Add(link.TargetLabel + " / " + link.TargetKey);
+                    }
+                    LinkedNames = string.Join("、", names);
+                }
                 chain = firstChain ? simulated[ids[firstChain]] : null;
                 group = accessoryRoot ? simulated[ids[accessoryRoot]] : null;
                 AuthorSurfaceIntersection.MotionBones(a, slotA, b, slotB, chain, out var left, out var right);
@@ -312,10 +348,15 @@ namespace AvatarWorkbench.Authoring
             try
             {
                 if (skin) skin.SetBlendShapeWeight(shapeIndex, Weights[captureWeight]);
+                foreach (var follow in followers) follow.Simulated.SetBlendShapeWeight(follow.Index, follow.Values[captureWeight]);
                 // Unity captures both surfaces synchronously before the intersection runs on a worker.
                 pending = AuthorSurfaceIntersection.CheckMotionAsync(a, slotA, b, slotB, chain, cancellation.Token, group);
             }
-            finally { if (skin) skin.SetBlendShapeWeight(shapeIndex, originalWeight); }
+            finally
+            {
+                if (skin) skin.SetBlendShapeWeight(shapeIndex, originalWeight);
+                foreach (var follow in followers) follow.Simulated.SetBlendShapeWeight(follow.Index, follow.Initial);
+            }
         }
 
         bool SameShape() => originalSkin && shapeMesh && originalSkin.sharedMesh == shapeMesh &&
@@ -326,6 +367,8 @@ namespace AvatarWorkbench.Authoring
             if (disposed || target == null || !originalA || !originalB || (!ReferenceEquals(originalChain, null) && !originalChain)) return false;
             if (Weights.Length > 0 && (!SameShape() ||
                 originalSkin.GetBlendShapeWeight(shapeIndex) != (shapeReplayed ? displayedWeight : originalWeight))) return false;
+            foreach (var follow in followers)
+                if (!follow.Valid || follow.Preview.GetBlendShapeWeight(follow.Index) != (shapeReplayed ? follow.Displayed : follow.Initial)) return false;
             int k = 0;
             for (int i = 0; i < target.Length; i++)
             {
@@ -359,6 +402,11 @@ namespace AvatarWorkbench.Authoring
             {
                 displayedWeight = Weights[weightIndex];
                 originalSkin.SetBlendShapeWeight(shapeIndex, displayedWeight);
+                foreach (var follow in followers)
+                {
+                    follow.Displayed = follow.Values[weightIndex];
+                    follow.Preview.SetBlendShapeWeight(follow.Index, follow.Displayed);
+                }
                 shapeReplayed = true;
             }
             Displayed = frame;
@@ -369,6 +417,10 @@ namespace AvatarWorkbench.Authoring
         {
             if (shapeReplayed && SameShape() && originalSkin.GetBlendShapeWeight(shapeIndex) == displayedWeight)
                 originalSkin.SetBlendShapeWeight(shapeIndex, originalWeight);
+            if (shapeReplayed)
+                foreach (var follow in followers)
+                    if (follow.Valid && follow.Preview.GetBlendShapeWeight(follow.Index) == follow.Displayed)
+                        follow.Preview.SetBlendShapeWeight(follow.Index, follow.Initial);
             shapeReplayed = false;
             if (replayed != null)
                 foreach (var c in replayed)

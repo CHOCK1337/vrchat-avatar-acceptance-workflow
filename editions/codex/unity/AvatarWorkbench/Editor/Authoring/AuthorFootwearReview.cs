@@ -132,6 +132,7 @@ namespace AvatarWorkbench.Authoring
                     parts = copy.GetComponentsInChildren<Renderer>(true);
                     KeepStagedGeometry(stage);
                 }
+                shapeLinks = AuthorShapeLinks.Capture(copy);
                 AuthorPreview.Process(copy);
                 parts = copy.GetComponentsInChildren<Renderer>(true)
                     .Where(r => r is SkinnedMeshRenderer || r is MeshRenderer).ToArray();
@@ -339,7 +340,7 @@ namespace AvatarWorkbench.Authoring
             if (sandbox.IsValid()) EditorSceneManager.ClosePreviewScene(sandbox);
             foreach (var asset in owned) if (asset) DestroyImmediate(asset);
             owned.Clear();
-            sandbox = default; copy = null; sourceLabel = null; error = null;
+            sandbox = default; copy = null; shapeLinks = null; sourceLabel = null; error = null;
             parts = Array.Empty<Renderer>();
         }
     }

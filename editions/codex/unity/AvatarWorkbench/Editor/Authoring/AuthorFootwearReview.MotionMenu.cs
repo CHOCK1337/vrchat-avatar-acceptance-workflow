@@ -6,9 +6,12 @@ namespace AvatarWorkbench.Authoring
 {
     internal sealed partial class AuthorFootwearReview
     {
+        AuthorShapeLinks shapeLinks;
+
         void OpenSurfaceReview()
         {
             var check = AuthorSurfaceIntersectionWindow.OpenPreview(copy, parts, FocusIntersection);
+            check.ShapeLinks = shapeLinks;
             check.FrameMotionSurface = FrameMotionSurface;
         }
 
