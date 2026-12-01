@@ -38,6 +38,22 @@ namespace AvatarWorkbench.Authoring
             parents.Apply();
         }
 
+        static Transform BoundsBasis(SkinnedMeshRenderer skin) => skin.rootBone ? skin.rootBone : skin.transform;
+
+        internal static bool SameBoundsBasis(SkinnedMeshRenderer authored, Transform authoredRoot,
+            SkinnedMeshRenderer built, Transform builtRoot)
+        {
+            var source = BoundsBasis(authored);
+            var sampled = BoundsBasis(built);
+            if ((bool)authored.rootBone != (bool)built.rootBone || !source.IsChildOf(authoredRoot) ||
+                !sampled.IsChildOf(builtRoot)) return false;
+            var path = UnityEditor.AnimationUtility.CalculateTransformPath(source, authoredRoot);
+            var sourceHits = AuthorReviewLocations.Find(authoredRoot, path, out var sourceMatch);
+            var sampleHits = AuthorReviewLocations.Find(builtRoot, path, out var sampleMatch);
+            return sourceMatch == ReviewLocationMatch.Exact && sampleMatch == ReviewLocationMatch.Exact &&
+                sourceHits[0] == source && sampleHits[0] == sampled;
+        }
+
         static void ApplyHumanoidPose(Animator rig, Animator authored, int mode)
         {
             // FX is sampled before entering. For the three authored diagnostic poses start from the source rest transforms.
@@ -159,13 +175,13 @@ namespace AvatarWorkbench.Authoring
                     row.needsReview = true;
                     report.status = "NeedsReview";
                     row.summary += " 衣片或身体受未求解的 Unity 父约束影响，交面暂供定位。请核对约束来源与动作后再调整。";
-                    continue;
                 }
-                if (row.builtBefore.Max() > 0 && row.correctionBaseline != null &&
+                else if (row.builtBefore.Max() > 0 && row.correctionBaseline != null &&
                     AuthorMeshFold.SameGeometry(AuthorMeshFold.Capture(raw.sharedMesh), part.sharedMesh))
                 {
                     var original = part.sharedMesh;
                     var trial = Instantiate(original);
+                    bool keepProcessedTrial = false;
                     try
                     {
                         part.sharedMesh = trial;
@@ -192,6 +208,13 @@ namespace AvatarWorkbench.Authoring
                                     for (var i = 0; i < weights.Length; i++) raw.SetBlendShapeWeight(i, weights[i]);
                                     candidate.RecalculateBounds();
                                     AuthorSkinnedBounds.ExpandToPose(raw);
+                                    // The build can have a separate mesh even when it has identical geometry.
+                                    // Keep the corrected build copy for later pose and clothing-layer measurements.
+                                    if (original != candidate)
+                                    {
+                                        owned.Add(trial);
+                                        keepProcessedTrial = true;
+                                    }
                                     row.builtAfter = next;
                                     row.builtCorrection = true;
                                 }
@@ -199,7 +222,15 @@ namespace AvatarWorkbench.Authoring
                             finally { if (!accepted) candidate.vertices = previous; }
                         }
                     }
-                    finally { part.sharedMesh = original; DestroyImmediate(trial); Pose(0); }
+                    finally
+                    {
+                        if (!keepProcessedTrial)
+                        {
+                            part.sharedMesh = original;
+                            DestroyImmediate(trial);
+                        }
+                        Pose(0);
+                    }
 
                     if (!row.builtCorrection)
                     {
@@ -241,6 +272,14 @@ namespace AvatarWorkbench.Authoring
                         }
                     }
                 }
+                if (!AuthorFitBuiltReview.SameBoundsBasis(raw, authoredAvatar.transform, part, copy.transform))
+                {
+                    row.needsReview = true;
+                    report.status = "NeedsReview";
+                    row.summary += " 无法唯一对应构建前后的蒙皮根骨，请复核动作中的可见范围。";
+                }
+                else if (AuthorSkinnedBounds.ExpandToSampledPoses(raw, part, EveryPose))
+                    row.summary += " 已保存四个构建姿势的蒙皮可见范围。";
                 if (row.builtAfter.Any(n => n != 0)) { row.needsReview = true; report.status = "NeedsReview"; }
                 row.summary += " 构建后身体交面 " + string.Join(" / ", row.builtAfter) + "。";
             }

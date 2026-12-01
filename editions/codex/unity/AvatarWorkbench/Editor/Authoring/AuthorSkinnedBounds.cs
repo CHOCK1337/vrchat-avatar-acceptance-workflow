@@ -14,14 +14,21 @@ namespace AvatarWorkbench.Authoring
         // that the renderer's full local-to-world matrix maps into the current world pose.
         internal static Bounds MeasurePose(SkinnedMeshRenderer skin)
         {
+            if (!TryMeasurePose(skin, out var measured))
+                throw new InvalidOperationException("当前姿势没有可测顶点。请先穿上衣装并检查根骨。");
+            return measured;
+        }
+
+        static bool TryMeasurePose(SkinnedMeshRenderer skin, out Bounds measured)
+        {
             if (!skin || !skin.sharedMesh) throw new InvalidOperationException("衣片缺少蒙皮网格。");
             var basis = skin.rootBone ? skin.rootBone : skin.transform;
             var toBounds = basis.worldToLocalMatrix * skin.localToWorldMatrix;
+            measured = default;
             var mesh = new Mesh();
             try
             {
                 skin.BakeMesh(mesh, true);
-                var measured = new Bounds();
                 bool started = false;
                 foreach (var vertex in mesh.vertices)
                 {
@@ -31,8 +38,7 @@ namespace AvatarWorkbench.Authoring
                     if (!started) { measured = new Bounds(p, Vector3.zero); started = true; }
                     else measured.Encapsulate(p);
                 }
-                if (!started) throw new InvalidOperationException("当前姿势没有可测顶点。请先穿上衣装并检查根骨。");
-                return measured;
+                return started;
             }
             finally { Object.DestroyImmediate(mesh); }
         }
@@ -63,15 +69,32 @@ namespace AvatarWorkbench.Authoring
             catch (InvalidOperationException e) { EditorUtility.DisplayDialog("衣片包围盒", e.Message, "关闭"); }
         }
 
-        internal static bool ExpandToPose(SkinnedMeshRenderer skin)
+        internal static bool ExpandToPose(SkinnedMeshRenderer skin) => Include(skin, MeasurePose(skin), true);
+
+        internal static bool ExpandToSampledPoses(SkinnedMeshRenderer saved, SkinnedMeshRenderer posed,
+            Action<Action> samplePoses)
         {
-            var measured = MeasurePose(skin);
+            var envelope = saved.localBounds;
+            samplePoses(() =>
+            {
+                if (TryMeasurePose(posed, out var measured)) envelope.Encapsulate(measured);
+            });
+            return Include(saved, envelope, false);
+        }
+
+        internal static void ExpandPreviewPose(SkinnedMeshRenderer skin)
+        {
+            if (skin.sharedMesh && TryMeasurePose(skin, out var measured)) Include(skin, measured, false);
+        }
+
+        static bool Include(SkinnedMeshRenderer skin, Bounds measured, bool recordUndo)
+        {
             var original = skin.localBounds;
             var padded = original;
             padded.Expand(.000002f);
             if (padded.Contains(measured.min) && padded.Contains(measured.max)) return false;
             original.Encapsulate(measured);
-            Undo.RecordObject(skin, "扩展衣片蒙皮包围盒");
+            if (recordUndo) Undo.RecordObject(skin, "扩展衣片蒙皮包围盒");
             skin.localBounds = original;
             if (PrefabUtility.IsPartOfPrefabInstance(skin)) PrefabUtility.RecordPrefabInstancePropertyModifications(skin);
             return true;

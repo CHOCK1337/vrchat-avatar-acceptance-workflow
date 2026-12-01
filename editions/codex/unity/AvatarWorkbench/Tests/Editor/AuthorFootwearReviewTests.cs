@@ -8,6 +8,63 @@ namespace AvatarWorkbench.Authoring.Tests
     public sealed class AuthorFootwearReviewTests
     {
         [Test]
+        public void GeneratedBoundsIncludeBentAndExtendedPosesWithoutChangingTheReviewRig()
+        {
+            var avatar = new GameObject("Avatar");
+            var root = new GameObject("Root").transform;
+            root.SetParent(avatar.transform, false);
+            var joint = new GameObject("Joint").transform;
+            joint.SetParent(root, false);
+            var mesh = new Mesh();
+            var skin = avatar.AddComponent<SkinnedMeshRenderer>();
+            var original = new Bounds(Vector3.zero, Vector3.one * .2f);
+            GameObject review = null;
+            try
+            {
+                mesh.vertices = new[] { Vector3.zero, Vector3.right * .04f, Vector3.up * .04f };
+                mesh.triangles = new[] { 0, 1, 2 };
+                mesh.bindposes = new[] { Matrix4x4.identity };
+                var weight = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+                mesh.boneWeights = new[] { weight, weight, weight };
+                skin.sharedMesh = mesh;
+                skin.bones = new[] { joint };
+                skin.rootBone = root;
+                skin.localBounds = original;
+                review = Object.Instantiate(avatar);
+                var posed = review.GetComponent<SkinnedMeshRenderer>();
+                Assert.That(AuthorFitBuiltReview.SameBoundsBasis(skin, avatar.transform, posed, review.transform), Is.True);
+                var poses = new[] { Vector3.left * .8f, Vector3.up * 1.2f };
+                var measured = new Bounds[poses.Length];
+                Assert.That(AuthorSkinnedBounds.ExpandToSampledPoses(skin, posed, capture =>
+                {
+                    for (int i = 0; i < poses.Length; i++)
+                    {
+                        posed.bones[0].localPosition = poses[i];
+                        measured[i] = AuthorSkinnedBounds.MeasurePose(posed);
+                        capture();
+                    }
+                    posed.bones[0].localPosition = Vector3.zero;
+                }), Is.True);
+                var saved = skin.localBounds;
+                saved.Expand(.000002f);
+                Assert.That(saved.Contains(original.min) && saved.Contains(original.max), Is.True);
+                Assert.That(measured.All(b => saved.Contains(b.min) && saved.Contains(b.max)), Is.True);
+                Assert.That(measured.All(b => !original.Contains(b.center)), Is.True);
+                Assert.That(posed.localBounds, Is.EqualTo(original));
+                Assert.That(joint.localPosition, Is.EqualTo(Vector3.zero));
+
+                posed.rootBone = posed.bones[0];
+                Assert.That(AuthorFitBuiltReview.SameBoundsBasis(skin, avatar.transform, posed, review.transform), Is.False);
+            }
+            finally
+            {
+                if (review) Object.DestroyImmediate(review);
+                Object.DestroyImmediate(avatar);
+                Object.DestroyImmediate(mesh);
+            }
+        }
+
+        [Test]
         public void ShapeSwitchRendersTheNewSilhouetteOnTheVeryNextDraw()
         {
             if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null) Assert.Ignore("Requires an editor graphics device.");

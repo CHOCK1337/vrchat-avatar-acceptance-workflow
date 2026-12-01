@@ -58,6 +58,10 @@ namespace AvatarWorkbench.Authoring
                 if (!rig || !authored || !rig.isHuman || !authored.isHuman)
                     throw new InvalidOperationException("当前构建缺少报告姿势需要的人形骨架。可在候选中手动复核。");
                 AuthorFitBuiltReview.SetPose(rig, authored, pose);
+                // Older candidates can still have import-pose bounds. Correct the isolated view copy.
+                foreach (var skin in roots[0].GetComponentsInChildren<SkinnedMeshRenderer>().Where(Shown))
+                    AuthorSkinnedBounds.ExpandPreviewPose(skin);
+                AuthorSkinnedBounds.ExpandPreviewPose(window.reportBody);
                 window.rest = window.feet.Select(f => f.rotation).ToArray();
                 window.reportOutfit = roots[0];
                 window.reportCandidate = candidate;
