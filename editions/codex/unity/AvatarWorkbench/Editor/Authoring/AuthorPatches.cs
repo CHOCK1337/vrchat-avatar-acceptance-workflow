@@ -43,7 +43,7 @@ namespace AvatarWorkbench.Authoring
             if(rs.Length!=1)throw new InvalidOperationException("此对象需要一个明确的 Renderer。");
             return rs[0];
         }
-        static int Slot(Renderer r,string field)
+        internal static int Slot(Renderer r,string field)
         {
             if(!int.TryParse(field.Split(':')[0],out var i)||i<0||i>=r.sharedMaterials.Length)throw new InvalidOperationException("材质槽已改变。");
             return i;
@@ -119,7 +119,7 @@ namespace AvatarWorkbench.Authoring
                 default:throw new ArgumentOutOfRangeException(nameof(kind));
             }
         }
-        static string ColorField(string field){int i=field.IndexOf(':'); if(i<0||i==field.Length-1)throw new ArgumentException("颜色属性格式为 槽号:Shader属性。");return field.Substring(i+1);}
+        internal static string ColorField(string field){int i=field.IndexOf(':'); if(i<0||i==field.Length-1)throw new ArgumentException("颜色属性格式为 槽号:Shader属性。");return field.Substring(i+1);}
         internal static bool Same(PatchKind k,string a,string b)
         {
             if(a==b)return true;

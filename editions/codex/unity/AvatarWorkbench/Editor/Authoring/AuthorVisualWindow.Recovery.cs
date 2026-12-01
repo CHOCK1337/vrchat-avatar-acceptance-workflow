@@ -16,6 +16,15 @@ namespace AvatarWorkbench.Authoring
             public PropertyPatch[] values;
         }
 
+        sealed class RetainedAdjustmentReview
+        {
+            internal PropertyPatch value;
+            internal string currentValue, description, colorProperty, issue;
+            internal int materialSlot;
+            internal Color? archivedColor, currentColor;
+        }
+
+        RetainedAdjustmentReview retainedReview;
         readonly List<DraftRecord> retainedDrafts=new List<DraftRecord>();
         bool recoveryPending,retainedOpen;
         double writeDraftAt;
@@ -31,6 +40,7 @@ namespace AvatarWorkbench.Authoring
         {
             recoveryPending=false;
             retainedDrafts.Clear();
+            retainedReview=null;
             protectedRevision=recoveryReadIssue=recoveryWriteIssue=null;
             if(savedOnly)return;
             var directory=DraftDirectory(project,draft.Target);
@@ -138,23 +148,131 @@ namespace AvatarWorkbench.Authoring
             if(retainedDrafts.Count==0)return;
             retainedOpen=EditorGUILayout.Foldout(retainedOpen,"旧版本的草稿（"+retainedDrafts.Count+"）",true);
             if(!retainedOpen)return;
-            EditorGUILayout.LabelField("可查看或复制之前的调整，继续编辑当前版本。",EditorStyles.wordWrappedMiniLabel);
+            EditorGUILayout.LabelField(draft.ReadOnly?"生成当前衣装后，可逐项核对旧草稿。":
+                "逐项核对后加入当前草稿，再保存为专属修正。",EditorStyles.wordWrappedMiniLabel);
             foreach(var saved in retainedDrafts.ToArray())
             {
-                var lines=saved.values.Select(DraftValue).ToArray();
                 EditorGUILayout.BeginVertical(EditorStyles.helpBox);
-                foreach(var line in lines)EditorGUILayout.LabelField(line,EditorStyles.wordWrappedMiniLabel);
-                if(GUILayout.Button("复制这份草稿值"))EditorGUIUtility.systemCopyBuffer=string.Join("\n",lines);
-                if(GUILayout.Button("丢弃这份旧草稿")&&ForgetDraft(saved.revision))retainedDrafts.Remove(saved);
+                foreach(var value in saved.values)DrawRetainedAdjustment(value);
+                if(GUILayout.Button("复制这份草稿值"))
+                    EditorGUIUtility.systemCopyBuffer=string.Join("\n",saved.values.Select(DraftValue));
+                if(GUILayout.Button("丢弃这份旧草稿")&&ForgetDraft(saved.revision))
+                {
+                    if(retainedReview!=null && saved.values.Contains(retainedReview.value))retainedReview=null;
+                    retainedDrafts.Remove(saved);
+                }
                 EditorGUILayout.EndVertical();
             }
         }
 
-        static string DraftValue(PropertyPatch value)
+        void DrawRetainedAdjustment(PropertyPatch value)
         {
-            var label=value.kind==PatchKind.Position?"局部位置":
-                value.kind==PatchKind.MaterialColor?"衣片颜色":"菜单名称";
-            return label+"  "+(string.IsNullOrEmpty(value.path)?"衣装根部":value.path)+"  "+value.field+"  "+value.authorValue;
+            EditorGUILayout.LabelField(new GUIContent(DraftLabel(value)+" · "+Leaf(value.path),value.path),EditorStyles.wordWrappedLabel);
+            var archivedColor=retainedReview?.value==value?retainedReview.archivedColor:null;
+            DrawReviewedValue("旧草稿",value.authorValue,archivedColor);
+            using(new EditorGUI.DisabledScope(draft.ReadOnly || saving!=null))
+            {
+                if(GUILayout.Button("定位并核对"))RunRetainedReview(value,()=>LocateRetainedAdjustment(value));
+                var review=retainedReview;
+                if(review?.value!=value)return;
+                if(review.issue!=null)
+                    EditorGUILayout.HelpBox(review.issue,MessageType.Warning);
+                else
+                {
+                    EditorGUILayout.LabelField(review.description,EditorStyles.wordWrappedMiniLabel);
+                    DrawReviewedValue("当前值",review.currentValue,review.currentColor);
+                    if(GUILayout.Button("加入当前草稿"))RunRetainedReview(value,ApplyRetainedAdjustment);
+                }
+                if(GUILayout.Button("结束核对"))retainedReview=null;
+            }
         }
+
+        static void DrawReviewedValue(string label,string value,Color? swatch)
+        {
+            using(new EditorGUILayout.HorizontalScope())
+            {
+                EditorGUILayout.LabelField(label+"  "+value,EditorStyles.wordWrappedMiniLabel);
+                if(swatch.HasValue)
+                {
+                    var rect=GUILayoutUtility.GetRect(28,14,GUILayout.Width(28),GUILayout.Height(14));
+                    EditorGUI.DrawRect(rect,swatch.Value);
+                }
+            }
+        }
+
+        void RunRetainedReview(PropertyPatch value,Action action)
+        {
+            try{action();}
+            catch(Exception error){retainedReview=new RetainedAdjustmentReview{value=value,issue=error.GetBaseException().Message};}
+            Repaint();
+        }
+
+        internal void LocateRetainedAdjustment(PropertyPatch value)
+        {
+            retainedReview=null;
+            if(!retainedDrafts.Any(saved=>saved.values.Contains(value)))
+                throw new InvalidOperationException("请从旧版本的草稿选择一项。");
+            if(saving!=null)throw new InvalidOperationException("当前衣装正在生成，完成后可核对。");
+            draft.RequireCurrent();
+
+            var path=value.path??"";
+            var field=value.field??"";
+            var node=draft.Node(path);
+            var current=AuthorPatches.Read(node,value.kind,field);
+            var review=new RetainedAdjustmentReview{value=value,currentValue=current,description="当前部件  "+Leaf(path)};
+            query="";
+            SelectPart(path);
+            if(value.kind==PatchKind.MaterialColor)
+            {
+                var renderer=node.GetComponent<Renderer>();
+                review.materialSlot=AuthorPatches.Slot(renderer,field);
+                review.colorProperty=AuthorPatches.ColorField(field);
+                ChooseColor(review.materialSlot,review.colorProperty);
+                var material=renderer.sharedMaterials[review.materialSlot];
+                var shader=material.shader;
+                var channel=review.colorProperty=="_Color"||review.colorProperty=="_BaseColor"?"主颜色":
+                    shader.GetPropertyDescription(shader.FindPropertyIndex(review.colorProperty));
+                review.description="当前材质  "+slotNames[review.materialSlot]+" · "+channel;
+                var rgba=AuthorPatches.Parse(value.authorValue,4);
+                review.archivedColor=new Color(rgba[0],rgba[1],rgba[2],rgba[3]);
+                review.currentColor=material.GetColor(review.colorProperty);
+            }
+            else if(value.kind==PatchKind.MenuLabel)
+                canvas.FrameAll();
+            retainedReview=review;
+        }
+
+        internal void ApplyRetainedAdjustment()
+        {
+            var review=retainedReview;
+            if(review==null || review.issue!=null)
+                throw new InvalidOperationException("请先定位并核对当前值。");
+            if(saving!=null)throw new InvalidOperationException("当前衣装正在生成，完成后可核对。");
+            draft.RequireCurrent();
+
+            var value=review.value;
+            var path=value.path??"";
+            var field=value.field??"";
+            bool colorSelectionChanged=value.kind==PatchKind.MaterialColor &&
+                (slot!=review.materialSlot || colorProp!=review.colorProperty);
+            if(partPath!=path || colorSelectionChanged || draft.Read(path,value.kind,field)!=review.currentValue)
+                throw new InvalidOperationException("部件、颜色通道或当前值已变化，请重新定位并核对。");
+            bool changed=draft.Set(path,value.kind,field,value.authorValue);
+            if(changed)
+            {
+                ScheduleDraftRecovery();
+                notice=draft.ChangeCount==0?"该值已保存在衣装中，可以撤销这次调整。":
+                    "已采用旧草稿中的值，当前有 "+draft.ChangeCount+" 项待保存。";
+            }
+            else notice="当前值与旧草稿一致。";
+            retainedReview=null;
+            Repaint();
+        }
+
+        static string DraftLabel(PropertyPatch value)=>value.kind==PatchKind.Position?"局部位置":
+            value.kind==PatchKind.MaterialColor?"衣片颜色":"菜单名称";
+
+        static string DraftValue(PropertyPatch value) =>
+            DraftLabel(value)+"  "+(string.IsNullOrEmpty(value.path)?"衣装根部":value.path)+"  "+value.field+"  "+value.authorValue;
     }
 }

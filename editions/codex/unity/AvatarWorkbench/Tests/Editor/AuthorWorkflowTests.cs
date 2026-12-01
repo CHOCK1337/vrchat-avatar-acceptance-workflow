@@ -347,6 +347,59 @@ namespace AvatarWorkbench.Authoring.Tests
             Ready();var error=Assert.Throws<InvalidDataException>(()=>AuthorExport.Export(p,T,"1.0.0"));
             Assert.That(error.Message,Does.Contain("声明").Or.Contain("来源"));Assert.Throws<ArgumentException>(()=>AuthorExport.Export(p,T,"../test"));
         }
+        [Test] public void ConvertedShapeSyncNoticeCountsMissingLinksWithoutChangingTheOutfit()
+        {
+            GameObject Example(int count)
+            {
+                var part=new GameObject("Boot");
+                part.AddComponent<SkinnedMeshRenderer>();
+                var sync=part.AddComponent(AuthorBridge.Ma("ModularAvatarBlendshapeSync"));
+                using(var data=new SerializedObject(sync))
+                {
+                    var entries=data.FindProperty("Bindings");
+                    entries.arraySize=count;
+                    for(int i=0;i<count;i++)entries.GetArrayElementAtIndex(i).FindPropertyRelative("Blendshape").stringValue="Heel";
+                    data.ApplyModifiedPropertiesWithoutUndo();
+                }
+                return part;
+            }
+            var source=Example(2);
+            var converted=Example(1);
+            try
+            {
+                var notice=AuthorBridge.ShapeSyncNotice(source,converted);
+                Assert.That(notice,Does.Contain("有 1 条").And.Contain("Boot / Heel"));
+                Assert.That(AuthorBridge.ShapeSyncNotice(converted,source),Is.Empty);
+                Assert.That(AuthorBridge.ShapeSyncNotice(source,source),Is.Empty);
+            }
+            finally{Object.DestroyImmediate(converted);Object.DestroyImmediate(source);}
+        }
+
+        [Test] public void MatchingProfilesUsesModelAndDirectionAndReportsAmbiguousCandidates()
+        {
+            File.WriteAllText(folder+"/template.json","{\"name\":\"Template\"}");
+            File.WriteAllText(folder+"/model.json","{\"name\":\"Trial\",\"defaultFBXPath\":\"Assets/Rig/Actual.fbx\"}");
+            TextAsset Config(string file,string from,string to)
+            {
+                var path=folder+"/"+file+".json";
+                File.WriteAllText(path,"{\"clothingAvatarDataPath\":\""+from+".json\",\"baseAvatarDataPath\":\""+to+".json\"}");
+                AssetDatabase.ImportAsset(path,ImportAssetOptions.ForceSynchronousImport);
+                return AssetDatabase.LoadAssetAtPath<TextAsset>(path);
+            }
+            var forward=Config("config_in","template","model");
+            var reverse=Config("config_out","model","template");
+            var profiles=new[]{forward,reverse};
+            var match=AuthorBridge.FindInstalledProfile("Assets/RIG/actual.fbx",false,profiles);
+            Assert.That(match.profile,Is.EqualTo(forward));
+            Assert.That(match.name,Is.EqualTo("Trial"));
+            Assert.That(AuthorBridge.FindInstalledProfile("Assets/Rig/Actual.fbx",true,profiles).profile,Is.EqualTo(reverse));
+            Assert.Throws<InvalidOperationException>(()=>AuthorBridge.FindInstalledProfile("Assets/Other/Actual.fbx",false,profiles));
+            var another=Config("config_alternative","template","model");
+            var issue=Assert.Throws<InvalidOperationException>(()=>AuthorBridge.FindInstalledProfile("Assets/Rig/Actual.fbx",false,new[]{forward,another}));
+            StringAssert.Contains("config_in.json",issue.Message);
+            StringAssert.Contains("config_alternative.json",issue.Message);
+        }
+
         [Test] public void Export_ExcludesBody_AndProtectsPreviousRelease(){
             Ready();foreach(var d in AuthorExport.Dependencies(p,T)){if(d.StartsWith("Packages/")){var name=d.Split('/')[1];if(!p.externalPackages.Contains(name))p.externalPackages.Add(name);}else p.includedAssets.Add(AssetDatabase.LoadMainAssetAtPath(d));}
             string package=AuthorExport.Export(p,T,"1.0.0");

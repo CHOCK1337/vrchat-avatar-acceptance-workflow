@@ -132,12 +132,17 @@ namespace AvatarWorkbench.Authoring
         static string RevisionOf(AuthorBuildManifest manifest) =>
             manifest==null?null:AuthorAssets.Hash(manifest.input+"\n"+manifest.output+"\n"+manifest.baseline);
 
-        internal BuildJob Save()
+        internal void RequireCurrent()
         {
-            if(edits.Count==0) throw new InvalidOperationException("请先调整部件。");
             if(Revision==null || !AuthorService.IsCurrent(Project,Target) ||
                 Revision!=RevisionOf(AuthorAssets.ReadManifest(Project,Target)))
                 throw new InvalidOperationException("来源或目标已经更新。请重新生成并打开修正预览。");
+        }
+
+        internal BuildJob Save()
+        {
+            if(edits.Count==0) throw new InvalidOperationException("请先调整部件。");
+            RequireCurrent();
             AuthorPatches.SaveDraft(Project,Target,edits.Values);
             var job=AuthorService.StartBuild(Project,Target);
             edits.Clear(); undo.Clear(); return job;

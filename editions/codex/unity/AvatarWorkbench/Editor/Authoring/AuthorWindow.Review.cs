@@ -105,6 +105,7 @@ namespace AvatarWorkbench.Authoring
             if(report!=null)
             {
                 if(!string.IsNullOrEmpty(report.notice))EditorGUILayout.HelpBox(report.notice,MessageType.Info);
+                if(!string.IsNullOrEmpty(report.shapeSyncNotice))EditorGUILayout.HelpBox(report.shapeSyncNotice,MessageType.Warning);
                 if(report.rows!=null)
                     foreach(var category in new[]{"需要你处理","接收源更新","保留作者修正"})
                     {

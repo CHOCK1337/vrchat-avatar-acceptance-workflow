@@ -1,6 +1,8 @@
 using System;
+using System.Collections;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -179,6 +181,110 @@ namespace AvatarWorkbench.Authoring.Tests
                 window=AuthorVisualWindow.Open(project,Target.id);
                 window.SelectPart("Cuff");
                 Assert.That(window.PositionValue.x,Is.EqualTo(.04f).Within(1e-5));
+            }
+            finally{if(window)window.Close();}
+        }
+
+        static PropertyPatch RetainedAdjustment(AuthorVisualWindow window)
+        {
+            var retained=(IEnumerable)typeof(AuthorVisualWindow)
+                .GetField("retainedDrafts",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(window);
+            var record=retained.Cast<object>().Single();
+            return ((PropertyPatch[])record.GetType().GetField("values").GetValue(record)).Single();
+        }
+
+        [Test] public void ReviewingArchivedColorRequiresConfirmationAndBindsToTheCurrentMaterial()
+        {
+            var window=AuthorVisualWindow.Open(project,Target.id);
+            try
+            {
+                window.SelectPart("Cuff");
+                window.SetColor(new Color(.25f,.5f,.75f));
+                window.Close();
+                var archive=Directory.GetFiles(AuthorVisualWindow.DraftDirectory(project,Target),"*.json").Single();
+                var archivedBytes=File.ReadAllBytes(archive);
+
+                var replacement=new Material(fabric);
+                AssetDatabase.CreateAsset(replacement,folder+"/Replacement.mat");
+                using(var edit=new PrefabUtility.EditPrefabContentsScope(AssetDatabase.GetAssetPath(source)))
+                    edit.prefabContentsRoot.transform.Find("Cuff").GetComponent<Renderer>().sharedMaterial=replacement;
+                Finish(AuthorService.StartBuild(project,Target));
+
+                var before=File.ReadAllBytes(AuthorAssets.Final(project,Target));
+                window=AuthorVisualWindow.Open(project,Target.id);
+                var value=RetainedAdjustment(window);
+                window.LocateRetainedAdjustment(value);
+                Assert.That(window.PartPath,Is.EqualTo("Cuff"));
+                Assert.That(window.ColorValue,Is.EqualTo(fabric.GetColor("_Color")));
+                Assert.That(window.PendingCount,Is.Zero);
+                window.SelectPart("");
+                Assert.Throws<InvalidOperationException>(()=>window.ApplyRetainedAdjustment());
+                Assert.That(window.PendingCount,Is.Zero);
+
+                window.LocateRetainedAdjustment(value);
+                window.ApplyRetainedAdjustment();
+                Assert.That(window.PendingCount,Is.EqualTo(1));
+                Assert.That(window.ColorValue.g,Is.EqualTo(.5f));
+                Assert.That(Target.patches.entries,Is.Empty);
+                CollectionAssert.AreEqual(before,File.ReadAllBytes(AuthorAssets.Final(project,Target)));
+
+                Finish(window.SaveDraft());
+                Assert.That(Target.patches.entries.Single().sourceMaterialId,Is.EqualTo(AuthorAssets.ObjectId(replacement)));
+                window.Close();
+                window=AuthorVisualWindow.Open(project,Target.id);
+                window.SelectPart("Cuff");
+                window.SetColor(Color.white);
+                value=RetainedAdjustment(window);
+                window.LocateRetainedAdjustment(value);
+                window.ApplyRetainedAdjustment();
+                var notice=typeof(AuthorVisualWindow).GetField("notice",BindingFlags.Instance|BindingFlags.NonPublic);
+                Assert.That(window.PendingCount,Is.Zero);
+                StringAssert.Contains("已保存在衣装中",(string)notice.GetValue(window));
+
+                window.UndoDraft();
+                Assert.That(window.ColorValue,Is.EqualTo(Color.white));
+                window.SetPosition(Vector3.right*.02f);
+                window.LocateRetainedAdjustment(value);
+                window.ApplyRetainedAdjustment();
+                Assert.That(window.PendingCount,Is.EqualTo(1));
+                StringAssert.Contains("1 项待保存",(string)notice.GetValue(window));
+                window.CancelDraft();
+                CollectionAssert.AreEqual(archivedBytes,File.ReadAllBytes(archive));
+            }
+            finally{if(window)window.Close();}
+        }
+
+        [Test] public void AnArchivedPartIsNotGuessedFromTwoMatchingNames()
+        {
+            var window=AuthorVisualWindow.Open(project,Target.id);
+            try
+            {
+                window.SelectPart("Cuff");
+                window.SetPosition(Vector3.right*.025f);
+                window.Close();
+                var archive=Directory.GetFiles(AuthorVisualWindow.DraftDirectory(project,Target),"*.json").Single();
+                var archivedBytes=File.ReadAllBytes(archive);
+
+                using(var edit=new PrefabUtility.EditPrefabContentsScope(AssetDatabase.GetAssetPath(source)))
+                {
+                    var root=edit.prefabContentsRoot.transform;
+                    var left=new GameObject("Left").transform;
+                    var right=new GameObject("Right").transform;
+                    left.SetParent(root,false);
+                    right.SetParent(root,false);
+                    root.Find("Cuff").SetParent(left,false);
+                    new GameObject("Cuff").transform.SetParent(right,false);
+                }
+                Finish(AuthorService.StartBuild(project,Target));
+                window=AuthorVisualWindow.Open(project,Target.id);
+                window.SelectPart("Left/Cuff");
+                window.SelectPart("Right/Cuff");
+                var value=RetainedAdjustment(window);
+                var error=Assert.Throws<InvalidOperationException>(()=>window.LocateRetainedAdjustment(value));
+                StringAssert.Contains("路径不唯一",error.Message);
+                Assert.Throws<InvalidOperationException>(()=>window.ApplyRetainedAdjustment());
+                Assert.That(window.PendingCount,Is.Zero);
+                CollectionAssert.AreEqual(archivedBytes,File.ReadAllBytes(archive));
             }
             finally{if(window)window.Close();}
         }

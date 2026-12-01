@@ -20,7 +20,7 @@ namespace AvatarWorkbench.Authoring
         public string previousImage, candidateImage, notice, input, outputStamp, candidateId;
         public List<AuthorUpdateRow> rows = new List<AuthorUpdateRow>();
         public long checkMs, officialWaitMs, officialRunMs, replayMs, saveMs, candidateMs, commitMs, baselineRecordMs;
-        public string fastMaterialStamp;
+        public string fastMaterialStamp, shapeSyncNotice;
         public int imageSlot;
     }
 
@@ -272,6 +272,7 @@ namespace AvatarWorkbench.Authoring
                 }
             }
             else report.notice="此目标没有已冻结的旧版快照。";
+            if(p.sourceBody!=t.body)report.shapeSyncNotice=AuthorBridge.ShapeSyncNotice(p.sourceOutfit,raw);
             var image=dir+"/candidate-"+report.imageSlot+".png";
             var issue=AuthorUpdateSnapshot.Picture(candidate,old,current,image);
             if(string.IsNullOrEmpty(issue))report.candidateImage=image;

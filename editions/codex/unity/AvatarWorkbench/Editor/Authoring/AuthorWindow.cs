@@ -159,6 +159,11 @@ namespace AvatarWorkbench.Authoring
         partial void ExtraControls(AuthorTarget t);
         void DrawProfiles(AuthorTarget t)
         {
+            if(GUILayout.Button("按本体匹配转换配置"))Act(()=>{
+                AuthorBridge.MatchProfiles(project,t);
+                ClosePreview();
+                message="已匹配 "+t.sourceProfileName+" → "+t.targetProfileName+" 的转换配置。";
+            });
             EditorGUI.BeginChangeCheck();t.sourceProfileName=EditorGUILayout.TextField("来源 Profile 本体名",t.sourceProfileName);
             t.targetProfileName=EditorGUILayout.TextField("目标 Profile 本体名",t.targetProfileName);
             t.reverseProfile=(TextAsset)EditorGUILayout.ObjectField("来源反向 Profile",t.reverseProfile,typeof(TextAsset),false);

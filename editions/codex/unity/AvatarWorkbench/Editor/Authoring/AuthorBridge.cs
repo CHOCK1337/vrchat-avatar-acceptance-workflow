@@ -71,18 +71,94 @@ namespace AvatarWorkbench.Authoring
                 var model=(string)data["defaultFBXPath"]; if(!string.IsNullOrEmpty(model) && model.StartsWith("Assets/",StringComparison.Ordinal)) yield return model;
             }
         }
+        static (string name,string model,string other) ProfileEndpoints(TextAsset profile,bool reverse)
+        {
+            var config=JObject.Parse(profile.text);
+            var clothing=JObject.Parse(File.ReadAllText(Referenced(profile,(string)config["clothingAvatarDataPath"])));
+            var avatar=JObject.Parse(File.ReadAllText(Referenced(profile,(string)config["baseAvatarDataPath"])));
+            var own=reverse?clothing:avatar;
+            var other=reverse?avatar:clothing;
+            return ((string)own["name"],(string)own["defaultFBXPath"],(string)other["name"]);
+        }
+
+        static string RigModel(GameObject body)
+        {
+            var animator=body.GetComponent<Animator>();
+            var rig=animator && animator.avatar?AssetDatabase.GetAssetPath(animator.avatar):"";
+            if(rig.EndsWith(".fbx",StringComparison.OrdinalIgnoreCase))return rig;
+            var models=body.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+                .Where(s=>s.sharedMesh).Select(s=>AssetDatabase.GetAssetPath(s.sharedMesh))
+                .Where(path=>path.EndsWith(".fbx",StringComparison.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
+            if(models.Length==1)return models[0];
+            throw new InvalidOperationException(body.name+" 无法确定唯一的骨架 FBX，请手选对应的 Profile。");
+        }
+
+        internal static (TextAsset profile,string name) FindInstalledProfile(string model,bool reverse,IEnumerable<TextAsset> available)
+        {
+            var matches=new List<(TextAsset profile,string name)>();
+            int unreadable=0;
+            foreach(var profile in available)
+            {
+                (string name,string model,string other) ends;
+                try{ends=ProfileEndpoints(profile,reverse);}
+                catch(Exception ex) when(ex is IOException || ex is ArgumentException ||
+                    ex is InvalidOperationException || ex is Newtonsoft.Json.JsonException)
+                {
+                    unreadable++;
+                    continue;
+                }
+                if(!string.IsNullOrEmpty(ends.name) && string.Equals(ends.other,"Template",StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(ends.model,model,StringComparison.OrdinalIgnoreCase))
+                    matches.Add((profile,ends.name));
+            }
+            var direction=reverse?"来源反向":"目标正向";
+            if(matches.Count==0)
+                throw new InvalidOperationException(Path.GetFileName(model)+" 没有匹配的"+direction+" Profile。请检查配套配置，或手动选择。"+
+                    (unreadable>0?" 有 "+unreadable+" 个配置文件无法读取。":""));
+            if(matches.Count>1)
+                throw new InvalidOperationException(Path.GetFileName(model)+" 有多个"+direction+" Profile，请手动选择。\n"+
+                    string.Join("\n",matches.Select(m=>AuthorAssets.AssetPath(m.profile)).OrderBy(s=>s,StringComparer.Ordinal)));
+            return matches[0];
+        }
+
+        internal static void MatchProfiles(AuthorProject project,AuthorTarget target)
+        {
+            AuthorService.RequireEditable(project,target);
+            if(!project.sourceBody || !target.body || project.sourceBody==target.body)
+                throw new InvalidOperationException("请选择来源本体和另一个目标本体。");
+            var configs=AssetDatabase.FindAssets("config_ t:TextAsset").Select(AssetDatabase.GUIDToAssetPath)
+                .Where(path=>path.EndsWith(".json",StringComparison.OrdinalIgnoreCase) &&
+                    Path.GetFileName(path).StartsWith("config_",StringComparison.OrdinalIgnoreCase))
+                .Select(AssetDatabase.LoadAssetAtPath<TextAsset>).Where(asset=>asset).ToArray();
+
+            (TextAsset profile,string name) Match(GameObject body,bool reverse,TextAsset selected)
+            {
+                var result=selected?(profile:selected,name:ProfileEndpoints(selected,reverse).name):
+                    FindInstalledProfile(RigModel(body),reverse,configs);
+                Profile(result.profile,result.name,reverse,body);
+                return result;
+            }
+
+            var source=Match(project.sourceBody,true,target.reverseProfile);
+            var destination=Match(target.body,false,target.forwardProfile);
+            Undo.RecordObject(project,"匹配衣装转换配置");
+            target.reverseProfile=source.profile;
+            target.sourceProfileName=source.name;
+            target.forwardProfile=destination.profile;
+            target.targetProfileName=destination.name;
+            AuthorAssets.Save(project);
+        }
+
         static void Profile(TextAsset profile,string name,bool reverse,GameObject body)
         {
             var label=reverse?"来源反向 Profile":"目标正向 Profile";
             if(!profile) throw new InvalidOperationException("缺少"+label+"。");
             try {
-                var cfg=JObject.Parse(profile.text);
-                var clothing=JObject.Parse(File.ReadAllText(Referenced(profile,(string)cfg["clothingAvatarDataPath"])));
-                var avatar=JObject.Parse(File.ReadAllText(Referenced(profile,(string)cfg["baseAvatarDataPath"])));
-                var own=reverse?clothing:avatar;var other=reverse?avatar:clothing;
-                if(!string.Equals((string)own["name"],name,StringComparison.OrdinalIgnoreCase)||!string.Equals((string)other["name"],"Template",StringComparison.OrdinalIgnoreCase))
+                var ends=ProfileEndpoints(profile,reverse);
+                if(!string.Equals(ends.name,name,StringComparison.OrdinalIgnoreCase)||!string.Equals(ends.other,"Template",StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("本体名称或转换方向不匹配");
-                if(!AssetDatabase.GetDependencies(AuthorAssets.AssetPath(body)).Contains((string)own["defaultFBXPath"],StringComparer.OrdinalIgnoreCase))
+                if(!AssetDatabase.GetDependencies(AuthorAssets.AssetPath(body)).Contains(ends.model,StringComparer.OrdinalIgnoreCase))
                     throw new InvalidDataException("Profile 的 FBX 与选定本体不匹配");
                 foreach(var path in ProfileFiles(profile)) if(!File.Exists(path)) throw new FileNotFoundException(path);
             }catch(Exception ex){throw new InvalidOperationException(label+" "+profile.name+" 无法使用："+ex.Message,ex);}
@@ -107,6 +183,44 @@ namespace AvatarWorkbench.Authoring
                 Save(outfit,path);
             } finally{EditorSceneManager.ClosePreviewScene(scene);}
         }
+        static IEnumerable<(string part,string source,string local)> ShapeSyncKeys(GameObject outfit,Type type)
+        {
+            foreach(var sync in outfit.GetComponentsInChildren(type,true))
+            {
+                using(var data=new SerializedObject(sync))
+                {
+                    var entries=data.FindProperty("Bindings");
+                    if(entries==null || !entries.isArray)continue;
+                    for(int i=0;i<entries.arraySize;i++)
+                    {
+                        var item=entries.GetArrayElementAtIndex(i);
+                        var source=item.FindPropertyRelative("Blendshape")?.stringValue;
+                        if(string.IsNullOrWhiteSpace(source))continue;
+                        var local=item.FindPropertyRelative("LocalBlendshape")?.stringValue;
+                        yield return (sync.name,source,string.IsNullOrWhiteSpace(local)?source:local);
+                    }
+                }
+            }
+        }
+
+        internal static string ShapeSyncNotice(GameObject source,GameObject converted)
+        {
+            var type=Ma("ModularAvatarBlendshapeSync");
+            if(type==null || !source || !converted || source==converted)return "";
+            var oldKeys=ShapeSyncKeys(source,type).ToArray();
+            if(oldKeys.Length==0)return "";
+            var present=ShapeSyncKeys(converted,type).GroupBy(key=>key).ToDictionary(g=>g.Key,g=>g.Count());
+            var missing=oldKeys.Where(key=>{
+                if(!present.TryGetValue(key,out var count) || count==0)return true;
+                present[key]=count-1;
+                return false;
+            }).ToArray();
+            if(missing.Length==0)return "";
+            var examples=missing.Select(k=>k.part+" / "+k.source).Distinct().Take(4);
+            return "源衣装的 "+oldKeys.Length+" 条 MA 形态键同步中，有 "+missing.Length+
+                " 条在转换结果里找不到同名衣片和形态键绑定。请在目标本体切换形态、试穿并检查鞋袜和袖口。示例："+string.Join("、",examples);
+        }
+
         internal static void ValidateSkinBindings(GameObject outfit)
         {
             foreach (var skin in outfit.GetComponentsInChildren<SkinnedMeshRenderer>(true))
