@@ -47,7 +47,7 @@ namespace AvatarWorkbench.Authoring
         {
             if(!AuthorFastMaterialGuard.SupportsTarget(project,t))return;
             EditorGUILayout.LabelField("快速材质更新 · 试用",EditorStyles.boldLabel);
-            EditorGUILayout.LabelField("Glitch／Salt，仅支持已验证的阴影强度。先记录有效转换，再修改源材质。",EditorStyles.wordWrappedMiniLabel);
+            EditorGUILayout.LabelField("Glitch／Salt，仅支持已验证的阴影强度。首次使用先记录有效转换，快速更新提交后会自动记录下一次的基线。",EditorStyles.wordWrappedMiniLabel);
             using(new EditorGUI.DisabledScope(!valid || (job!=null && job.progress<1)))
             {
                 if(GUILayout.Button("记录当前有效转换"))Act(()=>RecordMaterialBaseline(t));
@@ -161,6 +161,7 @@ namespace AvatarWorkbench.Authoring
             {
                 if(report.candidateMs>0)EditorGUILayout.LabelField("从请求到候选可核对  "+Duration(report.candidateMs),EditorStyles.wordWrappedMiniLabel);
                 if(report.commitMs>0)EditorGUILayout.LabelField("从确认到提交完成  "+Duration(report.commitMs),EditorStyles.wordWrappedMiniLabel);
+                if(report.baselineRecordMs>0)EditorGUILayout.LabelField("记录快速材质基线  "+Duration(report.baselineRecordMs),EditorStyles.wordWrappedMiniLabel);
                 EditorGUILayout.LabelField("输入检查  "+Duration(report.checkMs)+"    修正重放  "+Duration(report.replayMs),EditorStyles.wordWrappedMiniLabel);
                 if(report.officialRunMs>0)EditorGUILayout.LabelField("官方工具实际运行约 "+Duration(report.officialRunMs),EditorStyles.wordWrappedMiniLabel);
                 EditorGUILayout.LabelField("等待官方结果（含人工选择）  "+Duration(report.officialWaitMs)+"    提交保存  "+Duration(report.saveMs),EditorStyles.wordWrappedMiniLabel);

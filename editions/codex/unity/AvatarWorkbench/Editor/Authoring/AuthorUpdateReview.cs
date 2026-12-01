@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Stopwatch = System.Diagnostics.Stopwatch;
 using UnityEditor;
 using UnityEngine;
 
@@ -17,7 +18,7 @@ namespace AvatarWorkbench.Authoring
         public bool pending, canCommit, fastMaterial;
         public string previousImage, candidateImage, notice, input, outputStamp;
         public List<AuthorUpdateRow> rows = new List<AuthorUpdateRow>();
-        public long checkMs, officialWaitMs, officialRunMs, replayMs, saveMs, candidateMs, commitMs;
+        public long checkMs, officialWaitMs, officialRunMs, replayMs, saveMs, candidateMs, commitMs, baselineRecordMs;
         public string fastMaterialStamp;
         public int imageSlot;
     }
@@ -252,13 +253,28 @@ namespace AvatarWorkbench.Authoring
 
         internal static void Completed(BuildJob job)
         {
-            var report=job.approval;
-            if(report==null)return;
-            var completed=Copy(report);
-            completed.pending=false;completed.canCommit=false;completed.saveMs=job.saveMs;completed.commitMs=job.ElapsedMs;
+            if(job.state!=BuildState.Ready || job.approval==null)return;
+            var completed=Copy(job.approval);
+            completed.pending=false;completed.canCommit=false;completed.saveMs=job.saveMs;
             completed.notice="已提交此候选。 "+completed.notice;
             if(job.reusedStandaloneMeshes>0)
                 completed.notice+=" 沿用 "+job.reusedStandaloneMeshes+" 份已校验的独立网格。";
+
+            if(completed.fastMaterial)
+            {
+                var clock=Stopwatch.StartNew();
+                var result=AuthorFastMaterialGuard.Seed(job.project,job.target);
+                completed.baselineRecordMs=clock.ElapsedMilliseconds;
+                if(result.Status==AuthorBaselineRecordStatus.Recorded)
+                    completed.notice+=" 已记录本次结果，下一次可直接快速更新阴影强度。";
+                else
+                {
+                    const string action="下一次修改源材质前，请处理提示并点击「记录当前有效转换」。";
+                    job.issue+=" 快速材质基线待记录。"+action;
+                    completed.notice+="\n快速材质基线待记录。"+result.Message+"\n"+action;
+                }
+            }
+            completed.commitMs=job.ElapsedMs;
             Store(job.project,job.target,completed);
         }
     }

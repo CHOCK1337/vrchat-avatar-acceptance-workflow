@@ -177,7 +177,7 @@ namespace AvatarWorkbench.Authoring
             catch (IOException error) when (AuthorAssets.IsFileBusy(error))
             {
                 return new AuthorBaselineRecordResult(AuthorBaselineRecordStatus.ReceiptBusy,
-                    "基线文件被占用，本次未保存。请关闭占用文件的程序后重试，原记录仍可使用。\n" + path);
+                    "基线文件被占用，本次未保存。请关闭占用文件的程序后重试，原记录已保留。\n" + path);
             }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
             {

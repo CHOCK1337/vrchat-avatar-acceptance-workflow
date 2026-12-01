@@ -35,7 +35,7 @@ namespace AvatarWorkbench.Authoring.Tests
         [TearDown] public void TearDown()
         {
             if(project){
-                var generated=AuthorAssets.Dir(project,Target);
+                var generated=AuthorAssets.Root+"/Generated/"+project.productId;
                 if(AssetDatabase.IsValidFolder(generated))AssetDatabase.DeleteAsset(generated);
                 var dir=AuthorAssets.ProjectDir(project);AssetDatabase.DeleteAsset(dir);
             }
@@ -125,6 +125,7 @@ namespace AvatarWorkbench.Authoring.Tests
             Assert.That(saved.pending,Is.False);
             Assert.That(saved.commitMs,Is.GreaterThan(0));
             Assert.That(saved.commitMs,Is.GreaterThanOrEqualTo(saved.saveMs));
+            Assert.That(saved.baselineRecordMs,Is.Zero);
             Assert.That(AuthorService.Output(project,Target).GetComponent<Renderer>().sharedMaterial.GetFloat("_Glossiness"),Is.EqualTo(.6f));
             Assert.Throws<InvalidOperationException>(()=>AuthorUpdateReview.PrepareFullConversion(project,Target));
         }
@@ -146,6 +147,20 @@ namespace AvatarWorkbench.Authoring.Tests
             Assert.That(Directory.GetFiles(Path.GetDirectoryName(path),"*.tmp"),Is.Empty);
             AuthorUpdateReview.Discard(project,Target);
             Assert.That(AuthorUpdateReview.Get(project,Target).pending,Is.False);
+        }
+
+        [Test] public void FailedPublicationKeepsPendingReview()
+        {
+            Shadow(.625f);
+            Assert.That(Run(AuthorUpdateReview.Prepare(project,Target)).state,Is.EqualTo(BuildState.AwaitingCommit));
+            var report=AuthorUpdateReview.Get(project,Target);
+            var commit=new BuildJob{project=project,target=Target,approval=report,state=BuildState.Failed};
+
+            AuthorUpdateReview.Completed(commit);
+
+            Assert.That(AuthorUpdateReview.Get(project,Target),Is.SameAs(report));
+            Assert.That(report.pending,Is.True);
+            Assert.That(report.canCommit,Is.True);
         }
 
         [Test] public void StaleOrDiscardedReviewCannotPublish()
