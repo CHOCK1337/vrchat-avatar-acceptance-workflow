@@ -56,6 +56,8 @@ namespace AvatarWorkbench.Authoring
         Quaternion[] originalRotations, expectedRestRotations;
         bool[] originalActive;
         Task<AuthorSurfaceIntersection.Result> pending, pendingWhole, pendingCloth;
+        AuthorSurfaceIntersection.Result[] beforeMotion;
+        int beforeMotionWeight;
         Renderer[] nearby;
         internal string[] NearbyLabels { get; private set; }
         Task<(long Self, long[] Neighbors)> pendingNearby;
@@ -109,6 +111,9 @@ namespace AvatarWorkbench.Authoring
 
         internal int Warmed => warmup;
         internal bool Complete => Frames.Count == FrameCount;
+        internal bool CheckingBeforeMotion => beforeMotion != null && beforeMotionWeight < beforeMotion.Length;
+        internal AuthorSurfaceIntersection.Result BeforeMotionAt(int weightIndex) =>
+            beforeMotion?[weightIndex < 0 ? 0 : weightIndex];
         internal Transform ParentSource(Transform node) => heldPreviewParents?.SourceOf(node);
         internal int Displayed { get; private set; } = -1;
         internal int Worst { get; private set; } = -1;
@@ -346,10 +351,27 @@ namespace AvatarWorkbench.Authoring
             NearbyLabels = nearby.Select(renderer => UnityEditor.AnimationUtility.CalculateTransformPath(renderer.transform, clone.transform)).ToArray();
         }
 
+        internal void CheckBeforeMotion()
+        {
+            if (disposed || warmup != 0) throw new InvalidOperationException("摆动前对照必须在动作开始前采样。");
+            beforeMotion ??= new AuthorSurfaceIntersection.Result[Math.Max(1, Weights.Length)];
+        }
+
         // At most one SDK step or one completed background result is consumed per editor update.
         internal void Tick()
         {
             if (disposed || Complete) return;
+            if (CheckingBeforeMotion)
+            {
+                if (pending == null)
+                    BeginSample(Weights.Length == 0 ? -1 : beforeMotionWeight, false);
+                else if (pending.IsCompleted)
+                {
+                    beforeMotion[beforeMotionWeight++] = pending.GetAwaiter().GetResult();
+                    pending = null;
+                }
+                return;
+            }
             if (pending != null)
             {
                 if (!pending.IsCompleted || (pendingWhole != null && !pendingWhole.IsCompleted) ||
@@ -401,21 +423,26 @@ namespace AvatarWorkbench.Authoring
             BeginSample();
         }
 
-        void BeginSample()
+        void BeginSample() => BeginSample(shapeResults == null ? -1 : captureWeight, true);
+
+        void BeginSample(int weightIndex, bool includeFrameChecks)
         {
-            var skin = shapeResults == null ? null : simulatedSkin;
+            var skin = weightIndex < 0 ? null : simulatedSkin;
             try
             {
-                if (skin) skin.SetBlendShapeWeight(shapeIndex, Weights[captureWeight]);
-                foreach (var follow in followers) follow.Simulated.SetBlendShapeWeight(follow.Index, follow.Values[captureWeight]);
+                if (skin) skin.SetBlendShapeWeight(shapeIndex, Weights[weightIndex]);
+                foreach (var follow in followers) follow.Simulated.SetBlendShapeWeight(follow.Index, follow.Values[weightIndex]);
                 // Unity captures both surfaces synchronously before the intersection runs on a worker.
                 pending = AuthorSurfaceIntersection.CheckMotionAsync(a, slotA, b, slotB, chain, cancellation.Token, group);
-                if (checkWholeGarment)
-                    pendingWhole = AuthorSurfaceIntersection.CheckMotionAsync(a, slotA, b, slotB, null, cancellation.Token);
-                if (withinGarment)
-                    pendingCloth = AuthorSurfaceIntersection.CheckMotionAsync(a, -1, a, -1, withinGarment, cancellation.Token);
-                if (nearby != null)
-                    pendingNearby = AuthorSurfaceIntersection.CheckNearbyLayersAsync(a, nearby, cancellation.Token);
+                if (includeFrameChecks)
+                {
+                    if (checkWholeGarment)
+                        pendingWhole = AuthorSurfaceIntersection.CheckMotionAsync(a, slotA, b, slotB, null, cancellation.Token);
+                    if (withinGarment)
+                        pendingCloth = AuthorSurfaceIntersection.CheckMotionAsync(a, -1, a, -1, withinGarment, cancellation.Token);
+                    if (nearby != null)
+                        pendingNearby = AuthorSurfaceIntersection.CheckNearbyLayersAsync(a, nearby, cancellation.Token);
+                }
             }
             finally
             {
@@ -453,10 +480,20 @@ namespace AvatarWorkbench.Authoring
 
         internal bool Show(int frame) => ShowAtWeight(frame, OriginalWeightIndex);
 
+        bool CanReplayAt(int weightIndex) => Complete && Current() &&
+            (Weights.Length == 0 ? weightIndex == -1 : weightIndex >= 0 && weightIndex < Weights.Length);
+
+        internal bool ShowBeforeMotion(int weightIndex)
+        {
+            if (!CanReplayAt(weightIndex) || BeforeMotionAt(weightIndex) == null) return false;
+            RestoreReplay();
+            ReplayWeight(weightIndex);
+            return true;
+        }
+
         internal bool ShowAtWeight(int frame, int weightIndex)
         {
-            if (!Complete || frame < 0 || frame >= Frames.Count || !Current()) return false;
-            if (Weights.Length == 0 ? weightIndex != -1 : (weightIndex < 0 || weightIndex >= Weights.Length)) return false;
+            if (frame < 0 || frame >= Frames.Count || !CanReplayAt(weightIndex)) return false;
             RestoreReplay();
             replayed = (JointChange[])Frames[frame].Changes.Clone();
             for (int i = 0; i < replayed.Length; i++)
@@ -467,19 +504,22 @@ namespace AvatarWorkbench.Authoring
                 change.Position = t.localPosition; change.Rotation = t.localRotation;
                 replayed[i] = change;
             }
-            if (weightIndex >= 0)
-            {
-                displayedWeight = Weights[weightIndex];
-                originalSkin.SetBlendShapeWeight(shapeIndex, displayedWeight);
-                foreach (var follow in followers)
-                {
-                    follow.Displayed = follow.Values[weightIndex];
-                    follow.Preview.SetBlendShapeWeight(follow.Index, follow.Displayed);
-                }
-                shapeReplayed = true;
-            }
+            ReplayWeight(weightIndex);
             Displayed = frame;
             return true;
+        }
+
+        void ReplayWeight(int weightIndex)
+        {
+            if (weightIndex < 0) return;
+            displayedWeight = Weights[weightIndex];
+            originalSkin.SetBlendShapeWeight(shapeIndex, displayedWeight);
+            foreach (var follow in followers)
+            {
+                follow.Displayed = follow.Values[weightIndex];
+                follow.Preview.SetBlendShapeWeight(follow.Index, follow.Displayed);
+            }
+            shapeReplayed = true;
         }
 
         internal void RestoreReplay()

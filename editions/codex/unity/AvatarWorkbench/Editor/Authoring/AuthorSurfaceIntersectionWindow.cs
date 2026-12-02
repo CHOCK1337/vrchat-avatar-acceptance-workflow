@@ -322,7 +322,9 @@ namespace AvatarWorkbench.Authoring
                 if (pending == null && previewParts == null) EditorGUILayout.LabelField("从 Hierarchy 拖入两个网格部件，在需要的穿搭和姿势下取样。", EditorStyles.wordWrappedLabel);
                 return;
             }
-            EditorGUILayout.LabelField((motion != null ? "动作第 " + (motion.Displayed + 1) + " 帧" : capturedAt + " 的网格快照") + " · 相互穿过的三角面对 " + result.CrossingPairs, EditorStyles.boldLabel);
+            string sampleLabel = motion == null ? capturedAt + " 的网格快照" :
+                showingBeforeMotion ? "摆动前" : "动作第 " + (motion.Displayed + 1) + " 帧";
+            EditorGUILayout.LabelField(sampleLabel + " · 相互穿过的三角面对 " + result.CrossingPairs, EditorStyles.boldLabel);
             EditorGUILayout.LabelField("按两个网格表面互相穿过计算，接触、共面、完全包在内部及材质透明度需结合穿搭画面查看。", EditorStyles.wordWrappedLabel);
             if (!poseChanged)
             {

@@ -36,7 +36,8 @@ namespace AvatarWorkbench.Authoring
         string[] accessoryLabels = Array.Empty<string>();
         AuthorSurfaceIntersection.ContactSet contactSet;
         static readonly string[] ContactLabels = { "全部", "附件范围外", "附件内部及连接面" };
-        int groupFirst, groupWorst, crossedFrames;
+        int groupFirst, groupWorst, crossedFrames, aboveBeforeMotion;
+        bool showingBeforeMotion;
         SkinnedMeshRenderer chainRenderer;
         Mesh chainMesh;
         Transform[] chainChoices = Array.Empty<Transform>();
@@ -65,6 +66,7 @@ namespace AvatarWorkbench.Authoring
             EndContactArea();
             var previous = motion;
             motion = null; frameLabels = null;
+            showingBeforeMotion = false;
             colliderTrial = null;
             if (motionOwner == this) motionOwner = null;
             previous?.Dispose();
@@ -101,6 +103,7 @@ namespace AvatarWorkbench.Authoring
                 motion = new AuthorSurfaceMotion(previewRoot, a, slotA, b, slotB, chain, accessoryRoot, shape,
                     followBindings ? ShapeLinks : null, configure, FitColliderTarget(a, slotA, b, slotB), garmentDriver,
                     shapeOnSecondLayer: shapeOwner == b);
+                if (trial == null) motion.CheckBeforeMotion();
                 if (trial?.Plan.CheckNearbyLayers == true) motion.CheckNearbyLayers();
                 colliderTrial = trial;
                 viewWeight = motion.OriginalWeightIndex;
@@ -315,7 +318,23 @@ namespace AvatarWorkbench.Authoring
             if (!MotionCurrent()) { if (motion != null) StopMotion("动作取样已过期，请重新检查。"); return false; }
             if (!motion.ShowAtWeight(frame, viewWeight)) return false;
             chosenFrame = frame;
-            result = motion.Frames[frame].At(viewWeight).For(contactSet);
+            showingBeforeMotion = false;
+            SetMotionResult(motion.Frames[frame].At(viewWeight).For(contactSet));
+            return true;
+        }
+
+        internal bool ShowBeforeMotion()
+        {
+            if (!MotionCurrent()) { if (motion != null) StopMotion("动作取样已过期，请重新检查。"); return false; }
+            if (!motion.ShowBeforeMotion(viewWeight)) return false;
+            showingBeforeMotion = true;
+            SetMotionResult(motion.BeforeMotionAt(viewWeight).For(contactSet));
+            return true;
+        }
+
+        void SetMotionResult(AuthorSurfaceIntersection.Result sampled)
+        {
+            result = sampled;
             index = 0;
             leftPose = new PoseStamp(first); rightPose = new PoseStamp(second);
             focusPreview?.Invoke(null);
@@ -323,13 +342,13 @@ namespace AvatarWorkbench.Authoring
             else FrameMotionSurface?.Invoke(result.FirstWorldBounds);
             RefreshContactArea();
             Repaint();
-            return true;
         }
 
         void LeaveMotionFrame()
         {
             if (!MotionCurrent()) { StopMotion("动作取样已过期，请重新检查。"); return; }
             motion.RestoreReplay();
+            showingBeforeMotion = false;
             leftPose = new PoseStamp(first); rightPose = new PoseStamp(second);
             result = null;
             focusPreview?.Invoke(null);
@@ -340,7 +359,8 @@ namespace AvatarWorkbench.Authoring
         void RebuildFrameList()
         {
             var frames = motion.Frames;
-            groupFirst = -1; groupWorst = 0; crossedFrames = 0;
+            groupFirst = -1; groupWorst = 0; crossedFrames = 0; aboveBeforeMotion = 0;
+            var before = motion.BeforeMotionAt(viewWeight)?.For(contactSet);
             long peak = -1;
             frameLabels = new string[frames.Count];
             for (int i = 0; i < frames.Count; i++)
@@ -348,6 +368,7 @@ namespace AvatarWorkbench.Authoring
                 long count = frames[i].At(viewWeight).For(contactSet).CrossingPairs;
                 frameLabels[i] = "第 " + (i + 1) + " 帧 · " + count + " 对";
                 if (count > 0) { if (groupFirst < 0) groupFirst = i; crossedFrames++; }
+                if (before != null && count > before.CrossingPairs) aboveBeforeMotion++;
                 if (count > peak) { peak = count; groupWorst = i; }
             }
             chosenFrame = motion.Displayed >= 0 ? motion.Displayed : groupWorst;
@@ -358,7 +379,8 @@ namespace AvatarWorkbench.Authoring
             if (!MotionCurrent() || !motion.Complete || motion.Frames[0].Result.For(set) == null || contactSet == set) return;
             contactSet = set;
             RebuildWeights(); RebuildFrameList();
-            if (motion.Displayed >= 0) ShowMotionFrame(motion.Displayed);
+            if (showingBeforeMotion) ShowBeforeMotion();
+            else if (motion.Displayed >= 0) ShowMotionFrame(motion.Displayed);
             Repaint();
         }
 
@@ -430,7 +452,8 @@ namespace AvatarWorkbench.Authoring
             if (!MotionCurrent() || !motion.Complete || value < 0 || value >= motion.Weights.Length || value == viewWeight) return;
             viewWeight = value;
             RebuildFrameList();
-            if (motion.Displayed >= 0) ShowMotionFrame(motion.Displayed);
+            if (showingBeforeMotion) ShowBeforeMotion();
+            else if (motion.Displayed >= 0) ShowMotionFrame(motion.Displayed);
             else RefreshContactArea();
             Repaint();
         }
@@ -511,8 +534,9 @@ namespace AvatarWorkbench.Authoring
             }
             if (!motion.Complete)
             {
-                string status = motion.Warmed < AuthorSurfaceMotion.WarmupSteps ? "动骨预热 " + motion.Warmed + " / " + AuthorSurfaceMotion.WarmupSteps :
-                    "动作取样 " + motion.Frames.Count + " / " + AuthorSurfaceMotion.FrameCount;
+                string status = motion.CheckingBeforeMotion ? "正在检查摆动前的同姿势交面" :
+                    motion.Warmed < AuthorSurfaceMotion.WarmupSteps ? "动骨预热 " + motion.Warmed + " / " + AuthorSurfaceMotion.WarmupSteps :
+                        "动作取样 " + motion.Frames.Count + " / " + AuthorSurfaceMotion.FrameCount;
                 if (motion.Weights.Length > 0 && motion.Warmed >= AuthorSurfaceMotion.WarmupSteps)
                     status += " · 形态取样 " + motion.CompletedSamples + " / " + (motion.Weights.Length * AuthorSurfaceMotion.FrameCount);
                 if (motion.NearbyLabels != null) status += " · 同时复核整片与可见邻层";
@@ -542,11 +566,18 @@ namespace AvatarWorkbench.Authoring
             if (crossedFrames > 0)
                 EditorGUILayout.LabelField("首次在第 " + (groupFirst + 1) + " 帧，最多在第 " + (groupWorst + 1) +
                     " 帧（" + motion.Frames[groupWorst].At(viewWeight).For(contactSet).CrossingPairs + " 对）。", EditorStyles.wordWrappedLabel);
+            var before = motion.BeforeMotionAt(viewWeight)?.For(contactSet);
+            if (before != null)
+            {
+                EditorGUILayout.LabelField($"摆动前 {before.CrossingPairs} 对，{aboveBeforeMotion} 帧超过摆动前。", EditorStyles.wordWrappedLabel);
+                if (GUILayout.Button("在原预览查看摆动前")) ShowBeforeMotion();
+                if (motion == null) return;
+            }
             DrawContactArea();
             chosenFrame = EditorGUILayout.Popup("选择动作帧", chosenFrame, frameLabels);
             if (GUILayout.Button("在原预览查看这一帧")) ShowMotionFrame(chosenFrame);
             if (motion == null) return;
-            if (motion.Displayed >= 0)
+            if (showingBeforeMotion || motion.Displayed >= 0)
             {
                 if (FrameMotionSurface != null && result != null && result.Samples.Count > 0 &&
                     GUILayout.Button("查看当前衣片范围")) FrameMotionSurface(result.FirstWorldBounds);

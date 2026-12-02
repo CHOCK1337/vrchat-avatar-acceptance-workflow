@@ -163,6 +163,7 @@ namespace AvatarWorkbench.Authoring.Tests
                     : new AuthorSurfaceMotion(root, first, 0, second, 0, null, null, 0);
                 using (var check = Capture())
                 {
+                    check.CheckBeforeMotion();
                     Assert.That(constraint.enabled, Is.False, "display clone only");
                     Assert.That(check.ShapeOnSecondLayer, Is.EqualTo(secondLayer));
                     CollectionAssert.AreEqual(new[] { 0f, 25f, 37f, 50f, 75f, 100f }, check.Weights);
@@ -175,6 +176,8 @@ namespace AvatarWorkbench.Authoring.Tests
                     }
                     Assert.That(check.Frames.Count, Is.EqualTo(36));
                     Assert.That(check.CompletedSamples, Is.EqualTo(216));
+                    Assert.That(check.BeforeMotionAt(0).CrossingPairs, Is.Zero);
+                    Assert.That(check.BeforeMotionAt(5).CrossingPairs, Is.EqualTo(1));
                     foreach (var frame in check.Frames)
                     {
                         Assert.That(frame.At(0).CrossingPairs, Is.Zero);
@@ -190,11 +193,18 @@ namespace AvatarWorkbench.Authoring.Tests
                     Assert.That(check.ShowAtWeight(12, 0), Is.True);
                     Assert.That(root.transform.localPosition, Is.EqualTo(pose));
                     Assert.That(check.ShowAtWeight(12, 99), Is.False);
+                    Assert.That(check.ShowBeforeMotion(5), Is.True);
+                    Assert.That(root.transform.localPosition, Is.EqualTo(Vector3.zero));
+                    Assert.That(first.GetBlendShapeWeight(0), Is.EqualTo(100));
+                    Assert.That(check.Current(), Is.True);
+                    Assert.That(check.ShowAtWeight(12, 0), Is.True);
+                    Assert.That(root.transform.localPosition, Is.EqualTo(pose));
                     check.RestoreReplay();
                     Assert.That(first.GetBlendShapeWeight(0), Is.EqualTo(37f));
-                    Assert.That(check.ShowAtWeight(12, 5), Is.True);
+                    Assert.That(check.ShowBeforeMotion(5), Is.True);
                     first.SetBlendShapeWeight(0, 57f);
                     Assert.That(check.Current(), Is.False);
+                    Assert.That(check.ShowBeforeMotion(0), Is.False);
                 }
                 Assert.That(constraint.enabled, Is.True);
                 Assert.That(first.GetBlendShapeWeight(0), Is.EqualTo(57f));
@@ -202,6 +212,15 @@ namespace AvatarWorkbench.Authoring.Tests
                     for (int i = 0; i <= AuthorSurfaceMotion.WarmupSteps; i++) early.Tick();
                 Assert.That(first.GetBlendShapeWeight(0), Is.EqualTo(57f));
                 Assert.That(constraint.enabled, Is.True, "cancel also restores the native solver");
+                using (var early = Capture())
+                {
+                    early.CheckBeforeMotion();
+                    early.Tick();
+                    Assert.That(early.CheckingBeforeMotion, Is.True);
+                    Assert.That(early.Warmed, Is.Zero);
+                }
+                Assert.That(first.GetBlendShapeWeight(0), Is.EqualTo(57f));
+                Assert.That(constraint.enabled, Is.True, "cancel during the baseline also restores the native solver");
             }
             finally
             {

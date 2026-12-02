@@ -139,11 +139,19 @@ namespace AvatarWorkbench.Authoring.Tests
             frill.SetBlendShapeWeight(0, 0);
             using (var check = new AuthorSurfaceMotion(root, driver, 0, frill, 0, null, null, 0, links))
             {
+                check.CheckBeforeMotion();
                 var deadline = DateTime.UtcNow.AddSeconds(20);
                 while (!check.Complete && DateTime.UtcNow < deadline) { check.Tick(); Thread.Sleep(1); }
                 Assert.That(check.CompletedSamples, Is.EqualTo(180));
                 foreach (var frame in check.Frames) Assert.That(frame.At(4).CrossingPairs, Is.Zero);
+                Assert.That(check.BeforeMotionAt(4).CrossingPairs, Is.Zero);
                 Assert.That(check.ShowAtWeight(10, 4), Is.True);
+                Assert.That(frill.GetBlendShapeWeight(0), Is.EqualTo(100));
+                Assert.That(ribbon.GetBlendShapeWeight(0), Is.EqualTo(100));
+                Assert.That(check.ShowBeforeMotion(0), Is.True);
+                Assert.That(frill.GetBlendShapeWeight(0), Is.Zero);
+                Assert.That(ribbon.GetBlendShapeWeight(0), Is.Zero);
+                Assert.That(check.ShowBeforeMotion(4), Is.True);
                 Assert.That(frill.GetBlendShapeWeight(0), Is.EqualTo(100));
                 Assert.That(ribbon.GetBlendShapeWeight(0), Is.EqualTo(100));
                 frill.SetBlendShapeWeight(0, 61);
