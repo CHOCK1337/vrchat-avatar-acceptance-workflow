@@ -492,6 +492,7 @@ namespace AvatarWorkbench.Authoring
                 fitted.Add(candidate);
                 report.parts.Add(new PartReport { path = PathOf(part, outfit), sourceMesh = AuthorAssets.ObjectId(part.sharedMesh) });
             }
+            progress?.Invoke("核对衣装附加骨、动骨与碰撞引用", .35f);
             plan.BindExtras();
             report.notes.AddRange(plan.Warnings);
             CheckPhysics(src, dst, sourceGarment, outfit, report);

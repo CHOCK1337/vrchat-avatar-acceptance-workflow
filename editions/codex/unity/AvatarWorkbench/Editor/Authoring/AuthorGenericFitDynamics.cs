@@ -158,9 +158,10 @@ namespace AvatarWorkbench.Authoring
             {
                 if (independentControls.Any(root => item.root.IsChildOf(root) && item.collider.transform.IsChildOf(root))) continue;
                 if (item.collider.transform == item.root && plan.IsRigidRootHelper(item.root) &&
-                    ExclusivelyLocal(plan,item.collider,item.root,driven))
+                    HasOnlyLocalColliderUsers(plan, item.collider, item.root, driven, out bool referenced))
                 {
-                    plan.Warnings.Add($"碰撞体 {item.root.name} 由衣装内动骨引用且位于共同骨架根，保留原有局部位置、旋转与缩放。");
+                    string usage = referenced ? "仅由本衣装动骨引用" : "当前无动骨引用";
+                    plan.Warnings.Add($"碰撞体 {item.root.name} 位于已确认的衣装骨架根，{usage}，保留原有局部位置、旋转与缩放。");
                     continue;
                 }
                 plan.RegisterDynamicNode(item.root,true);
@@ -170,11 +171,12 @@ namespace AvatarWorkbench.Authoring
             return placements;
         }
 
-        private static bool ExclusivelyLocal(Plan plan,MonoBehaviour collider,Transform root,HashSet<Transform> driven)
+        private static bool HasOnlyLocalColliderUsers(Plan plan, MonoBehaviour collider, Transform root,
+            HashSet<Transform> driven, out bool referenced)
         {
+            referenced = false;
             for (var t=root;t && t!=plan.Garment.parent;t=t.parent)
                 if (driven.Contains(t)) return false;
-            int users=0;
             foreach(var component in plan.Target.Transform.GetComponentsInChildren<MonoBehaviour>(true))
             {
                 if (!component || component.GetType().FullName!=PhysBoneType) continue;
@@ -188,11 +190,11 @@ namespace AvatarWorkbench.Authoring
                         if(!component.transform.IsChildOf(plan.Garment)) return false;
                         var source=serialized.FindProperty("rootTransform")?.objectReferenceValue as Transform;
                         if(source && !source.IsChildOf(plan.Garment)) return false;
-                        users++;
+                        referenced = true;
                     }
                 }
             }
-            return users>0;
+            return true;
         }
     }
 }

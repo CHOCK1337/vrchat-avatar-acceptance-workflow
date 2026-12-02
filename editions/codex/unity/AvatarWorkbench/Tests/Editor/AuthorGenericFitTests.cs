@@ -406,6 +406,47 @@ namespace AvatarWorkbench.Authoring.Tests
             Assert.That(accessoryHip.GetComponent<ParentConstraint>(), Is.Null);
         }
 
+        [TestCase("unused")]
+        [TestCase("local")]
+        [TestCase("shared")]
+        public void RigidGarmentRootColliderCanStayInPlaceWithoutARequiredLocalUser(string usage)
+        {
+            var colliderType = AuthorBridge.Find("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBoneCollider");
+            var physType = AuthorBridge.Find("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone");
+            if (colliderType == null || physType == null) Assert.Ignore("本用例需要 VRC SDK。");
+            var source = AvatarRig("source", .24f, .26f, withArmature: true);
+            var target = AvatarRig("target", .29f, .31f, withArmature: true);
+            var outfit = Child(target.transform, "outfit", Vector3.zero);
+            var root = Child(outfit, "Armature", new Vector3(.01f, .02f, -.01f));
+            root.localRotation = Quaternion.Euler(0f, 7f, 0f);
+            var hips = Proxy(source, target, root, HumanBodyBones.Hips);
+            var collider = root.gameObject.AddComponent(colliderType);
+            if (usage != "unused")
+            {
+                var chain = Child(usage == "local" ? hips : target.transform, "Spring", Vector3.down * .05f);
+                Child(chain, "Tip", Vector3.down * .05f);
+                using var serialized = new SerializedObject(chain.gameObject.AddComponent(physType));
+                var references = serialized.FindProperty("colliders");
+                references.arraySize = 1;
+                references.GetArrayElementAtIndex(0).objectReferenceValue = collider;
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+            }
+            var skin = Skin(outfit, new[] { hips }, new[] { Vector3.zero, Vector3.up, Vector3.forward },
+                new[] { One(0), One(0), One(0) });
+            var plan = AuthorGenericFit.Prepare(source, target, outfit);
+            var fit = plan.Fit(skin);
+            Own(fit.Mesh);
+            var before = root.localToWorldMatrix;
+            if (usage == "shared")
+                Assert.Throws<AuthorGenericFit.ReviewException>(() => plan.BindExtras());
+            else
+            {
+                plan.BindExtras();
+                Assert.That(root.localToWorldMatrix, Is.EqualTo(before));
+                Assert.That(plan.Warnings.Any(note => note.Contains(usage == "unused" ? "当前无动骨引用" : "仅由本衣装动骨引用")), Is.True);
+            }
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void RootStretchControlFollowsItsDrivenMeshOnlyWithLocalColliderOwnership(bool sharedCollider)
