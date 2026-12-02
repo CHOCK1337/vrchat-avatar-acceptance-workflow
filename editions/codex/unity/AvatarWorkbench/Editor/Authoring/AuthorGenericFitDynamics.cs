@@ -67,6 +67,55 @@ namespace AvatarWorkbench.Authoring
             return driven;
         }
 
+        internal static MonoBehaviour[] ExclusivePreviewColliders(Transform avatar, SkinnedMeshRenderer[] owned)
+        {
+            var colliders = avatar.GetComponentsInChildren<MonoBehaviour>(true)
+                .Where(component => component && component.GetType().FullName == ColliderType).ToArray();
+            if (colliders.Length == 0) return colliders;
+            var parts = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(part => part.sharedMesh).ToArray();
+            var ownedBones = new HashSet<Transform>(owned.SelectMany(AuthorSurfaceIntersection.WeightedBones));
+            var otherBones = new HashSet<Transform>(parts.Except(owned).SelectMany(AuthorSurfaceIntersection.WeightedBones));
+            var skinReferences = new HashSet<Transform>(parts.SelectMany(part => part.bones.Append(part.rootBone)));
+            var rig = avatar.GetComponent<Animator>();
+            if (rig && rig.avatar && rig.isHuman)
+                for (int i = 0; i < (int)HumanBodyBones.LastBone; i++)
+                    skinReferences.Add(rig.GetBoneTransform((HumanBodyBones)i));
+            var users = new Dictionary<MonoBehaviour, bool>();
+            foreach (var chain in avatar.GetComponentsInChildren<MonoBehaviour>(true))
+            {
+                if (!chain || chain.GetType().FullName != PhysBoneType) continue;
+                using var data = new SerializedObject(chain);
+                var references = data.FindProperty("colliders");
+                if (references == null || !references.isArray) return Array.Empty<MonoBehaviour>();
+                var used = Enumerable.Range(0, references.arraySize).Select(i => references.GetArrayElementAtIndex(i).objectReferenceValue)
+                    .OfType<MonoBehaviour>().Where(entry => entry && colliders.Contains(entry)).Distinct().ToArray();
+                if (used.Length == 0) continue;
+                var root = DynamicRoot(chain, data);
+                var nodes = new HashSet<Transform>(DrivenChain(root, data));
+                bool local = root.IsChildOf(avatar) && nodes.Overlaps(ownedBones) && !nodes.Overlaps(otherBones);
+                foreach (var item in used)
+                    users[item] = local && (!users.TryGetValue(item, out var existing) || existing);
+            }
+
+            var foreignRoots = new HashSet<Transform>();
+            foreach (var item in colliders)
+            {
+                using var data = new SerializedObject(item);
+                var target = DynamicRoot(item, data);
+                if (target != item.transform) foreignRoots.Add(target);
+            }
+            return colliders.Where(item =>
+            {
+                var node = item.transform;
+                if (!users.TryGetValue(item, out var local) || !local || node.childCount != 0 ||
+                    skinReferences.Contains(node) || foreignRoots.Contains(node)) return false;
+                using var data = new SerializedObject(item);
+                return DynamicRoot(item, data) == node && node.GetComponents<Component>().All(c => c &&
+                    (c == node || c == item || c is MeshFilter || c is MeshRenderer ||
+                     c.GetType().FullName == "nadena.dev.ndmf.multiplatform.components.PortableDynamicBoneCollider"));
+            }).ToArray();
+        }
+
         // The SDK is optional. Inspect its serialized root and exclusion list on the candidate only.
         // Colliders attached to a duplicate humanoid bone also need a live target even if the mesh no longer uses that copy.
         private static List<Action> RegisterDynamics(Plan plan, IReadOnlyDictionary<SkinnedMeshRenderer, Part> fitted)

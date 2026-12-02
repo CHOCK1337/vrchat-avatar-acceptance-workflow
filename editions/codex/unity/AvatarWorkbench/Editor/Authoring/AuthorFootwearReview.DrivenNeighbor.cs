@@ -160,6 +160,7 @@ namespace AvatarWorkbench.Authoring
             sealed class State
             {
                 internal float[] Input, Weights;
+                internal AuthorFitFxColliderPose.Snapshot Colliders;
                 internal long[] Before;
                 internal long Peak => Before.Max();
             }
@@ -191,11 +192,11 @@ namespace AvatarWorkbench.Authoring
             readonly float[] movingWeights;
             readonly Axis[] axes;
             readonly Action<int> pose;
-            readonly Func<bool> unchangedOthers;
+            readonly AuthorFitFxColliderPose fxPose;
             readonly IEnumerator job;
             readonly List<State> states = new List<State>();
             readonly string[] poses = AuthorFitBuiltReview.PoseNames;
-            int checkedFrames, stateCount;
+            int checkedFrames, stateCount, colliderStops;
             long beforePeak, afterPeak, motionBeforePeak, motionAfterPeak, motionBeforeTotal;
             string worstLabel, motionLocation;
             internal bool Finished { get; private set; }
@@ -239,21 +240,13 @@ namespace AvatarWorkbench.Authoring
                     var parents = new AuthorParentFollow(rig.transform);
                     var rest = worker.copy.GetComponentsInChildren<Transform>(true)
                         .Select(t => (node: t, position: t.localPosition, rotation: t.localRotation, scale: t.localScale)).ToArray();
-                    var others = worker.parts.Where(r => r != driver)
-                        .Select(r => (renderer: r, shown: Shown(r), weights: r is SkinnedMeshRenderer sk && sk.sharedMesh
-                            ? AuthorFitLimbClearance.ShapeWeights(sk) : null)).ToArray();
                     pose = index =>
                     {
                         foreach (var t in rest) t.node.SetLocalPositionAndRotation(t.position, t.rotation);
                         AuthorFitBuiltReview.SetPose(rig, authored, index, parents);
                     };
                     pose(0);
-                    var expected = rest.Select(t => (t.node, position: t.node.localPosition, rotation: t.node.localRotation)).ToArray();
-                    unchangedOthers = () => expected.All(t => AuthorSurfaceMotion.SamePosition(t.node.localPosition, t.position) &&
-                        AuthorSurfaceMotion.SamePoseRotation(t.node.localRotation, t.rotation)) &&
-                        rest.All(t => AuthorSurfaceMotion.SameScale(t.node.localScale, t.scale)) &&
-                        others.All(x => Shown(x.renderer) == x.shown && (x.weights == null ||
-                            SameWeights(AuthorFitLimbClearance.ShapeWeights((SkinnedMeshRenderer)x.renderer), x.weights)));
+                    fxPose = new AuthorFitFxColliderPose(worker.copy.transform, built.owned, worker.parts, driver);
                     mesh = Instantiate(original);
                     mesh.name = original.name;
                     job = Run().GetEnumerator();
@@ -296,9 +289,6 @@ namespace AvatarWorkbench.Authoring
                     }).ToArray();
             }
 
-            internal static bool SameWeights(float[] first, float[] second) => first.Length == second.Length &&
-                first.Select((weight, index) => Mathf.Abs(weight - second[index]) <= .001f).All(equal => equal);
-
             void CheckSource()
             {
                 if (!source || AssetDatabase.GetAssetDependencyHash(AssetDatabase.GetAssetPath(source)) != hash)
@@ -315,6 +305,7 @@ namespace AvatarWorkbench.Authoring
             void Show(State state, int mode, Mesh use)
             {
                 pose(mode);
+                state.Colliders.Apply();
                 AuthorFitLimbClearance.RestoreWeights(driver, state.Weights);
                 Assign(use);
             }
@@ -329,6 +320,7 @@ namespace AvatarWorkbench.Authoring
             string Describe(float[] input) => string.Join(" / ", axes.Select((axis, i) => $"{axis.Name} {input[i]:g3}"));
 
             long Pair() => AuthorSurfaceIntersection.Check(moving, -1, driver, -1).CrossingPairs;
+            string ColliderCoverage => colliderStops == 0 ? "" : $" 含 {colliderStops} 个影响动骨的碰撞器档位。";
 
             IEnumerable Run()
             {
@@ -341,12 +333,14 @@ namespace AvatarWorkbench.Authoring
                 {
                     Status = $"实际 FX 档位取样 · {++tested} 组。";
                     Activate(input);
-                    if (!Shown(driver) || !unchangedOthers())
+                    var colliders = fxPose.Read();
+                    if (!Shown(driver) || colliders == null)
                         throw new InvalidOperationException($"{Describe(input)} 同时改变了其他部件、骨骼或可见性。可用「预览实际档位」查看当前状态。");
                     var weights = AuthorFitLimbClearance.ShapeWeights(driver);
-                    if (!states.Any(previous => SameWeights(previous.Weights, weights)))
+                    if (!states.Any(previous => previous.Colliders.Matches(colliders) &&
+                        AuthorFitFxColliderPose.SameWeights(previous.Weights, weights)))
                     {
-                        var next = new State { Input = input, Weights = weights, Before = new long[poses.Length] };
+                        var next = new State { Input = input, Weights = weights, Colliders = colliders, Before = new long[poses.Length] };
                         for (int mode = 0; mode < poses.Length; mode++)
                         {
                             Show(next, mode, original);
@@ -362,9 +356,12 @@ namespace AvatarWorkbench.Authoring
                     yield return null;
                 }
                 Activate(neutral);
-                if (!unchangedOthers() || !SameWeights(states[0].Weights, AuthorFitLimbClearance.ShapeWeights(driver)))
+                var returned = fxPose.Read();
+                if (returned == null || !returned.Matches(states[0].Colliders) ||
+                    !AuthorFitFxColliderPose.SameWeights(states[0].Weights, AuthorFitLimbClearance.ShapeWeights(driver)))
                     throw new InvalidOperationException("驱动归零后未恢复原状态，请先核对 FX 回位。");
                 stateCount = states.Count;
+                colliderStops = states.Count(state => state.Colliders.ChangesMotion(states[0].Colliders));
                 var worst = states.OrderByDescending(state => state.Peak).First();
                 worstLabel = Describe(worst);
                 beforePeak = worst.Peak;
@@ -383,7 +380,7 @@ namespace AvatarWorkbench.Authoring
                     }
                     if (contacts.Count == 0)
                     {
-                        Status = $"{stateCount} 组实际形态各查四姿势，已采 {replays.Sum(s => s.Replay.Frames.Count)} 帧动骨。未定位到可试修的邻层接触区。";
+                        Status = $"{stateCount} 组实际档位各查四姿势，已采 {replays.Sum(s => s.Replay.Frames.Count)} 帧动骨。{ColliderCoverage}未定位到可试修的邻层接触区。";
                         yield break;
                     }
                     foreach (var tick in TryOptions(contacts, replays)) yield return tick;
@@ -417,6 +414,7 @@ namespace AvatarWorkbench.Authoring
                         .ThenByDescending(state => Mathf.Abs(state.Input[index] - axes[index].Default)).FirstOrDefault();
                     if (other != null) selected.Add(other);
                 }
+                selected.AddRange(states.Where(state => !selected.Contains(state) && state.Colliders.ChangesMotion(states[0].Colliders)).ToArray());
                 foreach (var state in selected)
                 {
                     int mode = state == states[0] ? 1 : 2;
@@ -606,12 +604,12 @@ namespace AvatarWorkbench.Authoring
                     var motionSummary = checkedFrames == 0 ? "" : $"动骨 {checkedFrames} 帧峰值 {motionBeforePeak} → {motionAfterPeak}。";
                     var location = string.IsNullOrEmpty(motionLocation) ? "" :
                         $"{(motionAfterPeak > 0 ? "剩余" : "原")}最严重动作位置 {motionLocation}。";
-                    Status = $"{stateCount} 组实际形态各查四姿势。静态峰值 {beforePeak} → {afterPeak}。{motionSummary}{location}可另存后查看原材质。";
+                    Status = $"{stateCount} 组实际档位各查四姿势。{ColliderCoverage}静态峰值 {beforePeak} → {afterPeak}。{motionSummary}{location}可另存后查看原材质。";
                     yield break;
                 }
                 var worstMotion = string.IsNullOrEmpty(motionLocation) ? "" :
                     $"动骨峰值 {motionBeforePeak}，位置 {motionLocation}。";
-                Status = $"静态峰值 {beforePeak}。{worstMotion}试修未同时通过邻层和动作检查，可从原候选继续手动调整。";
+                Status = $"静态峰值 {beforePeak}。{ColliderCoverage}{worstMotion}试修未同时通过邻层和动作检查，可从原候选继续手动调整。";
             }
 
             bool CheckFixed(Vector3[] trial)

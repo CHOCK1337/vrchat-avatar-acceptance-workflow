@@ -55,6 +55,55 @@ namespace AvatarWorkbench.Authoring.Tests
 
         [TestCase(false)]
         [TestCase(true)]
+        public void FxCollidersReplayOnlyExclusiveUnweightedHelpers(bool shared)
+        {
+            var boneType = AuthorBridge.Find("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone");
+            var colliderType = AuthorBridge.Find("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBoneCollider");
+            if (boneType == null || colliderType == null) Assert.Ignore("本用例需要 VRC SDK。");
+            var root = Own(new GameObject("Avatar")).transform;
+            var outfit = Child(root, "Suit", Vector3.zero);
+            var helper = Child(root, "Collision helper", Vector3.up);
+            var collider = (MonoBehaviour)helper.gameObject.AddComponent(colliderType);
+            var driver = Child(outfit, "Suit ribbon", Vector3.zero);
+            var chain = driver.gameObject.AddComponent(boneType);
+            using (var data = new SerializedObject(chain))
+            {
+                var links = data.FindProperty("colliders");
+                links.arraySize = 1;
+                links.GetArrayElementAtIndex(0).objectReferenceValue = collider;
+                data.ApplyModifiedPropertiesWithoutUndo();
+            }
+            var points = new[] { Vector3.zero, Vector3.up, Vector3.forward };
+            var cloth = Skin(outfit, new[] { driver }, points, new[] { One(0), One(0), One(0) });
+            if (shared) Skin(root, new[] { driver }, points, new[] { One(0), One(0), One(0) });
+            helper.gameObject.SetActive(false);
+            var guard = new AuthorFitFxColliderPose(root, new[] { cloth }, root.GetComponentsInChildren<Renderer>(true), cloth);
+            var original = guard.Read();
+            helper.localPosition = Vector3.forward;
+            helper.gameObject.SetActive(true);
+            var changed = guard.Read();
+            if (shared)
+            {
+                Assert.That(changed, Is.Null);
+                return;
+            }
+            Assert.That(changed.ChangesMotion(original), Is.True);
+            original.Apply();
+            Assert.That(helper.gameObject.activeSelf, Is.False);
+            Assert.That(helper.localPosition, Is.EqualTo(Vector3.up));
+            changed.Apply();
+            Assert.That(helper.gameObject.activeSelf, Is.True);
+            Assert.That(helper.localPosition, Is.EqualTo(Vector3.forward));
+            using (var settings = new SerializedObject(collider))
+            {
+                settings.FindProperty("radius").floatValue += .01f;
+                settings.ApplyModifiedPropertiesWithoutUndo();
+            }
+            Assert.That(guard.Read(), Is.Null);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
         public void AuthoredMergeAffixesUseTheDeclaredHierarchyAndKeepIndependentBones(bool duplicate)
         {
             var source = AvatarRig("source", .24f, .26f);

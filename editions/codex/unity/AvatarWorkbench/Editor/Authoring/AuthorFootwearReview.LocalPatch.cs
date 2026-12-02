@@ -158,6 +158,7 @@ namespace AvatarWorkbench.Authoring
             readonly string garmentPath, partPath;
             readonly AuthorFootwearReview worker;
             readonly SkinnedMeshRenderer cloth;
+            readonly SkinnedMeshRenderer[] ownedParts;
             readonly Renderer[] layers;
             readonly Renderer[] originalLayers;
             readonly int bodyLayer;
@@ -186,6 +187,7 @@ namespace AvatarWorkbench.Authoring
             sealed class FxShape
             {
                 internal float[] Input, Weights;
+                internal AuthorFitFxColliderPose.Snapshot Colliders;
             }
 
             sealed class FailedMotionFrame
@@ -217,7 +219,7 @@ namespace AvatarWorkbench.Authoring
                 string.Join(" / ", counts.Select(count => count < 0 ? "移出画面" : count.ToString()));
 
             string FxCoverage => checkedFxStates == 0 ? "" :
-                $" 构建后 {checkedFxStates} 组实际形态各核对四姿势，另作 {checkedFxMotion} 次形态与动作逐帧对照。";
+                $" 构建后 {checkedFxStates} 组实际档位各核对四姿势，另作 {checkedFxMotion} 次形态与动作逐帧对照。";
             string MotionRollbackSummary => search.RestoredMotionVertices > 0
                 ? $" 按失败帧局部回退了 {search.RestoredMotionVertices} 个顶点。" : "";
             internal string Status => ended ?? (Ready
@@ -246,6 +248,7 @@ namespace AvatarWorkbench.Authoring
                     worker.Open(candidate, null, "局部修形试算");
                     if (!worker.copy) throw new InvalidOperationException(worker.error ?? "无法建立试修副本。");
                     var built = AuthorGarmentFitReportReview.ResolveBuilt(source.transform, binding.outfit, binding.body, worker.copy.transform);
+                    ownedParts = built.owned;
                     var body = built.body;
                     built.parts.TryGetValue(binding.garment, out cloth);
                     if (!cloth || !body || !AuthorMeshFold.SameGeometry(AuthorMeshFold.Capture(binding.garment.sharedMesh), cloth.sharedMesh))
@@ -456,7 +459,7 @@ namespace AvatarWorkbench.Authoring
             void WithMesh(Mesh mesh, Action work)
             {
                 var previous = cloth.sharedMesh;
-                var state = fittingForefoot ? AuthorFitLimbClearance.ShapeWeights(cloth) : weights;
+                var state = AuthorFitLimbClearance.ShapeWeights(cloth);
                 cloth.sharedMesh = mesh;
                 AuthorFitLimbClearance.RestoreWeights(cloth, state);
                 try { work(); }
@@ -714,11 +717,7 @@ namespace AvatarWorkbench.Authoring
                 var observed = new List<FxShape>();
                 var edited = search.WinningFaces;
                 pose(0);
-                var joints = worker.copy.GetComponentsInChildren<Transform>(true).Select(t =>
-                    (Node: t, Position: t.localPosition, Rotation: t.localRotation, Scale: t.localScale)).ToArray();
-                var others = worker.parts.Where(r => r != cloth).Select(r =>
-                    (Part: r, Visible: Shown(r), Weights: r is SkinnedMeshRenderer sk && sk.sharedMesh
-                        ? AuthorFitLimbClearance.ShapeWeights(sk) : null)).ToArray();
+                var fxPose = new AuthorFitFxColliderPose(worker.copy.transform, ownedParts, worker.parts, cloth);
                 string Describe(float[] input) => string.Join(" / ", axes.Select((axis, i) => $"{axis.Name} {input[i]:g3}"));
 
                 bool PreservesCurrent()
@@ -743,33 +742,32 @@ namespace AvatarWorkbench.Authoring
                     {
                         fxStatus = $"检查构建后的实际形态 · {Describe(input)}。";
                         SetInput(input);
-                        if (!Shown(cloth) || joints.Any(j =>
-                            !AuthorSurfaceMotion.SamePosition(j.Node.localPosition, j.Position) ||
-                            !AuthorSurfaceMotion.SamePoseRotation(j.Node.localRotation, j.Rotation) ||
-                            !AuthorSurfaceMotion.SameScale(j.Node.localScale, j.Scale)) ||
-                            others.Any(o => Shown(o.Part) != o.Visible || (o.Weights != null &&
-                                !DrivenNeighborTrial.SameWeights(o.Weights, AuthorFitLimbClearance.ShapeWeights((SkinnedMeshRenderer)o.Part)))))
+                        var colliders = fxPose.Read();
+                        if (!Shown(cloth) || colliders == null)
                         {
                             LeaveFxForReview($"{Describe(input)} 同时改变骨骼、其他形态或可见性。请在构建预览中核对。");
                             yield break;
                         }
                         var state = AuthorFitLimbClearance.ShapeWeights(cloth);
-                        if (!observed.Any(s => DrivenNeighborTrial.SameWeights(s.Weights, state)))
+                        if (!observed.Any(s => s.Colliders.Matches(colliders) && AuthorFitFxColliderPose.SameWeights(s.Weights, state)))
                         {
                             for (int p = 0; p < AuthorFitBuiltReview.PoseNames.Length; p++)
                             {
                                 pose(p);
+                                colliders.Apply();
                                 if (PreservesCurrent()) continue;
                                 LeaveFxForReview($"{Describe(input)} · {AuthorFitBuiltReview.PoseNames[p]}。修形增加了衣片穿插。");
                                 yield break;
                             }
-                            observed.Add(new FxShape { Input = input, Weights = state });
+                            observed.Add(new FxShape { Input = input, Weights = state, Colliders = colliders });
                             checkedFxStates++;
                         }
                         yield return null;
                     }
                     SetInput(neutral);
-                    if (!DrivenNeighborTrial.SameWeights(weights, AuthorFitLimbClearance.ShapeWeights(cloth)))
+                    var returned = fxPose.Read();
+                    if (returned == null || !returned.Matches(observed[0].Colliders) ||
+                        !AuthorFitFxColliderPose.SameWeights(weights, AuthorFitLimbClearance.ShapeWeights(cloth)))
                     {
                         LeaveFxForReview("FX 参数回到默认后未恢复原衣型。请先核对形态回位。");
                         yield break;
@@ -786,13 +784,34 @@ namespace AvatarWorkbench.Authoring
                             .OrderByDescending(Distance).FirstOrDefault();
                         if (mixed != null) witnesses.Add(mixed);
                     }
+                    witnesses.AddRange(observed.Where(s => !witnesses.Contains(s) && s.Colliders.ChangesMotion(observed[0].Colliders)).ToArray());
                     foreach (var sample in witnesses.Where(s => s != observed[0]))
                     for (int m = 0; m < motionPoses.Length; m++)
                     {
-                        var playback = replays[m];
+                        AuthorSurfaceMotion CaptureColliderMotion()
+                        {
+                            if (!sample.Colliders.ChangesMotion(observed[0].Colliders)) return null;
+                            pose(motionPoses[m]);
+                            sample.Colliders.Apply();
+                            AuthorFitLimbClearance.RestoreWeights(cloth, sample.Weights);
+                            return new AuthorSurfaceMotion(worker.copy, cloth, -1, layers[0], -1, null);
+                        }
+
+                        using var live = CaptureColliderMotion();
+                        if (live == null) observed[0].Colliders.Apply();
+                        if (live != null)
+                            while (!live.Complete)
+                            {
+                                fxStatus = $"按当前碰撞器采集动骨 · {Describe(sample.Input)} · {live.Frames.Count}/{AuthorSurfaceMotion.FrameCount}。";
+                                live.Tick();
+                                yield return null;
+                            }
+                        var playback = live ?? replays[m];
                         for (int frame = 0; frame < playback.Frames.Count; frame++)
                         {
-                            var replay = ShowSample(m, frame);
+                            var replay = live ?? ShowSample(m, frame);
+                            if (live != null && !live.Show(frame))
+                                throw new InvalidOperationException("无法按当前碰撞器状态重放原动作。");
                             bool safe;
                             try
                             {
@@ -801,8 +820,12 @@ namespace AvatarWorkbench.Authoring
                             }
                             finally
                             {
-                                AuthorFitLimbClearance.RestoreWeights(cloth, weights);
-                                ReleaseSample(replay);
+                                if (live != null) live.RestoreReplay();
+                                else
+                                {
+                                    AuthorFitLimbClearance.RestoreWeights(cloth, weights);
+                                    ReleaseSample(replay);
+                                }
                             }
                             if (!safe)
                             {
@@ -819,6 +842,7 @@ namespace AvatarWorkbench.Authoring
                     SetInput(neutral);
                     AuthorFitLimbClearance.RestoreWeights(cloth, weights);
                     pose(anchor);
+                    if (observed.Count > 0) observed[0].Colliders.Apply();
                 }
             }
 
