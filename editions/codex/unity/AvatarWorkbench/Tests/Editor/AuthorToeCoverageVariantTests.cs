@@ -125,6 +125,43 @@ namespace AvatarWorkbench.Authoring.Tests
         }
 
         [Test]
+        public void NativeToggleFindsTheMovedShoeOnlyWithOnePersistentMeshOwnerOnBothSides()
+        {
+            string folder = "Assets/AWToeMoved-" + Guid.NewGuid().ToString("N");
+            AuthorAssets.Folder(folder);
+            var avatar = new GameObject("Avatar");
+            var built = new GameObject("Built Avatar");
+            try
+            {
+                var mesh = new Mesh { vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 1, 2 } };
+                AssetDatabase.CreateAsset(mesh, folder + "/Shoe.asset");
+                SkinnedMeshRenderer Add(Transform root, string label)
+                {
+                    var node = new GameObject(label);
+                    node.transform.SetParent(root, false);
+                    var renderer = node.AddComponent<SkinnedMeshRenderer>();
+                    renderer.sharedMesh = mesh;
+                    return renderer;
+                }
+
+                var source = Add(avatar.transform, "Shoe");
+                var moved = Add(built.transform, "Boot under built rig");
+                Assert.That(AuthorFootwearReview.ResolveBuiltShoe(source, built.transform, "Shoe"), Is.EqualTo(moved));
+                var duplicate = Add(built.transform, "Another part");
+                Assert.Throws<InvalidOperationException>(() => AuthorFootwearReview.ResolveBuiltShoe(source, built.transform, "Shoe"));
+                Object.DestroyImmediate(duplicate.gameObject);
+                Add(avatar.transform, "Other shoe using the same mesh");
+                Assert.Throws<InvalidOperationException>(() => AuthorFootwearReview.ResolveBuiltShoe(source, built.transform, "Shoe"));
+            }
+            finally
+            {
+                Object.DestroyImmediate(built);
+                Object.DestroyImmediate(avatar);
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        [Test]
         public void SignedNativeWeightCrossesOnlyVerifiedFramesInOrder()
         {
             var mesh=new Mesh { vertices=new[]{Vector3.one} };

@@ -29,7 +29,7 @@ namespace AvatarWorkbench.Authoring
         }
         [Serializable] internal sealed class Record
         {
-            public string source, preview, shoePath, switchPath, menu, verification;
+            public string source, preview, shoePath, builtShoePath, switchPath, menu, verification;
             public string appearanceStatus = "NeedsVisualReview";
             public string operation = "ShapeChanger.Set";
             public bool closedToe, verified;
@@ -408,7 +408,7 @@ namespace AvatarWorkbench.Authoring
                     review.Open(AssetDatabase.LoadAssetAtPath<GameObject>(record.preview), null, "闭合鞋头穿脱核对");
                     var menu = copy.transform.Find(control).GetComponent(AuthorBridge.Ma("ModularAvatarMenuItem"));
                     string label = WorkbenchGesturePreview.Member(menu, "label") as string;
-                    review.VerifyToeCoverage(record, string.IsNullOrEmpty(label) ? menu.name : label, progress);
+                    review.VerifyToeCoverage(record, foot, string.IsNullOrEmpty(label) ? menu.name : label, progress);
                 }
                 finally { Object.DestroyImmediate(review); }
                 WriteRecord(folder,record);

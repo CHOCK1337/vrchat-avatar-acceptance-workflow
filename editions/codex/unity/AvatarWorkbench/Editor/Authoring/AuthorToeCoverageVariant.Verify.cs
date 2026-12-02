@@ -74,18 +74,42 @@ namespace AvatarWorkbench.Authoring
             }
         }
 
-        internal void VerifyToeCoverage(AuthorToeCoverageVariant.Record record, string label, Action<string,float> progress)
+        internal static Renderer ResolveBuiltShoe(Renderer authoredShoe, Transform built, string originalPath)
+        {
+            var nodes = AuthorReviewLocations.Find(built, originalPath, out var match);
+            if (match == ReviewLocationMatch.Exact)
+            {
+                var renderers = nodes[0].GetComponents<Renderer>();
+                if (renderers.Length == 1 && renderers[0].GetType() == authoredShoe.GetType() &&
+                    AuthorSurfaceIntersection.MeshOf(renderers[0])) return renderers[0];
+            }
+            else if (match == ReviewLocationMatch.NearestParent)
+            {
+                var mesh = AuthorSurfaceIntersection.MeshOf(authoredShoe);
+                if (mesh && EditorUtility.IsPersistent(mesh) &&
+                    authoredShoe.transform.root.GetComponentsInChildren<Renderer>(true)
+                        .Count(r => AuthorSurfaceIntersection.MeshOf(r) == mesh) == 1)
+                {
+                    var candidates = built.GetComponentsInChildren<Renderer>(true)
+                        .Where(r => AuthorSurfaceIntersection.MeshOf(r) == mesh).ToArray();
+                    if (candidates.Length == 1 && candidates[0].GetType() == authoredShoe.GetType()) return candidates[0];
+                }
+            }
+            throw new InvalidOperationException("构建后无法唯一定位这只鞋，请在候选预览中指定部件并核对实际穿脱。");
+        }
+
+        internal void VerifyToeCoverage(AuthorToeCoverageVariant.Record record, Renderer authoredShoe, string label, Action<string,float> progress)
         {
             if (!copy || !graph.IsValid() || toggles == null)
                 throw new InvalidOperationException("构建后鞋部预览不可用：" + error);
-            var shoe = copy.transform.Find(record.shoePath)?.GetComponent<Renderer>();
-            if (!shoe) throw new InvalidOperationException("构建改变了所选鞋的层级，无法核实穿脱。");
+            var shoe = ResolveBuiltShoe(authoredShoe, copy.transform, record.shoePath);
+            var builtPath = AnimationUtility.CalculateTransformPath(shoe.transform, copy.transform);
             var descriptor = copy.GetComponents<Component>().First(c => c && c.GetType().Name == "VRCAvatarDescriptor");
             var layers = WorkbenchGesturePreview.Member(descriptor, "baseAnimationLayers") as System.Collections.IEnumerable;
             var fxLayer = layers?.Cast<object>().FirstOrDefault(l => WorkbenchGesturePreview.Member(l, "type")?.ToString() == "FX");
             var fx = WorkbenchGesturePreview.Member(fxLayer, "animatorController") as RuntimeAnimatorController;
             if (fx && fx.animationClips.Distinct().Any(c => AnimationUtility.GetCurveBindings(c).Any(b =>
-                b.path == record.shoePath && typeof(Renderer).IsAssignableFrom(b.type) &&
+                b.path == builtPath && typeof(Renderer).IsAssignableFrom(b.type) &&
                 (b.propertyName == "m_Enabled" || b.propertyName == "m_ForceRenderingOff"))))
                 throw new InvalidOperationException("FX 另行控制鞋渲染器的可见性。无法保证脚型与每次穿脱同步，请保留原候选手动处理。");
             var rig=copy.GetComponent<Animator>();
@@ -116,6 +140,7 @@ namespace AvatarWorkbench.Authoring
                 last = string.Join(" → ", sampled);
                 if (correct && states[0] != states[1] && states[0] == states[2])
                 {
+                    record.builtShoePath = builtPath;
                     record.menu = toggleNames[i];
                     record.verification = last;
                     record.verified = true;
