@@ -46,9 +46,7 @@ namespace AvatarWorkbench.Authoring
                 if (selected != null)
                     for (int corner = 0; corner < 3; corner++)
                         selected.Add(triangles[selectedFace[i] + corner]);
-                var pixel = new Vector3((region.x + i % region.width + .5f) / frame.x,
-                    (region.y + i / region.width + .5f) / frame.y, fabricDepth[i]);
-                var clothPoint = camera.Unproject(pixel);
+                var clothPoint = WorldAt(i, fabricDepth[i]);
                 if (count++ == 0) box = new Bounds(clothPoint, Vector3.zero);
                 else box.Encapsulate(clothPoint);
                 direction += camera.ViewOrigin - clothPoint;
@@ -97,19 +95,33 @@ namespace AvatarWorkbench.Authoring
             return mask;
         }
 
-        internal byte ShoeRegion(Animator rig, Color32[] exposed)
+        Vector3 WorldAt(int index, float depth) => camera.Unproject(new Vector3(
+            (region.x + index % region.width + .5f) / frame.x,
+            (region.y + index / region.width + .5f) / frame.y, depth));
+
+        internal (byte Sides, int Separated, int Outside) CompareForefoot(Animator rig,
+            Color32[] exposed, Color32[] renderedOverlap, Color32[] overlay, float maxDepth)
         {
             var feet = AuthorToeCoverageGeometry.PreviewFootFrames(rig);
-            if (feet == null) return 0;
+            if (feet == null) return default;
+            var fabric = Depth(cloth, triangles);
             byte sides = 0;
-            for (int i = 0; i < exposed.Length && sides != 3; i++)
+            int separated = 0, outside = 0;
+            for (int i = 0; i < exposed.Length; i++)
             {
                 if (exposed[i].a == 0 || !float.IsFinite(bodyDepth[i])) continue;
-                var pixel = new Vector3((region.x + i % region.width + .5f) / frame.x,
-                    (region.y + i / region.width + .5f) / frame.y, bodyDepth[i]);
-                sides |= AuthorToeCoverageGeometry.ForefootSide(camera.Unproject(pixel), feet);
+                var point = WorldAt(i, bodyDepth[i]);
+                byte side = AuthorToeCoverageGeometry.ForefootSide(point, feet);
+                if (side == 0) continue;
+                sides |= side;
+                var foot = feet[side - 1];
+                if (foot.Local(point).z < foot.Length) continue;
+                if (!float.IsFinite(fabric[i])) outside++;
+                else if (renderedOverlap[i].a != 0 && fabric[i] - bodyDepth[i] > maxDepth) separated++;
+                else continue;
+                overlay[i] = new Color32(61, 163, 255, 210);
             }
-            return sides;
+            return (sides, separated, outside);
         }
 
         internal (int Remaining, int NewlyExposed) Check()

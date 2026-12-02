@@ -68,7 +68,7 @@ namespace AvatarWorkbench.Authoring
         {
             internal float Z;
             internal CrossSection Section;
-            internal bool Covered, Layered;
+            internal bool Covered, Layered, LowerShell;
         }
 
         internal static Side MeasureSide(Frame frame, Vector3[] skin,int[] skinTriangles,bool[] eligible,
@@ -91,23 +91,37 @@ namespace AvatarWorkbench.Authoring
                 var row=new RoofSlice {Z=z,Section=section};
                 if(section.Valid && section.Top-section.Floor>length*.006f && section.XMax-section.XMin>length*.025f)
                 {
-                    int covered=0,layered=0;
+                    int covered=0,layered=0,lowerShell=0;
                     for(int n=0;n<5;n++)
                     {
                         float x=Mathf.Lerp(section.XMin,section.XMax,.2f+n*.15f);
                         var column=Column(shoe,shoeTriangles,x,z,length);
                         if(column.Roof(section,length,out var hasCavity)) covered++;
                         if(hasCavity) layered++;
+                        if(column.Count==2 && column.Top-column.Bottom>.12f*length &&
+                            column.Top>=section.Floor-.3f*length &&
+                            column.Top<section.Floor+Mathf.Max((section.Top-section.Floor)*.48f,.025f*length))
+                            lowerShell++;
                     }
                     row.Covered=covered>=3;
                     row.Layered=layered>=3;
+                    row.LowerShell=lowerShell>=3;
                 }
                 rows[i]=row;
             }
             int last=rows.Length-1;
             while(last>=0 && !rows[last].Covered) last--;
             if(last<0 || stop-rows[last].Z>length*.17f)
+            {
+                int continuous=0;
+                foreach(var row in rows)
+                {
+                    continuous=row.Z>=length && row.LowerShell ? continuous+1 : 0;
+                    if(continuous>=3)
+                        throw new InvalidOperationException("前掌下方只确认到较低的鞋外壳，缺少独立内底和上鞋面的采样。请对照原版鞋口并分开检查身体和袜层，或从手动副本接手。");
+                }
                 throw new InvalidOperationException("鞋尖附近缺少连续、足够宽的上鞋面，可能是露趾或选中了鞋底。");
+            }
             int first=last;
             while(first>0 && rows[first-1].Covered) first--;
             int cavities=0;

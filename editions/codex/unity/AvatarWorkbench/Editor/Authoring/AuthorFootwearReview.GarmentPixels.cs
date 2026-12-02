@@ -72,17 +72,22 @@ namespace AvatarWorkbench.Authoring
                 if (reportOpponent == reportBody)
                 {
                     var rig = copy.GetComponent<Animator>();
-                    var optical = new AuthorFitVisibleSkin(preview, size, region, reportBody, reportGarment, mask,
-                        AuthorFitVisibleSkin.DepthLimit(rig));
+                    float maxDepth = AuthorFitVisibleSkin.DepthLimit(rig);
+                    var optical = new AuthorFitVisibleSkin(preview, size, region, reportBody, reportGarment, mask, maxDepth);
+                    var overlay = optical.Overlay();
                     compared.nearSkin = optical.Initial;
                     compared.originalRegion = original;
                     if (compared.bodyChanged > 0)
                     {
                         var exposed = new Color32[original.Length];
                         CountChanged(original, noBody, exposed);
-                        compared.shoeSides = optical.ShoeRegion(rig, exposed);
+                        var toes = optical.CompareForefoot(rig, exposed, mask, overlay, maxDepth);
+                        compared.shoeSides = toes.Sides;
+                        compared.separatedToes = toes.Separated;
+                        compared.toesOutside = toes.Outside;
                     }
-                    if (compared.nearSkin > 0) SetDifferenceOverlay(optical.Overlay(), region, 0);
+                    if (compared.nearSkin + compared.separatedToes + compared.toesOutside > 0)
+                        SetDifferenceOverlay(overlay, region, 0);
                 }
                 else if (counts.garmentOverlap > 0) SetDifferenceOverlay(mask, region, 0);
                 return comparison = compared;
@@ -117,6 +122,10 @@ namespace AvatarWorkbench.Authoring
             {
                 EditorGUILayout.LabelField($"橙色标出皮肤挡在邻近布料前的 {comparison.nearSkin} 个像素。确认这处需要覆盖后再试修。",
                     EditorStyles.wordWrappedMiniLabel);
+                if (comparison.separatedToes + comparison.toesOutside > 0)
+                    EditorGUILayout.LabelField($"蓝色标出选区中趾骨前的身体。{comparison.separatedToes} 个像素和衣片相隔较远，" +
+                        $"{comparison.toesOutside} 个像素超出衣片轮廓。可换侧面与原版核对鞋头、鞋口及袜层。",
+                        EditorStyles.wordWrappedMiniLabel);
                 if (mode == 0 && reportGrip == 0 && fitReport.builtMenuVerified && comparison.nearSkin > 0 &&
                     localPatch == null && GUILayout.Button("试修框选露肤"))
                 {

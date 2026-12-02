@@ -157,6 +157,20 @@ namespace AvatarWorkbench.Authoring.Tests
         }
 
         [Test]
+        public void AToeShellBelowTheFootReportsMissingCavityEvidence()
+        {
+            var foot=Foot();
+            var shell=new Surface();
+            shell.Quad(-.4f,.4f,-.3f,1.7f,-.85f);
+            shell.Quad(-.35f,.35f,.96f,1.7f,-.06f);
+            var eligible=foot.Points.Select(p=>true).ToArray();
+            var marked=new bool[eligible.Length];
+            var ex=Assert.Throws<InvalidOperationException>(()=>Check(foot,shell,1,0,marked,eligible));
+            Assert.That(ex.Message,Does.Contain("较低的鞋外壳"));
+            Assert.That(marked.Any(m=>m),Is.False);
+        }
+
+        [Test]
         public void ADetachedPanelHighAboveTheFootDoesNotCountAsAToeUpper()
         {
             var foot=Foot();
