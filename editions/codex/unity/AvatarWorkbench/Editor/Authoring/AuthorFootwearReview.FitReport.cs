@@ -98,7 +98,7 @@ namespace AvatarWorkbench.Authoring
             catch { window.Clear(); throw; }
         }
 
-        void OpenReportIntersection()
+        void OpenReportIntersection(bool centerOnFirstContact = true)
         {
             if (mode != 0 && mode != 3) { mode = 0; RefreshFrame(); }
             reportInspection = AuthorSurfaceIntersectionWindow.OpenPreview(copy, parts, FocusIntersection);
@@ -107,7 +107,8 @@ namespace AvatarWorkbench.Authoring
             reportInspection.ShowContactArea = PreviewContactArea;
             if (!WornShapePreviewActive && reportGrip == 0 && reportOpponent == reportBody && reportCandidate && reportOutfit)
                 reportInspection.BindFitCollider(reportCandidate, fitReport, reportOutfit, reportGarment, reportBody, reportCandidateHash);
-            reportInspection.BeginFocused(reportGarment, reportOpponent);
+            if (centerOnFirstContact) reportInspection.BeginFocused(reportGarment, reportOpponent);
+            else reportInspection.Begin(reportGarment, -1, reportOpponent, -1);
         }
 
         void ForgetReport()

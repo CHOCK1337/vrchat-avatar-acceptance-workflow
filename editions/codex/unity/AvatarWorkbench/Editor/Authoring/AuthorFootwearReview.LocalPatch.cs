@@ -24,7 +24,7 @@ namespace AvatarWorkbench.Authoring
             if (mode != 0 || reportGrip != 0 || comparison == null || !preview.ReadyAt(viewport) ||
                 (forefoot ? comparison.shoeSides == 0 : comparison.nearSkin <= 0))
                 throw new InvalidOperationException("请在完整穿搭中重新比较当前框选的身体遮挡。");
-            StartLocalPatch(new PatchView(viewport, comparison.region, preview, comparison.originalRegion,
+            StartLocalPatch(new PatchView(viewport, comparison.region, preview, comparison.originalRegion, comparison.confirmedPixels,
                 forefoot ? comparison.shoeSides : (byte)0));
         }
 
@@ -33,15 +33,18 @@ namespace AvatarWorkbench.Authoring
             internal readonly Rect Viewport;
             internal readonly RectInt Region;
             internal readonly Color32[] Expected;
+            internal readonly IReadOnlyList<bool> ConfirmedPixels;
             internal readonly byte ShoeSides;
             readonly Vector3 pivot;
             readonly float yaw, pitch, distance;
 
-            internal PatchView(Rect viewport, RectInt region, AuthorFootwearCamera camera, Color32[] expected, byte shoeSides)
+            internal PatchView(Rect viewport, RectInt region, AuthorFootwearCamera camera, Color32[] expected,
+                IReadOnlyList<bool> confirmedPixels, byte shoeSides)
             {
                 Viewport = viewport;
                 Region = region;
                 Expected = expected;
+                ConfirmedPixels = confirmedPixels;
                 ShoeSides = shoeSides;
                 pivot = camera.Pivot;
                 yaw = camera.Yaw;
@@ -266,7 +269,8 @@ namespace AvatarWorkbench.Authoring
                     if (!Shown(cloth) || !Shown(body)) throw new InvalidOperationException("当前穿衣菜单未显示所选衣片和身体。");
                     originalLayers = VisibleOriginalLayers(worker.parts, built.outfit, body, built.owned);
                     var opponent = originalLayer == null ? body :
-                        AuthorGarmentFitReportReview.ResolveOriginalLayer(worker.copy.transform, originalLayers, originalLayer);
+                        AuthorGarmentFitReportReview.ResolveOriginalLayer(worker.copy.transform,
+                            worker.parts.Where(r => r != cloth && Shown(r)).ToArray(), originalLayer);
                     comparison = originalLayer == null ? "身体" : opponent.name + " 的";
                     var leading = opponent == body ? new[] { opponent } : new[] { opponent, body };
                     bodyLayer = Array.IndexOf(leading, body);
@@ -311,10 +315,11 @@ namespace AvatarWorkbench.Authoring
                         Color32[] TakeRegion(RectInt area) => worker.ReadRegion(view.Viewport, area, visibleBuffer, image);
                         Color32[] TakeFrame() => TakeRegion(view.Region);
                         var full = TakeFrame();
-                        if (CountChanged(view.Expected, full) != 0)
-                            throw new InvalidOperationException("保存候选的画面与框选时不同，请重开报告后复核该区域。");
+                        bool hadSameColors = CountChanged(view.Expected, full) == 0;
                         if (fittingForefoot)
                         {
+                            if (!hadSameColors)
+                                throw new InvalidOperationException("保存候选的画面与框选时不同，请重开报告后复核该区域。");
                             readAppearance = TrackShoeExposure(body, builtRig, view, image, TakeRegion,
                                 shapeStates, out beforeAppearance);
                         }
@@ -338,6 +343,9 @@ namespace AvatarWorkbench.Authoring
                             var initial = CaptureVisibility(view.Region, full, true);
                             if (initial.Sample.Initial == 0)
                                 throw new InvalidOperationException("所选层在框选区域没有可供试修的近距离遮挡。");
+                            if (!hadSameColors && (view.ConfirmedPixels == null ||
+                                !view.ConfirmedPixels.SequenceEqual(initial.Sample.ConfirmedPixels)))
+                                throw new InvalidOperationException("重新构建后所选层的遮挡范围已改变，请在当前姿势重新框选。");
                             visibility[anchor] = initial.Sample;
                             beforeAppearance = initial.Difference;
                             for (int index = 0; index < visibility.Length; index++)

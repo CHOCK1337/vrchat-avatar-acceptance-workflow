@@ -146,6 +146,13 @@ namespace AvatarWorkbench.Authoring
                 StopOriginalLayerScan("所选部件当前不可见。请重新检查当前穿搭。");
                 return;
             }
+            SetReportOpponent(renderer, index);
+            FrameMotionSurface(reportGarment.bounds);
+            OpenReportIntersection();
+        }
+
+        void SetReportOpponent(Renderer renderer, int index)
+        {
             if (reportOpponent != renderer)
             {
                 StopLocalPatch(null);
@@ -154,8 +161,6 @@ namespace AvatarWorkbench.Authoring
             roles[Array.IndexOf(parts, reportOpponent)] = 0;
             reportOpponent = renderer;
             roles[index] = 1;
-            FrameMotionSurface(reportGarment.bounds);
-            OpenReportIntersection();
         }
 
         string OriginalLayerPath(int index)

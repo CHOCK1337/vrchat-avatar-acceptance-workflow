@@ -21,9 +21,10 @@ namespace AvatarWorkbench.Authoring
         internal readonly Vector3 TowardCamera;
         internal readonly int Initial;
         internal readonly (int Vertex, Bounds Area)[] ContactAreas;
+        internal IReadOnlyList<bool> ConfirmedPixels => visible;
 
         internal AuthorFitVisibleSkin(AuthorFootwearCamera camera, Vector2Int frame, RectInt region,
-            SkinnedMeshRenderer body, SkinnedMeshRenderer cloth, Color32[] renderedOverlap, float maxDepth,
+            Renderer body, SkinnedMeshRenderer cloth, Color32[] renderedOverlap, float maxDepth,
             bool trackSelection = false)
         {
             this.camera = camera;
@@ -158,22 +159,28 @@ namespace AvatarWorkbench.Authoring
             return sum;
         }
 
-        float[] Depth(SkinnedMeshRenderer skin, int[] indices, int[] selectedFace = null) =>
-            Rasterize(ProjectedVertices(skin), indices, region, selectedFace);
+        float[] Depth(Renderer renderer, int[] indices, int[] selectedFace = null) =>
+            Rasterize(ProjectedVertices(renderer), indices, region, selectedFace);
 
-        Vector3[] ProjectedVertices(SkinnedMeshRenderer skin)
-            => ProjectedVertices(skin, camera, frame);
+        Vector3[] ProjectedVertices(Renderer renderer)
+            => ProjectedVertices(renderer, camera, frame);
+
+        internal static float[] RegionDepth(AuthorFootwearCamera camera, Vector2Int frame, RectInt region,
+            Renderer renderer)
+            => Rasterize(ProjectedVertices(renderer, camera, frame), Triangles(renderer), region);
 
         internal static bool[] BodyPixels(AuthorFootwearCamera camera, Vector2Int frame, RectInt region,
             SkinnedMeshRenderer body)
         {
-            return Rasterize(ProjectedVertices(body, camera, frame), Triangles(body), region)
-                .Select(float.IsFinite).ToArray();
+            return RegionDepth(camera, frame, region, body).Select(float.IsFinite).ToArray();
         }
 
-        static Vector3[] ProjectedVertices(SkinnedMeshRenderer skin, AuthorFootwearCamera camera, Vector2Int frame)
+        static Vector3[] ProjectedVertices(Renderer renderer, AuthorFootwearCamera camera, Vector2Int frame)
         {
-            var pixels = AuthorFitLocalPatch.PosedVertices(skin).Select(camera.Project).ToArray();
+            var mesh = AuthorSurfaceIntersection.MeshOf(renderer);
+            var points = renderer is SkinnedMeshRenderer skin ? AuthorFitLocalPatch.PosedVertices(skin) :
+                mesh.vertices.Select(renderer.localToWorldMatrix.MultiplyPoint3x4).ToArray();
+            var pixels = points.Select(camera.Project).ToArray();
             for (int i = 0; i < pixels.Length; i++)
             {
                 pixels[i].x *= frame.x;
@@ -182,8 +189,12 @@ namespace AvatarWorkbench.Authoring
             return pixels;
         }
 
-        static int[] Triangles(SkinnedMeshRenderer skin) => Enumerable.Range(0, skin.sharedMesh.subMeshCount)
-            .SelectMany(slot => skin.sharedMesh.GetTriangles(slot)).ToArray();
+        static int[] Triangles(Renderer renderer)
+        {
+            var mesh = AuthorSurfaceIntersection.MeshOf(renderer);
+            return Enumerable.Range(0, mesh.subMeshCount).Where(slot => mesh.GetTopology(slot) == MeshTopology.Triangles)
+                .SelectMany(slot => mesh.GetTriangles(slot)).ToArray();
+        }
 
         internal static bool[] ConfirmNearSkin(float[] body, float[] fabric, Color32[] renderedOverlap, float limit)
         {

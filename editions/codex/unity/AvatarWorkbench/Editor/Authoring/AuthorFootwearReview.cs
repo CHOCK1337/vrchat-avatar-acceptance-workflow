@@ -76,6 +76,7 @@ namespace AvatarWorkbench.Authoring
         void Update()
         {
             UpdateOriginalLayers();
+            UpdateFramedLayerScan();
             UpdateLayerToggle();
             UpdateLocalPatch();
             UpdateDrivenNeighbor();

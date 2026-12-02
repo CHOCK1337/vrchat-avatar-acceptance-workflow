@@ -21,6 +21,7 @@ namespace AvatarWorkbench.Authoring
         internal int separatedToes, toesOutside;
         internal byte shoeSides;
         internal Color32[] originalRegion;
+        internal IReadOnlyList<bool> confirmedPixels;
         public readonly List<FootwearDifference> rows = new List<FootwearDifference>();
     }
 
@@ -226,6 +227,7 @@ namespace AvatarWorkbench.Authoring
 
         void InvalidateComparison(bool clearRegion)
         {
+            StopFramedLayerScan();
             comparison = null; compareMessage = null; compareRequested = false; requestedOverlay = -1; shownOverlay = -1;
             if (differenceOverlay) DestroyImmediate(differenceOverlay);
             differenceOverlay = null;
@@ -246,8 +248,14 @@ namespace AvatarWorkbench.Authoring
                 if (frame)
                 {
                     var pixels = new Vector2Int(frame.width, frame.height);
-                    if (pixels != drawnPixels || drawnViewport != viewport.size) InvalidateComparison(true);
-                    drawnPixels = pixels; drawnViewport = viewport.size;
+                    if (pixels != drawnPixels || drawnViewport != viewport.size)
+                    {
+                        InvalidateComparison(true);
+                        drawnPixels = pixels; drawnViewport = viewport.size;
+                        // A resize invalidates panels below the preview. Rebuild their layout before drawing them.
+                        Repaint();
+                        GUIUtility.ExitGUI();
+                    }
                     if (compareRequested)
                     {
                         CompareRegion(selectedRegion,viewport,requestedOverlay);

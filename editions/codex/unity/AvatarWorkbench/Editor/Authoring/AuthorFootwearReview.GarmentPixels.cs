@@ -90,8 +90,7 @@ namespace AvatarWorkbench.Authoring
             var buffer = new Texture2D(size.x, size.y, TextureFormat.RGB24, false) { hideFlags = HideFlags.HideAndDontSave };
             try
             {
-                var skinnedLayer = reportOpponent as SkinnedMeshRenderer;
-                bool compareDepth = skinnedLayer && skinnedLayer.sharedMesh;
+                bool compareDepth = AuthorSurfaceIntersection.MeshOf(reportOpponent);
                 bool compareFoot = reportOpponent == reportBody;
                 var original = ReadRegion(viewport, region, buffer, size);
                 var mask = new Color32[original.Length];
@@ -107,10 +106,11 @@ namespace AvatarWorkbench.Authoring
                 {
                     var rig = copy.GetComponent<Animator>();
                     float maxDepth = AuthorFitVisibleSkin.DepthLimit(rig);
-                    var optical = new AuthorFitVisibleSkin(preview, size, region, skinnedLayer, reportGarment, mask, maxDepth);
+                    var optical = new AuthorFitVisibleSkin(preview, size, region, reportOpponent, reportGarment, mask, maxDepth);
                     var overlay = optical.Overlay();
                     compared.nearSkin = optical.Initial;
                     compared.originalRegion = original;
+                    compared.confirmedPixels = optical.ConfirmedPixels;
                     if (compareFoot && compared.bodyChanged > 0)
                     {
                         var exposed = new Color32[original.Length];
@@ -143,6 +143,7 @@ namespace AvatarWorkbench.Authoring
             string layer = body ? "身体" : reportOpponent.name;
             if (selectedRegion.width <= 0 || selectedRegion.height <= 0)
                 EditorGUILayout.LabelField("拖框圈出衣片上需要复核的位置。", EditorStyles.wordWrappedMiniLabel);
+            DrawFramedLayerScan();
             using (new EditorGUI.DisabledScope(selectedRegion.width <= 0 || selectedRegion.height <= 0))
                 if (GUILayout.Button("比较被" + layer + "挡住的衣片"))
                 {
@@ -162,7 +163,8 @@ namespace AvatarWorkbench.Authoring
                         $"{comparison.toesOutside} 个像素超出衣片轮廓。可换侧面与原版核对鞋头、鞋口及袜层。",
                         EditorStyles.wordWrappedMiniLabel);
                 if (!WornShapePreviewActive && mode == 0 && reportGrip == 0 && fitReport.builtMenuVerified && comparison.nearSkin > 0 &&
-                    localPatch == null && GUILayout.Button(body ? "试修框选露肤" : "试修框选的层间穿插"))
+                    reportOpponent is SkinnedMeshRenderer && localPatch == null &&
+                    GUILayout.Button(body ? "试修框选露肤" : "试修框选的层间穿插"))
                 {
                     try { BeginVisibleSkinPatch(); }
                     catch (Exception failure) { StopLocalPatch(failure.GetBaseException().Message); }
