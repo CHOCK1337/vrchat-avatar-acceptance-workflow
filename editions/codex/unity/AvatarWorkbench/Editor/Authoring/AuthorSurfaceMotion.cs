@@ -20,6 +20,9 @@ namespace AvatarWorkbench.Authoring
         {
             internal AuthorSurfaceIntersection.Result Result;
             internal JointChange[] Changes;
+            internal long WholeGarmentPairs;
+            internal AuthorSurfaceIntersection.Result WithinGarment;
+            internal long WithinGarmentPairs => WithinGarment?.CrossingPairs ?? 0;
             internal AuthorSurfaceIntersection.Result[] Shapes;
 
             internal AuthorSurfaceIntersection.Result At(int weightIndex) =>
@@ -38,18 +41,19 @@ namespace AvatarWorkbench.Authoring
         readonly Renderer originalA, originalB;
         readonly Transform originalChain;
         readonly int slotA, slotB;
+        readonly bool checkWholeGarment;
         readonly CancellationTokenSource cancellation = new CancellationTokenSource();
         Scene simulation;
         GameObject clone;
         WorkbenchPhysicsPreview physics;
         AuthorParentFollow heldPreviewParents;
         Renderer a, b;
-        Transform chain, group;
+        Transform chain, group, withinGarment;
         Transform[] target, simulated, parents;
         Vector3[] originalPositions, originalScales;
         Quaternion[] originalRotations, expectedRestRotations;
         bool[] originalActive;
-        Task<AuthorSurfaceIntersection.Result> pending;
+        Task<AuthorSurfaceIntersection.Result> pending, pendingWhole, pendingCloth;
         JointChange[] captured, replayed;
         int warmup, captureWeight;
         readonly int shapeIndex;
@@ -104,9 +108,11 @@ namespace AvatarWorkbench.Authoring
         internal int FirstCrossing { get; private set; } = -1;
 
         internal AuthorSurfaceMotion(GameObject root, Renderer first, int firstSlot, Renderer second, int secondSlot, Transform firstChain,
-            Transform accessoryRoot = null, int sampleShape = -1, AuthorShapeLinks shapeLinks = null, Action<GameObject> configure = null)
+            Transform accessoryRoot = null, int sampleShape = -1, AuthorShapeLinks shapeLinks = null, Action<GameObject> configure = null,
+            bool checkWholeGarment = false, Transform garmentDriver = null)
         {
             originalA = first; originalB = second; originalChain = firstChain; slotA = firstSlot; slotB = secondSlot;
+            this.checkWholeGarment = checkWholeGarment && firstChain && sampleShape < 0;
             try
             {
                 if (!root || !first || !second || !EditorSceneManager.IsPreviewScene(root.scene) || root.transform.parent)
@@ -197,6 +203,12 @@ namespace AvatarWorkbench.Authoring
                 }
                 chain = firstChain ? simulated[ids[firstChain]] : null;
                 group = accessoryRoot ? simulated[ids[accessoryRoot]] : null;
+                if (garmentDriver)
+                {
+                    var moving = simulated[ids[garmentDriver]];
+                    AuthorSurfaceIntersection.MotionBones(a, -1, a, -1, moving, out var selected, out var other);
+                    if (selected.Length > 0 && other.Length > 0) withinGarment = moving;
+                }
                 AuthorSurfaceIntersection.MotionBones(a, slotA, b, slotB, chain, out var left, out var right);
                 FirstEvidence = new MotionEvidence(clone.transform, left, a);
                 SecondEvidence = new MotionEvidence(clone.transform, right, b);
@@ -316,7 +328,8 @@ namespace AvatarWorkbench.Authoring
             if (disposed || Complete) return;
             if (pending != null)
             {
-                if (!pending.IsCompleted) return;
+                if (!pending.IsCompleted || (pendingWhole != null && !pendingWhole.IsCompleted) ||
+                    (pendingCloth != null && !pendingCloth.IsCompleted)) return;
                 int i = Frames.Count;
                 var result = pending.GetAwaiter().GetResult();
                 if (shapeResults != null)
@@ -329,8 +342,11 @@ namespace AvatarWorkbench.Authoring
                     }
                     result = shapeResults[OriginalWeightIndex];
                 }
-                Frames.Add(new Frame { Result = result, Changes = captured, Shapes = shapeResults });
-                pending = null; captured = null; shapeResults = null; captureWeight = 0;
+                long whole = pendingWhole == null ? result.CrossingPairs : pendingWhole.GetAwaiter().GetResult().CrossingPairs;
+                var cloth = pendingCloth?.GetAwaiter().GetResult();
+                Frames.Add(new Frame { Result = result, Changes = captured, Shapes = shapeResults,
+                    WholeGarmentPairs = whole, WithinGarment = cloth });
+                pending = pendingWhole = pendingCloth = null; captured = null; shapeResults = null; captureWeight = 0;
                 if (result.CrossingPairs > 0 && FirstCrossing < 0) FirstCrossing = i;
                 if (Worst < 0 || result.CrossingPairs > Frames[Worst].Result.CrossingPairs) Worst = i;
                 if (Complete) EndSimulation();
@@ -369,6 +385,10 @@ namespace AvatarWorkbench.Authoring
                 foreach (var follow in followers) follow.Simulated.SetBlendShapeWeight(follow.Index, follow.Values[captureWeight]);
                 // Unity captures both surfaces synchronously before the intersection runs on a worker.
                 pending = AuthorSurfaceIntersection.CheckMotionAsync(a, slotA, b, slotB, chain, cancellation.Token, group);
+                if (checkWholeGarment)
+                    pendingWhole = AuthorSurfaceIntersection.CheckMotionAsync(a, slotA, b, slotB, null, cancellation.Token);
+                if (withinGarment)
+                    pendingCloth = AuthorSurfaceIntersection.CheckMotionAsync(a, -1, a, -1, withinGarment, cancellation.Token);
             }
             finally
             {

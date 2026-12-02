@@ -170,6 +170,24 @@ namespace AvatarWorkbench.Authoring.Tests
         }
 
         [Test]
+        public void PalmCapsuleUsesTheMeasuredSkinContactAndRejectsAnotherBoneSegment()
+        {
+            var wrist = new Vector3(2f, 3f, 4f);
+            var span = Vector3.up * .06f;
+            var palm = new[] { wrist + new Vector3(-.03f, .035f, 0f), wrist + new Vector3(.012f, .04f, .01f) };
+            Assert.That(AuthorFitContactCollider.PalmRadius(palm, wrist, span), Is.EqualTo(.03f).Within(.00001f));
+            palm[1] = wrist + new Vector3(0f, .083f, 0f);
+            Assert.That(AuthorFitContactCollider.PalmRadius(palm, wrist, span), Is.Zero);
+        }
+
+        [Test]
+        public void WholeGarmentMustBePreservedEvenWhenASelectedChainImproves()
+        {
+            Assert.That(AuthorFitContactCollider.Improved(new long[] { 8, 3 }, new long[] { 0, 0 }, 2, 2), Is.True);
+            Assert.That(AuthorFitContactCollider.Preserves(new long[] { 15, 3 }, new long[] { 0, 4 }), Is.False);
+        }
+
+        [Test]
         public void ColliderRepairRequiresEveryFrameToBeNoWorseAndKeepsTheWeightedBonesMoving()
         {
             var before = new long[] { 0, 8, 4, 0 };

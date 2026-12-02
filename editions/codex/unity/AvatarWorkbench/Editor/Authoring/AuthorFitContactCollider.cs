@@ -20,6 +20,8 @@ namespace AvatarWorkbench.Authoring
             (HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm),
             (HumanBodyBones.LeftLowerArm, HumanBodyBones.LeftHand),
             (HumanBodyBones.RightLowerArm, HumanBodyBones.RightHand),
+            (HumanBodyBones.LeftHand, HumanBodyBones.LeftMiddleProximal),
+            (HumanBodyBones.RightHand, HumanBodyBones.RightMiddleProximal),
             (HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg),
             (HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg),
             (HumanBodyBones.LeftLowerLeg, HumanBodyBones.LeftFoot),
@@ -32,7 +34,8 @@ namespace AvatarWorkbench.Authoring
         readonly float radius, height;
         internal readonly string Description;
 
-        AuthorFitContactCollider(string chain, string drivenRoot, Transform anchor, Transform tip, Transform avatar, float worldRadius)
+        AuthorFitContactCollider(string chain, string drivenRoot, Transform anchor, Transform tip, Transform avatar,
+            float worldRadius, bool palm = false)
         {
             chainPath = chain;
             drivenRootPath = drivenRoot;
@@ -40,13 +43,14 @@ namespace AvatarWorkbench.Authoring
             Description = $"{drivenRoot.Split('/').Last()} → {anchor.name}，局部胶囊半径 {1000f * worldRadius:F1} mm";
             var segment = anchor.InverseTransformPoint(tip.position);
             radius = worldRadius / Mathf.Abs(anchor.lossyScale.x);
-            center = segment * .61f;
+            center = segment * (palm ? .5f : .61f);
             rotation = Quaternion.FromToRotation(Vector3.up, segment.normalized);
-            height = segment.magnitude * .58f + 2 * radius;
+            height = segment.magnitude * (palm ? .5f : .58f) + 2 * radius;
         }
 
         internal static AuthorFitContactCollider Propose(GameObject avatar, Transform outfit, SkinnedMeshRenderer cloth,
-            SkinnedMeshRenderer body, AuthorSurfaceIntersection.Result contact, Func<Transform, Transform> parentSource)
+            SkinnedMeshRenderer body, AuthorSurfaceIntersection.Result contact, IEnumerable<AuthorSurfaceIntersection.Result> frames,
+            Transform selection, Func<Transform, Transform> parentSource)
         {
             if (contact == null || contact.Samples.Count == 0 || !cloth.transform.IsChildOf(outfit) || body.transform.IsChildOf(outfit))
                 throw new InvalidOperationException("请用衣装与目标身体完成一次有交线的动骨复核。");
@@ -55,7 +59,10 @@ namespace AvatarWorkbench.Authoring
                 throw new InvalidOperationException("当前工程没有受支持的 SDK 动骨碰撞组件。");
             var mesh = cloth.sharedMesh;
             var triangles = Enumerable.Range(0, mesh.subMeshCount).Select(i => mesh.GetTriangles(i)).ToArray();
-            var vertices = contact.Samples.SelectMany(s => triangles[s.FirstSlot].Skip(s.FirstTriangle * 3).Take(3)).Distinct().ToArray();
+            // Use the full contact faces of the sweep. Drawn sample markers are capped.
+            var faces = frames.SelectMany(frame => frame.FirstContacts ??
+                frame.Samples.Select(s => (s.FirstSlot, s.FirstTriangle)).ToList()).Distinct();
+            var vertices = faces.SelectMany(face => triangles[face.Item1].Skip(face.Item2 * 3).Take(3)).Distinct().ToArray();
             var bones = cloth.bones;
             var spans = mesh.GetBonesPerVertex();
             var weights = mesh.GetAllBoneWeights();
@@ -69,7 +76,7 @@ namespace AvatarWorkbench.Authoring
                 using (var data = new SerializedObject(candidate))
                 {
                     var root = RootOf(candidate);
-                    if (!root.IsChildOf(outfit)) continue;
+                    if (!root.IsChildOf(outfit) || (selection && !root.IsChildOf(selection) && !selection.IsChildOf(root))) continue;
                     var ignores = data.FindProperty("ignoreTransforms");
                     if (ignores == null || !ignores.isArray) continue;
                     var excluded = new HashSet<Transform>();
@@ -100,7 +107,7 @@ namespace AvatarWorkbench.Authoring
                 }
             }
             if (drivers.Count != 1)
-                throw new InvalidOperationException("交线无法唯一定位到一条衣装动骨。可从交线定位物件并手动复核。");
+                throw new InvalidOperationException("各帧交面无法唯一定位到一条衣装动骨。可选中一条骨链重新取样，或在原预览手动复核。");
             var driver = drivers[0];
             var animator = avatar.GetComponent<Animator>();
             if (!animator || !animator.isHuman) throw new InvalidOperationException("目标没有可定位的四肢人形骨。");
@@ -122,8 +129,24 @@ namespace AvatarWorkbench.Authoring
             }
             if (!mount) throw new InvalidOperationException("衣装动骨没有可唯一核对的四肢挂点。请在预览定位该链。");
 
-            var scale = mount.lossyScale;
-            if (!(scale.x > 0) || Mathf.Abs(scale.x - scale.y) > .005f * scale.x || Mathf.Abs(scale.x - scale.z) > .005f * scale.x)
+            var chainPath = AnimationUtility.CalculateTransformPath(driver.component.transform, avatar.transform);
+            var rootPath = AnimationUtility.CalculateTransformPath(driver.root, avatar.transform);
+            var points = contact.Samples.Select(s => s.WorldPoint).ToArray();
+            var leftHand = animator.GetBoneTransform(HumanBodyBones.LeftHand);
+            var rightHand = animator.GetBoneTransform(HumanBodyBones.RightHand);
+            var hand = mount == leftHand || mount == rightHand ? mount : endpoint == leftHand || endpoint == rightHand ? endpoint : null;
+            if (hand)
+            {
+                var finger = animator.GetBoneTransform(hand == leftHand ? HumanBodyBones.LeftMiddleProximal : HumanBodyBones.RightMiddleProximal);
+                if (finger && finger.IsChildOf(hand) && UniformScale(hand))
+                {
+                    float palmRadius = PalmRadius(points, hand.position, finger.position - hand.position);
+                    if (palmRadius > 0f)
+                        return new AuthorFitContactCollider(chainPath, rootPath, hand, finger, avatar.transform, palmRadius, palm: true);
+                }
+                if (hand == mount) throw new InvalidOperationException("交线和手掌骨段无法匹配，请在预览手动复核该挂点。");
+            }
+            if (!UniformScale(mount))
                 throw new InvalidOperationException("目标关节的缩放会改变胶囊形状。请在 Inspector 调整碰撞体。");
             var length = Vector3.Distance(mount.position, endpoint.position);
             if (!(length > 1e-4f)) throw new InvalidOperationException("四肢骨段长度不足，无法量取碰撞体。");
@@ -159,9 +182,32 @@ namespace AvatarWorkbench.Authoring
             if (!(radius > 0) || !contact.Samples.All(NearSegment))
                 throw new InvalidOperationException("交线超出当前四肢挂点的覆盖范围，请手动复核碰撞位置。");
 
-            var chainPath = AnimationUtility.CalculateTransformPath(driver.component.transform, avatar.transform);
-            var rootPath = AnimationUtility.CalculateTransformPath(driver.root, avatar.transform);
             return new AuthorFitContactCollider(chainPath, rootPath, mount, endpoint, avatar.transform, radius);
+        }
+
+        static bool UniformScale(Transform bone)
+        {
+            var scale = bone.lossyScale;
+            return scale.x > 0 && Mathf.Abs(scale.x - scale.y) <= .005f * scale.x &&
+                Mathf.Abs(scale.x - scale.z) <= .005f * scale.x;
+        }
+
+        internal static float PalmRadius(Vector3[] skinContacts, Vector3 wrist, Vector3 palm)
+        {
+            float length = palm.magnitude;
+            if (!(length > 1e-4f) || skinContacts.Length == 0) return 0f;
+            var axis = palm / length;
+            float radius = 0f;
+            foreach (var hit in skinContacts)
+            {
+                var offset = hit - wrist;
+                float along = Vector3.Dot(offset, axis) / length;
+                float across = Vector3.ProjectOnPlane(offset, axis).magnitude;
+                if (!(along >= .15f && along <= 1.05f && across <= .6f * length)) return 0f;
+                radius = Mathf.Max(radius, across);
+            }
+            // Limit the isotropic capsule to the scale of the palm. Recheck the actual shape in the solver.
+            return Mathf.Clamp(radius, .2f * length, .55f * length);
         }
 
         static Transform RootOf(Component component)
@@ -181,6 +227,8 @@ namespace AvatarWorkbench.Authoring
                 throw new InvalidOperationException("构建前后无法唯一对应 " + path + "，请直接打开候选手动处理。");
             return hits[0];
         }
+
+        internal Transform Driver(GameObject preview) => At(preview.transform, drivenRootPath);
 
         internal void Apply(GameObject clone)
         {
@@ -229,7 +277,10 @@ namespace AvatarWorkbench.Authoring
 
         internal static bool Improved(long[] before, long[] after, int movingBefore, int movingAfter) =>
             before.Length == after.Length && movingBefore > 0 && movingAfter >= movingBefore &&
-            !after.Where((n, i) => n > before[i]).Any() && after.Sum() < before.Sum();
+            Preserves(before, after) && after.Sum() < before.Sum();
+
+        internal static bool Preserves(long[] before, long[] after) =>
+            before.Length == after.Length && !after.Where((n, i) => n > before[i]).Any();
 
         internal GameObject SaveVariant(GameObject source, AuthorGarmentFitBuild.FitReport basis, string summary) =>
             AuthorFitVariant.Save(source, basis, "ColliderTrial", Apply,
