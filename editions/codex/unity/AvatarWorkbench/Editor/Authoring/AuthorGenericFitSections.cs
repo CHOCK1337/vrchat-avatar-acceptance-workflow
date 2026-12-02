@@ -223,10 +223,12 @@ namespace AvatarWorkbench.Authoring
             return true;
         }
 
-        private static bool FollowsLimbCenter(HumanBodyBones role)
+        private static bool FollowsMeasuredCenter(HumanBodyBones role)
         {
             switch (role)
             {
+                case HumanBodyBones.Chest:
+                case HumanBodyBones.UpperChest:
                 case HumanBodyBones.LeftUpperArm:
                 case HumanBodyBones.LeftLowerArm:
                 case HumanBodyBones.RightUpperArm:
@@ -273,13 +275,13 @@ namespace AvatarWorkbench.Authoring
                 }
                 segment.Width = measured.x;
                 segment.Depth = measured.y;
-                if (FollowsLimbCenter(role) &&
+                if (FollowsMeasuredCenter(role) &&
                     TrySectionCenterLine(left, right, measured, out segment.CenterStart, out segment.CenterRise))
                     centered++;
                 used++;
             }
             if (centered > 0)
-                warnings.Add($"已依据 {centered} 个四肢骨段的对应截面中心调整衣片位置。");
+                warnings.Add($"已依据 {centered} 个骨段的对应截面中心调整衣片位置（支持上胸和四肢）。");
             return used;
         }
     }

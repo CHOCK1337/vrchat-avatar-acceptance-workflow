@@ -81,6 +81,44 @@ namespace AvatarWorkbench.Authoring.Tests
             Assert.Throws<AuthorGenericFit.ReviewException>(() => plan.Fit(other));
         }
 
+        [Test]
+        public void DeclaredMergeKeepsTheDuplicateHipInAnIndependentPhysBoneChain()
+        {
+            var mergeType = AuthorBridge.MergeType;
+            var physType = AuthorBridge.Find("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone");
+            if (mergeType == null || physType == null) Assert.Ignore("本用例需要 Modular Avatar 和 VRC SDK。");
+            var source = AvatarRig("source", .25f, .25f);
+            var target = AvatarRig("target", .27f, .25f);
+            var outfit = Child(target.transform, "outfit", Vector3.zero);
+            var armature = Child(outfit, "merge root", Vector3.zero);
+            using (var config = new UnityEditor.SerializedObject(armature.gameObject.AddComponent(mergeType)))
+            {
+                config.FindProperty("mergeTarget.referencePath").stringValue = "$$$AVATAR_ROOT$$$";
+                config.ApplyModifiedPropertiesWithoutUndo();
+            }
+            var hips = Proxy(source, target, armature, HumanBodyBones.Hips);
+            var upperLeg = Proxy(source, target, hips, HumanBodyBones.LeftUpperLeg);
+            var strapFrame = Child(upperLeg, "leg ribbon armature", new Vector3(0, -.02f, .04f));
+            var accessoryHip = Child(strapFrame, hips.name, Vector3.zero);
+            var ribbon = Child(accessoryHip, "ribbon", Vector3.down * .02f);
+            var tail = Child(ribbon, "tip", Vector3.down * .1f);
+            var physics = ribbon.gameObject.AddComponent(physType);
+            var cloth = Skin(outfit, new[] { upperLeg }, new[] { Vector3.zero, Vector3.up, Vector3.forward },
+                new[] { One(0), One(0), One(0) });
+
+            var plan = AuthorGenericFit.Prepare(source, target, outfit);
+            var fit = plan.Fit(cloth);
+            Own(fit.Mesh);
+            plan.BindExtras();
+            fit.Bind(cloth);
+
+            Assert.That(cloth.bones[0], Is.SameAs(target.GetBoneTransform(HumanBodyBones.LeftUpperLeg)));
+            Assert.That(upperLeg.GetComponent<ParentConstraint>().GetSource(0).sourceTransform, Is.SameAs(cloth.bones[0]));
+            Assert.That(physics.transform.parent, Is.SameAs(accessoryHip));
+            Assert.That(tail.parent, Is.SameAs(ribbon));
+            Assert.That(accessoryHip.GetComponent<ParentConstraint>(), Is.Null);
+        }
+
         [TearDown]
         public void Release()
         {
@@ -213,27 +251,35 @@ namespace AvatarWorkbench.Authoring.Tests
 
         [Test]
         public void FittedSleeveFollowsTheMeasuredBodyCenterAlongTheBone()
+            => FittedPieceFollowsTheMeasuredBodyCenter(HumanBodyBones.LeftUpperArm,
+                p => new Vector3(-p.y * .25f, p.x, p.z));
+
+        [Test]
+        public void FittedUpperBodiceFollowsTheMeasuredChestCenterAlongTheBone()
+            => FittedPieceFollowsTheMeasuredBodyCenter(HumanBodyBones.Chest,
+                p => new Vector3(p.x, p.y * .18f, p.z));
+
+        private void FittedPieceFollowsTheMeasuredBodyCenter(HumanBodyBones role, System.Func<Vector3, Vector3> fromSection)
         {
             var source = AvatarRig("source", .25f, .25f);
             var target = AvatarRig("target", .25f, .25f);
-            const HumanBodyBones role = HumanBodyBones.LeftUpperArm;
             float Offset(float level) => .008f + .028f * level;
             Vector3 At(Animator rig, Vector3 section)
-                => rig.GetBoneTransform(role).position + new Vector3(-section.y * .25f, section.x, section.z);
+                => rig.GetBoneTransform(role).position + fromSection(section);
 
             SkinnedMeshRenderer Body(Animator rig, bool shifted)
             {
-                var arm = rig.GetBoneTransform(role);
+                var bone = rig.GetBoneTransform(role);
                 var part = Child(rig.transform, "body", Vector3.zero).gameObject.AddComponent<SkinnedMeshRenderer>();
                 var tube = Tube(new[] { 0f, .2f, .5f, .8f, 1f }, .12f, .14f);
                 var mesh = Own(new Mesh());
                 mesh.vertices = tube.points.Select(p => part.transform.InverseTransformPoint(
                     At(rig, p + (shifted ? Vector3.forward * Offset(p.y) : Vector3.zero)))).ToArray();
                 mesh.triangles = tube.triangles;
-                mesh.bindposes = new[] { arm.worldToLocalMatrix * part.transform.localToWorldMatrix };
+                mesh.bindposes = new[] { bone.worldToLocalMatrix * part.transform.localToWorldMatrix };
                 mesh.boneWeights = tube.points.Select(_ => One(0)).ToArray();
-                part.bones = new[] { arm };
-                part.rootBone = arm;
+                part.bones = new[] { bone };
+                part.rootBone = bone;
                 part.sharedMesh = mesh;
                 return part;
             }
@@ -243,23 +289,23 @@ namespace AvatarWorkbench.Authoring.Tests
             var outfit = Child(target.transform, "outfit", Vector3.zero);
             var proxy = Proxy(source, target, outfit, role);
             var section = new[] { new Vector3(.01f, .25f, .063f), new Vector3(.01f, .75f, .063f), new Vector3(-.01f, .50f, .070f) };
-            var sleeve = Skin(outfit, new[] { proxy }, new Vector3[3], new[] { One(0), One(0), One(0) });
-            sleeve.sharedMesh.vertices = section.Select(p => sleeve.transform.InverseTransformPoint(At(source, p))).ToArray();
-            var morph = Vector3.up * .003f;
-            sleeve.sharedMesh.AddBlendShapeFrame("sleeve clearance", 100f, new[] { morph, morph, morph }, null, null);
+            var piece = Skin(outfit, new[] { proxy }, new Vector3[3], new[] { One(0), One(0), One(0) });
+            piece.sharedMesh.vertices = section.Select(p => piece.transform.InverseTransformPoint(At(source, p))).ToArray();
+            var morph = fromSection(new Vector3(.003f, .02f, 0));
+            piece.sharedMesh.AddBlendShapeFrame("fit clearance", 100f, new[] { morph, morph, morph }, null, null);
             var plan = AuthorGenericFit.Prepare(source, target, outfit, sourceBody, targetBody);
-            var result = plan.Fit(sleeve);
+            var result = plan.Fit(piece);
             Own(result.Mesh);
             plan.BindExtras();
-            result.Bind(sleeve);
+            result.Bind(piece);
 
             for (int i = 0; i < section.Length; i++)
-                Near(sleeve.transform.TransformPoint(sleeve.sharedMesh.vertices[i]),
+                Near(piece.transform.TransformPoint(piece.sharedMesh.vertices[i]),
                     At(target, section[i]) + Vector3.forward * Offset(section[i].y));
             var deltas = new Vector3[section.Length];
             result.Mesh.GetBlendShapeFrameVertices(0, 0, deltas, null, null);
-            foreach (var delta in deltas) Near(delta, morph);
-            Assert.That(sleeve.bones[0], Is.SameAs(target.GetBoneTransform(role)));
+            foreach (var delta in deltas) Near(delta, morph + Vector3.forward * (Offset(.02f) - Offset(0f)));
+            Assert.That(piece.bones[0], Is.SameAs(target.GetBoneTransform(role)));
         }
 
         [Test]

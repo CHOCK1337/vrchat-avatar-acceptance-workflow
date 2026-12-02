@@ -259,19 +259,19 @@
     "Editor/Authoring/AuthorGarmentFitBuild.cs.meta": "044535ee6a221a9ad5399ca2ece37c0eba9f94137565f7764479c1e78b3a2aba",
     "Editor/Authoring/AuthorGarmentFitWindow.cs": "f7247b596eba9c553da322b37c9fe0dba81e5241b6730176c4e15f37cd2d3806",
     "Editor/Authoring/AuthorGarmentFitWindow.cs.meta": "b3cc636e657bb7009a6959ffe8df8b40f4a85f2faa1df08c315b33bbf0bca412",
-    "Editor/Authoring/AuthorGenericFit.cs": "b979e8e61bbad07b7f7ac94c3758648f9f27d47a35e6a4e8712b09102a5c3454",
+    "Editor/Authoring/AuthorGenericFit.cs": "b7ed9554d079567978a2dc3af5936d167ad6477079e3dd77d0f839e0cac1489e",
     "Editor/Authoring/AuthorGenericFit.cs.meta": "f6a1e580345e82684b9861a02acb07e19be13ad3809ec184432a01218ff2bbe2",
     "Editor/Authoring/AuthorGenericFitDynamics.cs": "659e899df36021ac2fbfee9cb8216085c31c036b8e628cf2c2e2addfbb5aeb32",
     "Editor/Authoring/AuthorGenericFitDynamics.cs.meta": "ac639351530ab3b8099a5bbeb3a89cfbd73cc9742d792cd4098430059e5047f0",
     "Editor/Authoring/AuthorGenericFitGeometry.cs": "9f3b046c6cf3e2b32ad1ceda4896502feb5cf2aef6cc651459e915f385823ce6",
     "Editor/Authoring/AuthorGenericFitGeometry.cs.meta": "add5d211622af864e9a1d8b3d027b6b45fee5136d9b8f98fb175c566c24470ea",
-    "Editor/Authoring/AuthorGenericFitSections.cs": "19d53c940bae6fb9e1e75de843f2125059669d3d0abeec5f4723f6b2301ca866",
+    "Editor/Authoring/AuthorGenericFitSections.cs": "9d31b9338f8630989e170f38ee4392b85d7263b30180927bc433e444cbdc7ba9",
     "Editor/Authoring/AuthorGenericFitSections.cs.meta": "ecb8bb294da85185b9a5985a3c6eb8d1a6fadc1e811d9c500a554f36895f5699",
     "Editor/Authoring/AuthorGenericFitSegments.cs": "677e5cd1cda56a6bfd4a53538ec540c31160c1c32acc07075a1b7d2c310f30cd",
     "Editor/Authoring/AuthorGenericFitSegments.cs.meta": "3f04319f690201150a6ff6c2ee4dd5c66351aef08bcf7419d2fdb9f09ed3f32a",
     "Tests/Editor/AuthorFitClearanceTests.cs": "985a0e8e98182a1aca135f76e933084b10103912931093ca921559ef55cab3a5",
     "Tests/Editor/AuthorFitClearanceTests.cs.meta": "cbe1ecb689fa5a6238ce70fe1b05925087da7ad2e68c9ab5c2fcd1b809f1836a",
-    "Tests/Editor/AuthorGenericFitTests.cs": "686bef58071a21561df278066a267e85ae06a4f1eccc3fe11ee85ef7c3070fd0",
+    "Tests/Editor/AuthorGenericFitTests.cs": "ed3cd80c1483c649917d7bb6e7e23470084952134e35d73edb13e81d63763508",
     "Tests/Editor/AuthorGenericFitTests.cs.meta": "ae545a666c4f2f9a5a50096b944fadb5a69e76c2025d9be8d505f175ea4bba0a",
     "Editor/Authoring/AuthorToeCoverageGeometry.Cavity.cs": "742d86aa86eda53514eb0e5e693ed381712e5db879e4e7ebd1c48e68454629c1",
     "Editor/Authoring/AuthorToeCoverageGeometry.Cavity.cs.meta": "68388d77f1d7733b0626371c7bfb21ef47208e69d1314431e4ce6347d050303b",
@@ -1161,7 +1161,8 @@
       "9f3e52c3a5169227512a7ace41407cbfabb1c0b3d0b1cdb4b0a1767e15f5aa61",
       "199d9b4edb3f939564bae410d5221d1c198eab49786ca21a8d278ce132671dd0",
       "8f1f00d354c7187cc08c29ccb0dc589bd572a4876144cf7075cf4a3b9371d6b2",
-      "95437907cac662da7a7c2fbc2a84477227921587d3ffc5c4238ecf3b72f1062d"
+      "95437907cac662da7a7c2fbc2a84477227921587d3ffc5c4238ecf3b72f1062d",
+      "b979e8e61bbad07b7f7ac94c3758648f9f27d47a35e6a4e8712b09102a5c3454"
     ],
     "Editor/Authoring/AuthorGenericFitDynamics.cs": [
       "e60efd5d3aa980268eb74d6af69d04677b0c3aca4a2bbe951abc8a08ba79787a",
@@ -1222,7 +1223,8 @@
       "134cc27e75afdfa6b578851a9fa83fdc12ea569fe8f7143b1714655a8db82a4d",
       "6e4217b499ba32f89daafa8fc454b865f33a49e5969e83f175465151d3da963f",
       "962775ab83afddd825671e0edccfd7388b3a5cdc79b67dc3b52be27d7d3e01ae",
-      "becf85c2b687f235e59b247187017c8f24e77577026e99c225ba644316bbd8fc"
+      "becf85c2b687f235e59b247187017c8f24e77577026e99c225ba644316bbd8fc",
+      "686bef58071a21561df278066a267e85ae06a4f1eccc3fe11ee85ef7c3070fd0"
     ],
     "Editor/Authoring/AuthorParentFollow.cs": [
       "dfc2356b865f0c0107fc24259e02ad9d6d57c06d3af7fbb4827273cdaae458ac",
@@ -1396,7 +1398,8 @@
       "c5e54165c676f2cd9a0b4b06a13c84e3f0ac3ad79aa42a551cb92b2f2c6afef8"
     ],
     "Editor/Authoring/AuthorGenericFitSections.cs": [
-      "07e487bcff15f45ae103ecf901ec569ce68fb9533c55da84703133431d842917"
+      "07e487bcff15f45ae103ecf901ec569ce68fb9533c55da84703133431d842917",
+      "19d53c940bae6fb9e1e75de843f2125059669d3d0abeec5f4723f6b2301ca866"
     ],
     "Editor/Authoring/AuthorGenericFitSegments.cs": [
       "636aa46d0c688790050c93c53f46dfe3f675ab5f1fffaaca3a22f3c76404ea9d"

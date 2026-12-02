@@ -79,6 +79,7 @@ namespace AvatarWorkbench.Authoring
             private readonly Dictionary<Transform, Binding> bindings = new Dictionary<Transform, Binding>();
             private readonly Dictionary<Transform, HumanBodyBones> garmentRoles = new Dictionary<Transform, HumanBodyBones>();
             private readonly Dictionary<Transform, Transform> mergeSourceBones = new Dictionary<Transform, Transform>();
+            private readonly HashSet<Transform> localMergeBones = new HashSet<Transform>();
             private readonly HashSet<HumanBodyBones> independentRoles = new HashSet<HumanBodyBones>();
             private readonly HashSet<SkinnedMeshRenderer> fittedParts = new HashSet<SkinnedMeshRenderer>();
             private bool bound;
@@ -215,7 +216,8 @@ namespace AvatarWorkbench.Authoring
             {
                 if (!garmentRoles.TryGetValue(node,out var role))
                 {
-                    if (!mergeSourceBones.TryGetValue(node, out var match)) return Source.Match(node, Garment, Source);
+                    if (!mergeSourceBones.TryGetValue(node, out var match))
+                        return localMergeBones.Contains(node) ? null : Source.Match(node, Garment, Source);
                     if (match) return match;
                     throw new ReviewException($"衣装骨 {node.name} 在 MA 指定的合并分支中有同名候选，请明确层级。");
                 }
@@ -236,7 +238,6 @@ namespace AvatarWorkbench.Authoring
                     var data = new UnityEditor.SerializedObject(merge);
                     var prefix = data.FindProperty("prefix")?.stringValue ?? "";
                     var suffix = data.FindProperty("suffix")?.stringValue ?? "";
-                    if (prefix.Length + suffix.Length == 0) continue;
                     var path = data.FindProperty("mergeTarget.referencePath")?.stringValue;
                     if (string.IsNullOrEmpty(path)) continue;
                     Transform sourceRoot;
@@ -250,20 +251,32 @@ namespace AvatarWorkbench.Authoring
                     MatchChildren(merge.transform, sourceRoot, prefix, suffix);
                 }
                 int matched = mergeSourceBones.Count(entry => entry.Value);
-                if (matched > 0) Warnings.Add($"按衣装声明的 MA 前后缀和源骨层级确认了 {matched} 根合并骨。");
+                if (matched > 0) Warnings.Add($"按衣装声明的 MA 合并目标和源骨层级确认了 {matched} 根合并骨。");
+
+                void KeepLocal(Transform node)
+                {
+                    if (roots.Contains(node)) return;
+                    localMergeBones.Add(node);
+                    foreach (Transform child in node) KeepLocal(child);
+                }
 
                 void MatchChildren(Transform authored, Transform source, string prefix, string suffix)
                 {
-                    var byName = authored.Cast<Transform>().Where(child => !roots.Contains(child) &&
-                        child.name.Length > prefix.Length + suffix.Length &&
-                        child.name.StartsWith(prefix, StringComparison.Ordinal) &&
-                        child.name.EndsWith(suffix, StringComparison.Ordinal))
-                        .GroupBy(child => child.name.Substring(prefix.Length, child.name.Length - prefix.Length - suffix.Length),
-                            StringComparer.Ordinal);
+                    string MergedName(Transform child) => child.name.Length > prefix.Length + suffix.Length &&
+                        child.name.StartsWith(prefix, StringComparison.Ordinal) && child.name.EndsWith(suffix, StringComparison.Ordinal)
+                        ? child.name.Substring(prefix.Length, child.name.Length - prefix.Length - suffix.Length) : null;
+                    var byName = authored.Cast<Transform>().Where(child => !roots.Contains(child))
+                        .GroupBy(MergedName, StringComparer.Ordinal);
                     foreach (var group in byName)
                     {
                         var matches = source.Cast<Transform>().Where(child => child.name == group.Key).ToArray();
-                        if (matches.Length == 0) continue;
+                        if (matches.Length == 0)
+                        {
+                            // An accessory branch below a confirmed merge joint owns its descendants.
+                            if (Source.ContainsBone(source))
+                                foreach (var child in group) KeepLocal(child);
+                            continue;
+                        }
                         if (matches.Length != 1 || group.Count() != 1)
                         {
                             foreach (var child in group) mergeSourceBones[child] = null;
@@ -280,7 +293,7 @@ namespace AvatarWorkbench.Authoring
             internal Transform ResolveRoot(Transform rootBone)
             {
                 if (!rootBone || rootBone == Garment) return Target.Transform;
-                if (rootBone.IsChildOf(Garment) && !SourceBone(rootBone) &&
+                if (rootBone.IsChildOf(Garment) && !localMergeBones.Contains(rootBone) && !SourceBone(rootBone) &&
                     Source.Human.Values.Any(b => IsAncestorName(rootBone, b))) return Target.Transform;
                 try { return Resolve(rootBone).Bone; }
                 catch (ReviewException) when (rootBone.IsChildOf(Garment) &&
