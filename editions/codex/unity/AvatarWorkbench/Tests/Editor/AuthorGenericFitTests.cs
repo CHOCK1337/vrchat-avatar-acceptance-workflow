@@ -5,6 +5,7 @@ using UnityEditor;
 using UnityEditor.Animations;
 using UnityEngine;
 using UnityEngine.Animations;
+using UnityEngine.Playables;
 using Object = UnityEngine.Object;
 
 namespace AvatarWorkbench.Authoring.Tests
@@ -12,6 +13,40 @@ namespace AvatarWorkbench.Authoring.Tests
     public sealed class AuthorGenericFitTests
     {
         private readonly List<Object> owned = new List<Object>();
+
+        [Test]
+        public void FxEffectClipsKeepTheHumanoidAtItsAuthoredPose()
+        {
+            var animator = AvatarRig("FX Preview", .26f, .31f, true);
+            animator.applyRootMotion = true;
+            animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+            var hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            var foot = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
+            var initialHips = hips.position;
+            var initialFoot = foot.position;
+            var clasp = Child(animator.transform, "Clasp", Vector3.zero);
+            var clip = Own(new AnimationClip());
+            clip.SetCurve("Clasp", typeof(Transform), "m_LocalPosition.y", AnimationCurve.Constant(0, 1, .12f));
+            var machine = Own(new AnimatorStateMachine());
+            var state = Own(machine.AddState("Open clasp"));
+            state.motion = clip;
+            machine.defaultState = state;
+            var fx = Own(new AnimatorController());
+            fx.AddLayer(new AnimatorControllerLayer { name = "FX", stateMachine = machine, defaultWeight = 1 });
+
+            var graph = PlayableGraph.Create("FX preview regression");
+            try
+            {
+                graph.SetTimeUpdateMode(DirectorUpdateMode.Manual);
+                AuthorFootwearReview.ConnectFxOutput(graph, animator, fx, null, owned);
+                graph.Play();
+                for (int frame = 0; frame < 45; frame++) graph.Evaluate(1f / 30f);
+                Assert.That(clasp.localPosition.y, Is.EqualTo(.12f).Within(.0001f));
+                Assert.That(Vector3.Distance(hips.position, initialHips), Is.LessThan(.0001f));
+                Assert.That(Vector3.Distance(foot.position, initialFoot), Is.LessThan(.0001f));
+            }
+            finally { graph.Destroy(); }
+        }
 
         [Test]
         public void IndependentFxArmsGetSeparateNeutralClipsWithTheirOwnAuthoredWeights()
