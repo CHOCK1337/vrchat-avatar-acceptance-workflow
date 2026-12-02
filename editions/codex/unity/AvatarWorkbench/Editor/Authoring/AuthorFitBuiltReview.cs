@@ -38,6 +38,46 @@ namespace AvatarWorkbench.Authoring
             parents.Apply();
         }
 
+        internal static void RecordOriginalLayerContacts(AuthorGarmentFitBuild.FitReport report, Transform root,
+            IReadOnlyDictionary<AuthorGarmentFitBuild.PartReport, SkinnedMeshRenderer> pieces, Renderer[] layers,
+            Action<int> pose, Action checkpoint)
+        {
+            if (pieces.Count == 0 || layers.Length == 0) return;
+            var rows = pieces.Keys.ToArray();
+            var garments = rows.Select(row => pieces[row]).ToArray();
+            var evidence = new List<long[,]>(PoseNames.Length);
+            try
+            {
+                for (int mode = 0; mode < PoseNames.Length; mode++)
+                {
+                    pose(mode);
+                    evidence.Add(AuthorSurfaceIntersection.MeasureLayerPairs(garments, layers, root.position, checkpoint));
+                }
+            }
+            finally { pose(0); }
+
+            var paths = layers.Select(layer => UnityEditor.AnimationUtility.CalculateTransformPath(layer.transform, root)).ToArray();
+            for (int piece = 0; piece < rows.Length; piece++)
+            {
+                var contacts = new List<AuthorGarmentFitBuild.OriginalLayerContact>();
+                for (int layer = 0; layer < layers.Length; layer++)
+                {
+                    var crossings = evidence.Select(counts => counts[piece, layer]).ToArray();
+                    if (!crossings.Any(count => count > 0)) continue;
+                    var mesh = AuthorSurfaceIntersection.MeshOf(layers[layer]);
+                    contacts.Add(new AuthorGarmentFitBuild.OriginalLayerContact {
+                        path = paths[layer], crossings = crossings,
+                        meshId = UnityEditor.EditorUtility.IsPersistent(mesh) ? AuthorAssets.ObjectId(mesh) : ""
+                    });
+                }
+                rows[piece].originalLayerContacts = contacts.OrderByDescending(contact => contact.crossings.Max())
+                    .ThenBy(contact => contact.path, StringComparer.Ordinal).ToArray();
+                if (contacts.Count == 0) continue;
+                rows[piece].needsReview = true;
+                report.status = "NeedsReview";
+            }
+        }
+
         static Transform BoundsBasis(SkinnedMeshRenderer skin) => skin.rootBone ? skin.rootBone : skin.transform;
 
         internal static bool SameBoundsBasis(SkinnedMeshRenderer authored, Transform authoredRoot,
@@ -164,6 +204,7 @@ namespace AvatarWorkbench.Authoring
                 : AuthorFitLayerClearance.VisibleLayers(ownedParts);
             var authoredLayers = AuthorFitLayerClearance.VisibleLayers(outfit.transform);
             var editable = new Dictionary<string, (AuthorGarmentFitBuild.PartReport row, SkinnedMeshRenderer raw, SkinnedMeshRenderer part)>();
+            var reviewed = new Dictionary<AuthorGarmentFitBuild.PartReport, SkinnedMeshRenderer>();
             foreach (var row in report.parts)
             {
                 var raw = AuthorGarmentFitReportReview.At(outfit.transform, row.path);
@@ -175,6 +216,7 @@ namespace AvatarWorkbench.Authoring
                     continue;
                 }
                 row.builtBefore = row.builtAfter = Counts(part);
+                reviewed.Add(row, part);
                 var layers = clothingLayers.Where(r => r != part).ToArray();
                 bool poseReliable = !bodyNeedsReview && !parents.HasUnsampledParentFor(part) && !authoredParents.HasUnsampledParentFor(raw);
                 if (!poseReliable)
@@ -379,6 +421,10 @@ namespace AvatarWorkbench.Authoring
                     }
                 }
             }
+            var originalLayers = AuthorFitLayerClearance.VisibleLayers(VisibleOriginalLayers(
+                copy.GetComponentsInChildren<Renderer>(true), builtOutfit, builtBody, ownedParts));
+            AuthorFitBuiltReview.RecordOriginalLayerContacts(report, copy.transform, reviewed, originalLayers, Pose,
+                () => progress?.Invoke("复核同穿的本体原有部件", .952f));
             foreach (var row in report.parts.Where(row => row.builtAfter != null))
             {
                 if (row.builtAfter.Any(n => n != 0)) { row.needsReview = true; report.status = "NeedsReview"; }

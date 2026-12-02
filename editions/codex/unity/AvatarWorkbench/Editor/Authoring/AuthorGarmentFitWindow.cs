@@ -130,6 +130,22 @@ namespace AvatarWorkbench.Authoring
             return AuthorFootwearReview.OpenFitReport(saved, report, report.parts[partIndex], pose);
         }
 
+        internal AuthorFootwearReview OpenReportOriginalLayer(int partIndex, int layerIndex)
+        {
+            LoadReport();
+            if (report == null || partIndex < 0 || partIndex >= report.parts.Count)
+                throw new InvalidOperationException(reportMessage ?? "该候选缺少对应衣片记录。");
+            var part = report.parts[partIndex];
+            var contacts = part.originalLayerContacts;
+            if (contacts == null || layerIndex < 0 || layerIndex >= contacts.Length)
+                throw new InvalidOperationException("没有这一条原有部件的记录，可打开当前穿搭重新检查。");
+            var contact = contacts[layerIndex];
+            if (contact?.crossings?.Length != AuthorFitBuiltReview.PoseNames.Length)
+                throw new InvalidOperationException("原有部件的姿势记录不完整，可打开当前穿搭重新检查。");
+            int pose = Array.IndexOf(contact.crossings, contact.crossings.Max());
+            return AuthorFootwearReview.OpenFitReportWithLayer(saved, report, part, pose, contact);
+        }
+
         void ShowReport()
         {
             bool ready = report.status == "Preview";
@@ -142,6 +158,9 @@ namespace AvatarWorkbench.Authoring
             if (GUILayout.Button("调整闭合鞋头")) AuthorToeCoverageVariantWindow.Open(saved);
             if (!string.IsNullOrWhiteSpace(report.menuLabel)) EditorGUILayout.LabelField("整衣开关",
                 report.menuLabel + (report.builtMenuVerified ? "（构建后已验证）" : "（待验证）"));
+            int touchingOriginals = report.parts.Count(part => part.originalLayerContacts?.Length > 0);
+            if (touchingOriginals > 0)
+                EditorGUILayout.HelpBox($"{touchingOriginals} 个衣片与当前穿搭中的原有部件有交线。展开逐衣片结果可定位具体部件。", MessageType.Warning);
             if (!string.IsNullOrEmpty(reportMessage)) EditorGUILayout.HelpBox(reportMessage, MessageType.Warning);
             details = EditorGUILayout.Foldout(details, "查看逐衣片结果和装配说明", true);
             if (!details) return;
@@ -166,6 +185,24 @@ namespace AvatarWorkbench.Authoring
                             $"{worstFinger.Check.shape} · {worstFinger.Finger.after} 对。", EditorStyles.wordWrappedLabel);
                 }
                 if (!AuthorGarmentFitReportReview.CanOpen(report, part)) continue;
+                var contacts = part.originalLayerContacts;
+                if (contacts != null)
+                    for (int layer = 0; layer < contacts.Length; layer++)
+                    {
+                        var contact = contacts[layer];
+                        if (contact?.crossings?.Length != AuthorFitBuiltReview.PoseNames.Length) continue;
+                        long most = contact.crossings.Max();
+                        string pose = AuthorFitBuiltReview.PoseNames[Array.IndexOf(contact.crossings, most)];
+                        EditorGUILayout.LabelField($"与 {contact.path} 有交线 · {pose} 最多 {most} 对", EditorStyles.wordWrappedMiniLabel);
+                        if (string.IsNullOrEmpty(contact.meshId))
+                            EditorGUILayout.LabelField("构建网格需在预览中手动定位。", EditorStyles.wordWrappedMiniLabel);
+                        else if (GUILayout.Button("打开这两层的交线"))
+                        {
+                            try { OpenReportOriginalLayer(index, layer); }
+                            catch (InvalidOperationException ex) { reportMessage = ex.GetBaseException().Message; }
+                            GUIUtility.ExitGUI();
+                        }
+                    }
                 using (new EditorGUILayout.HorizontalScope())
                     for (int pose = 0; pose < AuthorFitBuiltReview.PoseNames.Length; pose++)
                         if (GUILayout.Button($"{AuthorFitBuiltReview.PoseNames[pose]} · {part.builtAfter[pose]}"))

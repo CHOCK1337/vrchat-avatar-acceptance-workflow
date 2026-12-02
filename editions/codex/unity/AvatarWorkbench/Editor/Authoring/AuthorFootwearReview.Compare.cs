@@ -114,7 +114,7 @@ namespace AvatarWorkbench.Authoring
         static bool Shown(Renderer r)
         {
             if (!r || !r.enabled || r.forceRenderingOff || !r.gameObject.activeInHierarchy) return false;
-            return r is SkinnedMeshRenderer skin ? skin.sharedMesh : r.GetComponent<MeshFilter>()?.sharedMesh;
+            return AuthorSurfaceIntersection.MeshOf(r);
         }
 
         internal static Color32[] CropRows(Color32[] frame, int width, RectInt region)

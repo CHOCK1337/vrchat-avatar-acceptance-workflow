@@ -8,6 +8,29 @@ namespace AvatarWorkbench.Authoring
 {
     internal static partial class AuthorSurfaceIntersection
     {
+        // For a frozen pose, bake each original layer once even when several clothes touch it.
+        internal static long[,] MeasureLayerPairs(Renderer[] garments, Renderer[] layers, Vector3 origin, Action checkpoint)
+        {
+            var counts = new long[garments.Length, layers.Length];
+            if (garments.Length == 0 || layers.Length == 0) return counts;
+            var prepared = new PreparedLayer[layers.Length];
+            for (int layer = 0; layer < layers.Length; layer++)
+            {
+                checkpoint?.Invoke();
+                Validate(garments[0], -1, layers[layer], -1);
+                prepared[layer] = new PreparedLayer(AtOrigin(layers[layer], origin));
+            }
+
+            for (int piece = 0; piece < garments.Length; piece++)
+            {
+                checkpoint?.Invoke();
+                var faces = AtOrigin(garments[piece], origin);
+                for (int layer = 0; layer < layers.Length; layer++)
+                    counts[piece, layer] = prepared[layer].Count(faces, long.MaxValue);
+            }
+            return counts;
+        }
+
         // Fixed geometry for one frozen diagnostic pose. The caller creates a fresh frame for
         // each pose and for each garment it solves, so earlier accepted garments are recaptured.
         internal sealed class CountFrame

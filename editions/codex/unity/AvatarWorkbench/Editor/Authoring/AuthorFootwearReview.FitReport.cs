@@ -27,6 +27,10 @@ namespace AvatarWorkbench.Authoring
 
         internal static AuthorFootwearReview OpenFitReport(GameObject candidate, AuthorGarmentFitBuild.FitReport report,
             AuthorGarmentFitBuild.PartReport part, int pose)
+            => OpenFitReportWithLayer(candidate, report, part, pose, null);
+
+        internal static AuthorFootwearReview OpenFitReportWithLayer(GameObject candidate, AuthorGarmentFitBuild.FitReport report,
+            AuthorGarmentFitBuild.PartReport part, int pose, AuthorGarmentFitBuild.OriginalLayerContact contact)
         {
             if (pose < 0 || pose >= AuthorFitBuiltReview.PoseNames.Length) throw new ArgumentOutOfRangeException(nameof(pose));
             var binding = AuthorGarmentFitReportReview.Resolve(candidate, report, part);
@@ -71,10 +75,16 @@ namespace AvatarWorkbench.Authoring
                 window.fitReport = report;
                 window.reportPart = part;
                 window.reportPose = pose;
-                window.reportOpponent = window.reportBody;
-                window.roles[Array.IndexOf(window.parts, window.reportBody)] = 1;
+                window.reportOpponent = contact == null ? window.reportBody :
+                    AuthorGarmentFitReportReview.ResolveOriginalLayer(window.copy.transform,
+                        VisibleOriginalLayers(window.parts, built.outfit, built.body, built.owned), contact);
+                if (window.reportOpponent is SkinnedMeshRenderer original && original != window.reportBody)
+                    AuthorSkinnedBounds.ExpandPreviewPose(original);
+                window.roles[Array.IndexOf(window.parts, window.reportOpponent)] = 1;
                 window.roles[Array.IndexOf(window.parts, window.reportGarment)] = 2;
-                window.reportPoseLabel = $"{AuthorFitBuiltReview.PoseNames[pose]} · {menu} · 报告记录 {part.builtAfter[pose]} 对交面";
+                var counts = contact?.crossings ?? part.builtAfter;
+                var recordedLayer = contact == null ? "身体" : contact.path;
+                window.reportPoseLabel = $"{AuthorFitBuiltReview.PoseNames[pose]} · {menu} · 报告记录与 {recordedLayer} 有 {counts[pose]} 对交面";
                 window.reportHands = AuthorHandPoses.Capture(rig, window.reportGarment);
                 if (window.reportHands != null) window.reportHandParents = new AuthorParentFollow(rig.transform);
                 window.FrameMotionSurface(window.reportGarment.bounds);

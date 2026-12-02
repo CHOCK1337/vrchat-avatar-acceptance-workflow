@@ -38,12 +38,19 @@ namespace AvatarWorkbench.Authoring
             public long before = -1, after = -1;
             public long[] builtBefore, builtAfter;
             public bool builtCorrection;
+            public OriginalLayerContact[] originalLayerContacts;
             public HandCheck[] handChecks;
             public int handRestoredVertices;
             [NonSerialized] internal AuthorMeshFold.Snapshot correctionBaseline;
             [NonSerialized] internal readonly HashSet<string> clearancePeers = new HashSet<string>();
             public int turned, collapsed, shapeCount, targetBoneSlots, garmentBoneSlots;
             public bool needsReview;
+        }
+
+        [Serializable] internal sealed class OriginalLayerContact
+        {
+            public string path, meshId;
+            public long[] crossings;
         }
 
         [Serializable] internal sealed class HandCheck

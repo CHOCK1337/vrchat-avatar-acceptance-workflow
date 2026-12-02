@@ -30,6 +30,21 @@ namespace AvatarWorkbench.Authoring
         internal static bool CanOpen(AuthorGarmentFitBuild.FitReport report, AuthorGarmentFitBuild.PartReport part)
             => report.status != "Manual" && part?.builtAfter?.Length == AuthorFitBuiltReview.PoseNames.Length;
 
+        internal static Renderer ResolveOriginalLayer(Transform root, Renderer[] available,
+            AuthorGarmentFitBuild.OriginalLayerContact contact)
+        {
+            var mesh = AuthorAssets.Resolve(contact.meshId) as Mesh;
+            if (!mesh) throw new InvalidOperationException("原有部件的网格已改变，请在当前预览手动选择。");
+            var nodes = AuthorReviewLocations.Find(root, contact.path, out var match);
+            if (match == ReviewLocationMatch.Ambiguous)
+                throw new InvalidOperationException("原有部件有同名路径，请在当前预览手动选择。");
+            var candidates = available.Where(layer => AuthorSurfaceIntersection.MeshOf(layer) == mesh &&
+                (match != ReviewLocationMatch.Exact || layer.transform == nodes[0])).ToArray();
+            if (candidates.Length != 1)
+                throw new InvalidOperationException("当前穿搭无法唯一确认原有部件，请在预览中手动选择。");
+            return candidates[0];
+        }
+
         internal static (SkinnedMeshRenderer garment, SkinnedMeshRenderer body, Transform outfit) Resolve(GameObject candidate,
             AuthorGarmentFitBuild.FitReport report, AuthorGarmentFitBuild.PartReport part)
         {

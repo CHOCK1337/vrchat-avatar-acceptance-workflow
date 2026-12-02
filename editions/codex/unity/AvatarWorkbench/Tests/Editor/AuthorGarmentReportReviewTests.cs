@@ -1,5 +1,6 @@
 
 using System;
+using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -118,6 +119,77 @@ namespace AvatarWorkbench.Authoring.Tests
                     AuthorGarmentFitReportReview.ResolveBuilt(sceneAvatar.transform, sourceOutfit, sourceBody, builtAvatar.transform));
             }
             finally { Object.DestroyImmediate(builtAvatar); }
+        }
+
+        [Test]
+        public void BodyClearGarmentRecordsVisibleOriginalLayerAndRefusesAnAmbiguousReopen()
+        {
+            var avatar = sceneAvatar.transform;
+            var outfit = avatar.Find("Actual Outfit");
+            var body = avatar.Find("Actual Body").GetComponent<SkinnedMeshRenderer>();
+            var sleeve = outfit.Find("Sleeve").GetComponent<SkinnedMeshRenderer>();
+            sleeve.rootBone = sleeve.transform;
+            sleeve.bones = new[] { sleeve.transform };
+            garmentMesh.bindposes = new[] { Matrix4x4.identity };
+            var weight = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+            garmentMesh.boneWeights = new[] { weight, weight, weight };
+
+            var tailMesh = NewMesh("Tail");
+            tailMesh.vertices = new[] { new Vector3(.25f, .2f, -1), new Vector3(.25f, .2f, 1), new Vector3(.25f, .6f, 0) };
+            var tailObject = new GameObject("Original Tail");
+            tailObject.transform.SetParent(avatar, false);
+            tailObject.AddComponent<MeshFilter>().sharedMesh = tailMesh;
+            var tail = tailObject.AddComponent<MeshRenderer>();
+            Part(avatar, "Hidden", tailMesh);
+            avatar.Find("Hidden").gameObject.SetActive(false);
+            var effect = new GameObject("Visible Particles");
+            effect.transform.SetParent(avatar, false);
+            effect.AddComponent<ParticleSystem>();
+            Assert.IsTrue(effect.GetComponent<ParticleSystemRenderer>());
+
+            report.status = "Preview";
+            row.builtAfter = new long[4];
+            report.parts.Add(row);
+            var originals = AuthorFootwearReview.VisibleOriginalLayers(avatar.GetComponentsInChildren<Renderer>(true), outfit, body);
+            CollectionAssert.AreEqual(new Renderer[] { tail }, originals);
+            AuthorFitBuiltReview.RecordOriginalLayerContacts(report, avatar,
+                new Dictionary<AuthorGarmentFitBuild.PartReport, SkinnedMeshRenderer> { { row, sleeve } }, originals,
+                pose => tail.transform.localPosition = pose % 2 == 0 ? Vector3.zero : Vector3.right * 2, null);
+
+            Assert.AreEqual(Vector3.zero, tail.transform.localPosition);
+            Assert.That(report.status, Is.EqualTo("NeedsReview"));
+            Assert.That(row.needsReview, Is.True);
+            CollectionAssert.AreEqual(new long[4], row.builtAfter);
+            var recorded = JsonUtility.FromJson<AuthorGarmentFitBuild.FitReport>(JsonUtility.ToJson(report)).parts[0].originalLayerContacts;
+            Assert.That(recorded, Has.Length.EqualTo(1));
+            Assert.That(recorded[0].path, Is.EqualTo("Original Tail"));
+            CollectionAssert.AreEqual(new long[] { 1, 0, 1, 0 }, recorded[0].crossings);
+            Assert.AreEqual(tail, AuthorGarmentFitReportReview.ResolveOriginalLayer(avatar, originals, recorded[0]));
+            tailObject.name = "Moved Tail";
+            Assert.AreEqual(tail, AuthorGarmentFitReportReview.ResolveOriginalLayer(avatar, originals, recorded[0]));
+            avatar.Find("Hidden").gameObject.SetActive(true);
+            originals = AuthorFootwearReview.VisibleOriginalLayers(avatar.GetComponentsInChildren<Renderer>(true), outfit, body);
+            Assert.Throws<InvalidOperationException>(() => AuthorGarmentFitReportReview.ResolveOriginalLayer(avatar, originals, recorded[0]));
+            tailObject.name = "Original Tail";
+            avatar.Find("Hidden").name = "Original Tail";
+            Assert.Throws<InvalidOperationException>(() => AuthorGarmentFitReportReview.ResolveOriginalLayer(avatar, originals, recorded[0]));
+        }
+
+        [Test]
+        public void EditedVariantDoesNotInheritOldOriginalLayerCounts()
+        {
+            var prefab = PrefabUtility.SaveAsPrefabAsset(sceneAvatar, report.preview);
+            report.previewId = AuthorAssets.ObjectId(prefab);
+            row.originalLayerContacts = new[] { new AuthorGarmentFitBuild.OriginalLayerContact {
+                path = "Original Tail", meshId = AuthorAssets.ObjectId(garmentMesh), crossings = new long[] { 1, 0, 1, 0 }
+            }};
+            report.parts.Add(row);
+            var variant = AuthorFitVariant.Save(prefab, report, "Changed", clone => clone.transform.Find("Actual Outfit").localPosition = Vector3.up, "Edited");
+            var path = System.IO.Path.GetDirectoryName(AssetDatabase.GetAssetPath(variant)) + "/" + AuthorGarmentFitBuild.ReportName;
+            var next = JsonUtility.FromJson<AuthorGarmentFitBuild.FitReport>(AssetDatabase.LoadAssetAtPath<TextAsset>(path).text);
+            Assert.That(next.parts[0].originalLayerContacts, Is.Null.Or.Empty);
+            Assert.That(next.status, Is.EqualTo("NeedsReview"));
+            Assert.That(row.originalLayerContacts, Has.Length.EqualTo(1));
         }
     }
 

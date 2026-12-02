@@ -31,6 +31,12 @@ namespace AvatarWorkbench.Authoring
 
                 var path = folder + "/Preview.prefab";
                 var report = JsonUtility.FromJson<AuthorGarmentFitBuild.FitReport>(JsonUtility.ToJson(basis));
+                if (report.parts.Any(part => part.originalLayerContacts?.Length > 0))
+                {
+                    foreach (var part in report.parts) part.originalLayerContacts = null;
+                    report.status = "NeedsReview";
+                    report.notes.Add("此候选已改动，请在构建预览重新检查与原有部件的交线。");
+                }
                 if (report.parts.Any(part => part.handChecks?.Length > 0))
                 {
                     foreach (var part in report.parts)
