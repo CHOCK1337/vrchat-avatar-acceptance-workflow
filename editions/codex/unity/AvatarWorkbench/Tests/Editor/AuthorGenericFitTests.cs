@@ -212,6 +212,57 @@ namespace AvatarWorkbench.Authoring.Tests
         }
 
         [Test]
+        public void FittedSleeveFollowsTheMeasuredBodyCenterAlongTheBone()
+        {
+            var source = AvatarRig("source", .25f, .25f);
+            var target = AvatarRig("target", .25f, .25f);
+            const HumanBodyBones role = HumanBodyBones.LeftUpperArm;
+            float Offset(float level) => .008f + .028f * level;
+            Vector3 At(Animator rig, Vector3 section)
+                => rig.GetBoneTransform(role).position + new Vector3(-section.y * .25f, section.x, section.z);
+
+            SkinnedMeshRenderer Body(Animator rig, bool shifted)
+            {
+                var arm = rig.GetBoneTransform(role);
+                var part = Child(rig.transform, "body", Vector3.zero).gameObject.AddComponent<SkinnedMeshRenderer>();
+                var tube = Tube(new[] { 0f, .2f, .5f, .8f, 1f }, .12f, .14f);
+                var mesh = Own(new Mesh());
+                mesh.vertices = tube.points.Select(p => part.transform.InverseTransformPoint(
+                    At(rig, p + (shifted ? Vector3.forward * Offset(p.y) : Vector3.zero)))).ToArray();
+                mesh.triangles = tube.triangles;
+                mesh.bindposes = new[] { arm.worldToLocalMatrix * part.transform.localToWorldMatrix };
+                mesh.boneWeights = tube.points.Select(_ => One(0)).ToArray();
+                part.bones = new[] { arm };
+                part.rootBone = arm;
+                part.sharedMesh = mesh;
+                return part;
+            }
+
+            var sourceBody = Body(source, false);
+            var targetBody = Body(target, true);
+            var outfit = Child(target.transform, "outfit", Vector3.zero);
+            var proxy = Proxy(source, target, outfit, role);
+            var section = new[] { new Vector3(.01f, .25f, .063f), new Vector3(.01f, .75f, .063f), new Vector3(-.01f, .50f, .070f) };
+            var sleeve = Skin(outfit, new[] { proxy }, new Vector3[3], new[] { One(0), One(0), One(0) });
+            sleeve.sharedMesh.vertices = section.Select(p => sleeve.transform.InverseTransformPoint(At(source, p))).ToArray();
+            var morph = Vector3.up * .003f;
+            sleeve.sharedMesh.AddBlendShapeFrame("sleeve clearance", 100f, new[] { morph, morph, morph }, null, null);
+            var plan = AuthorGenericFit.Prepare(source, target, outfit, sourceBody, targetBody);
+            var result = plan.Fit(sleeve);
+            Own(result.Mesh);
+            plan.BindExtras();
+            result.Bind(sleeve);
+
+            for (int i = 0; i < section.Length; i++)
+                Near(sleeve.transform.TransformPoint(sleeve.sharedMesh.vertices[i]),
+                    At(target, section[i]) + Vector3.forward * Offset(section[i].y));
+            var deltas = new Vector3[section.Length];
+            result.Mesh.GetBlendShapeFrameVertices(0, 0, deltas, null, null);
+            foreach (var delta in deltas) Near(delta, morph);
+            Assert.That(sleeve.bones[0], Is.SameAs(target.GetBoneTransform(role)));
+        }
+
+        [Test]
         public void BodyMeasurementUsesNeutralSkinWhenAnEquippedAvatarHasAShrinkShape()
         {
             var src=AvatarRig("尺寸源",.25f,.25f);

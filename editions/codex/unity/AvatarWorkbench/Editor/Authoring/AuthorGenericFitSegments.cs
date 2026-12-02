@@ -11,9 +11,21 @@ namespace AvatarWorkbench.Authoring
             internal Vector3 SourceOrigin, TargetOrigin;
             internal Quaternion SourceAxes, TargetAxes;
             internal float SourceLength, TargetLength, Width, Depth;
+            internal Vector2 CenterStart, CenterRise;
             internal bool Measurable;
-            internal Matrix4x4 Map => Matrix4x4.TRS(TargetOrigin, TargetAxes, new Vector3(Width,TargetLength/SourceLength,Depth)) *
-                Matrix4x4.TRS(SourceOrigin,SourceAxes,Vector3.one).inverse;
+            internal Matrix4x4 Map
+            {
+                get
+                {
+                    var section = Matrix4x4.Scale(new Vector3(Width, TargetLength / SourceLength, Depth));
+                    section.m01 = CenterRise.x / SourceLength;
+                    section.m21 = CenterRise.y / SourceLength;
+                    section.m03 = CenterStart.x;
+                    section.m23 = CenterStart.y;
+                    return Matrix4x4.TRS(TargetOrigin, TargetAxes, Vector3.one) * section *
+                        Matrix4x4.TRS(SourceOrigin, SourceAxes, Vector3.one).inverse;
+                }
+            }
         }
 
         private static Dictionary<HumanBodyBones,Segment> MakeSegments(Rig src,Rig dst)

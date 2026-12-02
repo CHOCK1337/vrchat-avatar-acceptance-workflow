@@ -30,11 +30,14 @@ namespace AvatarWorkbench.Authoring
             }
 
             internal float Diameter => positiveFacing * negativeFacing < 0 ? positive - negative : 0f;
+            internal float Center => (positive + negative) * .5f;
         }
 
         internal struct SectionSlice
         {
             internal SectionAxis X, Z;
+            internal Vector2 Diameter => new Vector2(X.Diameter, Z.Diameter);
+            internal Vector2 Center => new Vector2(X.Center, Z.Center);
         }
 
         private sealed class NeutralBody
@@ -174,6 +177,70 @@ namespace AvatarWorkbench.Authoring
             return true;
         }
 
+        private static bool TrySectionCenterLine(SectionSlice[] source, SectionSlice[] target, Vector2 scale,
+            out Vector2 start, out Vector2 rise)
+        {
+            start = rise = Vector2.zero;
+            var samples = new List<(float level, Vector2 offset)>(SectionLevels.Length);
+            var sum = Vector2.zero;
+            float levels = 0f;
+            var radius = Vector2.one * float.PositiveInfinity;
+            for (int i = 0; i < source.Length; i++)
+            {
+                var a = source[i].Diameter;
+                var b = target[i].Diameter;
+                if (!(a.x > 0 && a.y > 0 && b.x > 0 && b.y > 0)) continue;
+                var offset = target[i].Center - Vector2.Scale(source[i].Center, scale);
+                if (!Finite(offset.x) || !Finite(offset.y)) return false;
+                float level = SectionLevels[i];
+                samples.Add((level, offset));
+                sum += offset;
+                levels += level;
+                radius = Vector2.Min(radius, b * .5f);
+            }
+            if (samples.Count < 3) return false;
+            float meanLevel = levels / samples.Count;
+            var mean = sum / samples.Count;
+            var covariance = Vector2.zero;
+            float variance = 0f;
+            foreach (var sample in samples)
+            {
+                float along = sample.level - meanLevel;
+                covariance += (sample.offset - mean) * along;
+                variance += along * along;
+            }
+            var slope = covariance / variance;
+            var intercept = mean - slope * meanLevel;
+
+            // Treat disagreement across the cuts or an implausible extrapolation as an unreliable center line.
+            bool Outside(Vector2 value, Vector2 limit) =>
+                !(Mathf.Abs(value.x) <= limit.x && Mathf.Abs(value.y) <= limit.y);
+            if (Outside(intercept, radius) || Outside(intercept + slope, radius)) return false;
+            foreach (var sample in samples)
+                if (Outside(intercept + slope * sample.level - sample.offset, radius * .35f)) return false;
+            start = intercept;
+            rise = slope;
+            return true;
+        }
+
+        private static bool FollowsLimbCenter(HumanBodyBones role)
+        {
+            switch (role)
+            {
+                case HumanBodyBones.LeftUpperArm:
+                case HumanBodyBones.LeftLowerArm:
+                case HumanBodyBones.RightUpperArm:
+                case HumanBodyBones.RightLowerArm:
+                case HumanBodyBones.LeftUpperLeg:
+                case HumanBodyBones.LeftLowerLeg:
+                case HumanBodyBones.RightUpperLeg:
+                case HumanBodyBones.RightLowerLeg:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
         private static float Median(List<float> values)
         {
             int mid = values.Count / 2;
@@ -187,7 +254,7 @@ namespace AvatarWorkbench.Authoring
             var b = ReadNeutralBody(dst, targetBody);
             var localA = new Vector3[a.Points.Length];
             var localB = new Vector3[b.Points.Length];
-            int used = 0;
+            int used = 0, centered = 0;
             foreach (var pair in segments)
             {
                 var role = pair.Key;
@@ -206,8 +273,13 @@ namespace AvatarWorkbench.Authoring
                 }
                 segment.Width = measured.x;
                 segment.Depth = measured.y;
+                if (FollowsLimbCenter(role) &&
+                    TrySectionCenterLine(left, right, measured, out segment.CenterStart, out segment.CenterRise))
+                    centered++;
                 used++;
             }
+            if (centered > 0)
+                warnings.Add($"已依据 {centered} 个四肢骨段的对应截面中心调整衣片位置。");
             return used;
         }
     }
