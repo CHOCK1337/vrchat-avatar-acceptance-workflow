@@ -38,6 +38,7 @@ namespace AvatarWorkbench.Authoring
         static readonly string[] ContactLabels = { "全部", "附件范围外", "附件内部及连接面" };
         int groupFirst, groupWorst, crossedFrames, aboveBeforeMotion;
         bool showingBeforeMotion;
+        bool checkVisibleLayers, showVisibleLayerResults;
         SkinnedMeshRenderer chainRenderer;
         Mesh chainMesh;
         Transform[] chainChoices = Array.Empty<Transform>();
@@ -104,7 +105,8 @@ namespace AvatarWorkbench.Authoring
                     followBindings ? ShapeLinks : null, configure, FitColliderTarget(a, slotA, b, slotB), garmentDriver,
                     shapeOnSecondLayer: shapeOwner == b);
                 if (trial == null) motion.CheckBeforeMotion();
-                if (trial?.Plan.CheckNearbyLayers == true) motion.CheckNearbyLayers();
+                if (trial?.Plan.CheckNearbyLayers == true || (trial == null && checkVisibleLayers && motion.Weights.Length == 0))
+                    motion.CheckNearbyLayers();
                 colliderTrial = trial;
                 viewWeight = motion.OriginalWeightIndex;
                 contactSet = AuthorSurfaceIntersection.ContactSet.All;
@@ -528,6 +530,8 @@ namespace AvatarWorkbench.Authoring
                 PickShape();
                 PickMotionChain();
                 PickAccessoryRoot();
+                if (sampleShape < 0)
+                    checkVisibleLayers = EditorGUILayout.ToggleLeft("同时检查整片内部与其他可见层", checkVisibleLayers);
                 using (new EditorGUI.DisabledScope(!first || !second))
                     if (GUILayout.Button("检查 36 帧动骨摆动")) BeginMotion(first, firstSlot, second, secondSlot, motionChain);
                 return;
@@ -573,6 +577,8 @@ namespace AvatarWorkbench.Authoring
                 if (GUILayout.Button("在原预览查看摆动前")) ShowBeforeMotion();
                 if (motion == null) return;
             }
+            DrawVisibleLayerResults();
+            if (motion == null) return;
             DrawContactArea();
             chosenFrame = EditorGUILayout.Popup("选择动作帧", chosenFrame, frameLabels);
             if (GUILayout.Button("在原预览查看这一帧")) ShowMotionFrame(chosenFrame);
@@ -585,6 +591,36 @@ namespace AvatarWorkbench.Authoring
             }
             if (GUILayout.Button("结束动作复查")) StopMotion("已结束动作复查。");
             else DrawFitCollider();
+        }
+
+        void DrawVisibleLayerResults()
+        {
+            if (colliderTrial != null || motion.NearbyLabels == null) return;
+            showVisibleLayerResults = EditorGUILayout.Foldout(showVisibleLayerResults,
+                $"整片内部与其他可见层 · 已测 {motion.NearbyLabels.Length} 层", true);
+            if (!showVisibleLayerResults) return;
+            DrawLayerPeak("整片内部", -1);
+            if (motion == null) return;
+            for (int i = 0; i < motion.NearbyLabels.Length; i++)
+            {
+                DrawLayerPeak(motion.NearbyLabels[i], i);
+                if (motion == null) return;
+            }
+        }
+
+        void DrawLayerPeak(string label, int layer)
+        {
+            long peak = 0;
+            int worst = 0;
+            for (int i = 0; i < motion.Frames.Count; i++)
+            {
+                var counts = motion.Frames[i].Nearby.Value;
+                long intersections = layer < 0 ? counts.Self : counts.Neighbors[layer];
+                if (intersections > peak) { peak = intersections; worst = i; }
+            }
+            if (peak == 0 && layer >= 0) return;
+            EditorGUILayout.LabelField($"{label} · 峰值 {peak} 对", EditorStyles.wordWrappedMiniLabel);
+            if (peak > 0 && GUILayout.Button($"在原预览查看第 {worst + 1} 帧")) ShowMotionFrame(worst);
         }
     }
 }

@@ -85,6 +85,28 @@ namespace AvatarWorkbench.Authoring.Tests
         }
 
         [Test]
+        public void NearbyMotionCountsMatchSeparateSurfaceChecksInLayerOrder()
+        {
+            var cloth = Part(Flat);
+            var mesh = cloth.GetComponent<MeshFilter>().sharedMesh;
+            mesh.vertices = Flat.Concat(Cross).ToArray();
+            mesh.triangles = new[] { 0, 1, 2, 3, 4, 5 };
+            var far = Part(Cross);
+            far.transform.localPosition = Vector3.right * 10;
+            var neighbors = new[] { Part(Cross), far, Part(Flat) };
+            root.transform.SetPositionAndRotation(new Vector3(8, 3, -4), Quaternion.Euler(18, 34, 61));
+            root.transform.localScale = new Vector3(-2, .4f, 3);
+
+            var nearby = AuthorSurfaceIntersection.CheckNearbyLayersAsync(cloth, neighbors, CancellationToken.None)
+                .GetAwaiter().GetResult();
+
+            Assert.That(nearby.Self, Is.EqualTo(1));
+            CollectionAssert.AreEqual(new long[] { 1, 0, 1 }, nearby.Neighbors);
+            CollectionAssert.AreEqual(neighbors.Select(layer => AuthorSurfaceIntersection.Check(cloth, -1, layer, -1).CrossingPairs),
+                nearby.Neighbors);
+        }
+
+        [Test]
         public void ContactAreaKeepsAllCrossingFacesBeyondTheDisplaySampleLimit()
         {
             var centers = Enumerable.Range(0, 75).Select(i => new Vector3(-.3f + .001f * i, 0, 0)).ToList();

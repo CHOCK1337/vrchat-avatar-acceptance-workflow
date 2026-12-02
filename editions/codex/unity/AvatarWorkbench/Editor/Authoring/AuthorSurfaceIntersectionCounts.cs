@@ -22,7 +22,8 @@ namespace AvatarWorkbench.Authoring
                 var faces = Faces(garment, token, out _);
                 var mask = Array.ConvertAll(garment.Indices, triangles =>
                     Enumerable.Repeat(true, triangles.Length / 3).ToArray());
-                var self = new PreparedLayer(faces).CountSelf(mask, long.MaxValue);
+                var index = new PreparedLayer(faces, token);
+                var self = index.CountSelf(mask, long.MaxValue, token: token);
                 var counts = new long[surroundings.Length];
                 for (int i = 0; i < surroundings.Length; i++)
                 {
@@ -30,7 +31,9 @@ namespace AvatarWorkbench.Authoring
                     var surface = surroundings[i];
                     TransformPoints(surface, origin, token);
                     var opposing = Faces(surface, token, out _);
-                    if (opposing.Length > 0) counts[i] = new PreparedLayer(opposing).Count(faces, long.MaxValue);
+                    // Reverse traversal to reuse the garment index. Keep the original
+                    // argument order of the precise triangle crossing test.
+                    counts[i] = index.Count(opposing, long.MaxValue, reverse: true, token: token);
                 }
                 return (self, counts);
             }, token);
@@ -396,20 +399,21 @@ namespace AvatarWorkbench.Authoring
             readonly Node tree;
             readonly int[] order;
 
-            internal PreparedLayer(Face[] faces)
+            internal PreparedLayer(Face[] faces, CancellationToken token = default)
             {
                 this.faces = faces;
-                tree = IndexFaces(faces, CancellationToken.None, out order);
+                tree = IndexFaces(faces, token, out order);
             }
 
-            internal long CountSelf(bool[][] edited, long limit, Dictionary<(int Slot, int Triangle), long> contacts = null)
+            internal long CountSelf(bool[][] edited, long limit, Dictionary<(int Slot, int Triangle), long> contacts = null,
+                CancellationToken token = default)
             {
                 if (limit <= 0) return 0;
                 long hits = 0;
                 foreach (var face in faces)
                 {
                     if (!edited[face.Slot][face.Triangle]) continue;
-                    long crossings = Visit(tree, face, faces, order, null, CancellationToken.None, limit - hits, edited);
+                    long crossings = Visit(tree, face, faces, order, null, token, limit - hits, edited);
                     if (crossings > 0) contacts?.Add((face.Slot, face.Triangle), crossings);
                     hits += crossings;
                     if (hits >= limit) break;
@@ -431,13 +435,13 @@ namespace AvatarWorkbench.Authoring
 
             // With a limit, this is the exact count up to that limit. A rejected trial only
             // needs enough crossings to prove it exceeded an allowed pose or layer budget.
-            internal long Count(Face[] moving, long limit, bool reverse = false)
+            internal long Count(Face[] moving, long limit, bool reverse = false, CancellationToken token = default)
             {
                 if (limit <= 0) return 0;
                 long hits = 0;
                 foreach (var face in moving)
                 {
-                    hits += Visit(tree, face, faces, order, null, CancellationToken.None, limit - hits, reverse: reverse);
+                    hits += Visit(tree, face, faces, order, null, token, limit - hits, reverse: reverse);
                     if (hits >= limit) break;
                 }
                 return hits;
