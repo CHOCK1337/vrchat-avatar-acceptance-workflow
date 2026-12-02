@@ -62,7 +62,7 @@ namespace AvatarWorkbench.Authoring
         JointChange[] captured, replayed;
         int warmup, captureWeight;
         readonly int shapeIndex;
-        readonly SkinnedMeshRenderer originalSkin;
+        readonly SkinnedMeshRenderer originalSkin, simulatedSkin;
         readonly Mesh shapeMesh;
         readonly string shapeName;
         float originalWeight, displayedWeight;
@@ -84,6 +84,7 @@ namespace AvatarWorkbench.Authoring
         internal float[] Weights { get; } = Array.Empty<float>();
         internal int OriginalWeightIndex { get; } = -1;
         internal string ShapeName => shapeName;
+        internal bool ShapeOnSecondLayer { get; }
         internal int CompletedSamples => Frames.Count * Math.Max(1, Weights.Length) + (shapeResults == null ? 0 : captureWeight);
 
         internal static float[] SampleWeights(Mesh mesh, int key, float current)
@@ -96,6 +97,7 @@ namespace AvatarWorkbench.Authoring
             float high = Mathf.Max(0f, mesh.GetBlendShapeFrameWeight(key, frames - 1));
             var values = new SortedSet<float> { low, high, 0f, current };
             for (int i = 1; i < 4; i++) values.Add(Mathf.Lerp(low, high, i * .25f));
+            for (int i = 0; i < frames; i++) values.Add(mesh.GetBlendShapeFrameWeight(key, i));
             var sorted = new float[values.Count];
             values.CopyTo(sorted);
             return sorted;
@@ -115,6 +117,12 @@ namespace AvatarWorkbench.Authoring
         internal AuthorSurfaceMotion(GameObject root, Renderer first, int firstSlot, Renderer second, int secondSlot, Transform firstChain,
             Transform accessoryRoot = null, int sampleShape = -1, AuthorShapeLinks shapeLinks = null, Action<GameObject> configure = null,
             bool checkWholeGarment = false, Transform garmentDriver = null)
+            : this(root, first, firstSlot, second, secondSlot, firstChain, accessoryRoot, sampleShape, shapeLinks, configure,
+                checkWholeGarment, garmentDriver, false) { }
+
+        internal AuthorSurfaceMotion(GameObject root, Renderer first, int firstSlot, Renderer second, int secondSlot, Transform firstChain,
+            Transform accessoryRoot, int sampleShape, AuthorShapeLinks shapeLinks, Action<GameObject> configure,
+            bool checkWholeGarment, Transform garmentDriver, bool shapeOnSecondLayer)
         {
             originalA = first; originalB = second; originalChain = firstChain; slotA = firstSlot; slotB = secondSlot;
             this.checkWholeGarment = checkWholeGarment && firstChain && sampleShape < 0;
@@ -131,8 +139,9 @@ namespace AvatarWorkbench.Authoring
                 shapeIndex = sampleShape;
                 if (sampleShape != -1)
                 {
-                    originalSkin = first as SkinnedMeshRenderer;
-                    if (!originalSkin) throw new InvalidOperationException("选择带形态键的蒙皮衣片作为第一层。");
+                    ShapeOnSecondLayer = shapeOnSecondLayer && first != second;
+                    originalSkin = (ShapeOnSecondLayer ? second : first) as SkinnedMeshRenderer;
+                    if (!originalSkin) throw new InvalidOperationException("请选择一层带形态键的蒙皮网格。");
                     shapeMesh = originalSkin.sharedMesh;
                     if (!shapeMesh || sampleShape < 0 || sampleShape >= shapeMesh.blendShapeCount)
                         throw new InvalidOperationException("所选形态已失效，请重新选择衣片和形态。");
@@ -183,6 +192,7 @@ namespace AvatarWorkbench.Authoring
                 }
                 expectedRestRotations = (Quaternion[])originalRotations.Clone();
                 a = CopyOf(first, ids); b = CopyOf(second, ids);
+                if (originalSkin) simulatedSkin = (SkinnedMeshRenderer)(ShapeOnSecondLayer ? b : a);
                 if (sampleShape >= 0 && shapeLinks != null)
                 {
                     var links = shapeLinks.Resolve(originalSkin, sampleShape, out string reason);
@@ -198,7 +208,7 @@ namespace AvatarWorkbench.Authoring
                         if (Array.Exists(values, v => float.IsNaN(v) || float.IsInfinity(v)) ||
                             !Mathf.Approximately(initial, values[OriginalWeightIndex]))
                             throw new InvalidOperationException(link.TargetLabel + " / " + link.TargetKey +
-                                " 的当前值与 MA 绑定不符。请检查菜单或手动修改，也可以选择只查第一层。");
+                                " 的当前值与 MA 绑定不符。请检查菜单或手动修改，也可以仅检查所选形态。");
                         values[OriginalWeightIndex] = initial;
                         followers.Add(new Follower { Preview = skin, Simulated = (SkinnedMeshRenderer)CopyOf(skin, ids),
                             Mesh = mesh, Key = link.TargetKey, Index = index, Initial = initial, Values = values });
@@ -393,7 +403,7 @@ namespace AvatarWorkbench.Authoring
 
         void BeginSample()
         {
-            var skin = shapeResults == null ? null : (SkinnedMeshRenderer)a;
+            var skin = shapeResults == null ? null : simulatedSkin;
             try
             {
                 if (skin) skin.SetBlendShapeWeight(shapeIndex, Weights[captureWeight]);

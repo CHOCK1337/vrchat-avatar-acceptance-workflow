@@ -111,8 +111,9 @@ namespace AvatarWorkbench.Authoring.Tests
                 mesh.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up };
                 var delta = new Vector3[3];
                 mesh.AddBlendShapeFrame("Sleeve", -40f, delta, delta, delta);
+                mesh.AddBlendShapeFrame("Sleeve", 7f, delta, delta, delta);
                 mesh.AddBlendShapeFrame("Sleeve", 80f, delta, delta, delta);
-                CollectionAssert.AreEqual(new[] { -40f, -10f, 0f, 11f, 20f, 50f, 80f },
+                CollectionAssert.AreEqual(new[] { -40f, -10f, 0f, 7f, 11f, 20f, 50f, 80f },
                     AuthorSurfaceMotion.SampleWeights(mesh, 0, 11f));
                 Assert.Throws<InvalidOperationException>(() => AuthorSurfaceMotion.SampleWeights(mesh, 2, 0f));
             }
@@ -121,6 +122,13 @@ namespace AvatarWorkbench.Authoring.Tests
 
         [Test]
         public void SweepChecksEveryWeightOnTheSamePoseAndPreservesManualTakeover()
+            => CheckShapeSweep(false);
+
+        [Test]
+        public void SecondLayerShapeSweepKeepsThePairAndRestoresTheBodyWeight()
+            => CheckShapeSweep(true);
+
+        static void CheckShapeSweep(bool secondLayer)
         {
             var pb = WorkbenchGesturePreview.FindType("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone");
             if (pb == null) Assert.Ignore("此工程没有 VRChat SDK 动骨。");
@@ -150,9 +158,13 @@ namespace AvatarWorkbench.Authoring.Tests
                 wall.vertices = new[] { new Vector3(0, .1f, -1), new Vector3(0, .1f, 1), new Vector3(0, .8f, 0) };
                 wall.triangles = new[] { 0, 1, 2 }; other.AddComponent<MeshFilter>().sharedMesh = wall;
                 var second = other.AddComponent<MeshRenderer>();
-                using (var check = new AuthorSurfaceMotion(root, first, 0, second, 0, null, null, 0))
+                AuthorSurfaceMotion Capture() => secondLayer
+                    ? new AuthorSurfaceMotion(root, second, 0, first, 0, null, null, 0, null, null, false, null, true)
+                    : new AuthorSurfaceMotion(root, first, 0, second, 0, null, null, 0);
+                using (var check = Capture())
                 {
                     Assert.That(constraint.enabled, Is.False, "display clone only");
+                    Assert.That(check.ShapeOnSecondLayer, Is.EqualTo(secondLayer));
                     CollectionAssert.AreEqual(new[] { 0f, 25f, 37f, 50f, 75f, 100f }, check.Weights);
                     var deadline = DateTime.UtcNow.AddSeconds(20);
                     while (!check.Complete && DateTime.UtcNow < deadline)
@@ -186,7 +198,7 @@ namespace AvatarWorkbench.Authoring.Tests
                 }
                 Assert.That(constraint.enabled, Is.True);
                 Assert.That(first.GetBlendShapeWeight(0), Is.EqualTo(57f));
-                using (var early = new AuthorSurfaceMotion(root, first, 0, second, 0, null, null, 0))
+                using (var early = Capture())
                     for (int i = 0; i <= AuthorSurfaceMotion.WarmupSteps; i++) early.Tick();
                 Assert.That(first.GetBlendShapeWeight(0), Is.EqualTo(57f));
                 Assert.That(constraint.enabled, Is.True, "cancel also restores the native solver");

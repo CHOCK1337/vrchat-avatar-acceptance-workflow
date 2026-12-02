@@ -94,11 +94,13 @@ namespace AvatarWorkbench.Authoring
                 if (!chain && a == b && (slotA < 0 || slotB < 0 || slotA == slotB))
                     throw new InvalidOperationException("同一网格请选两个不同的材质槽，或在第一层选一条蒙皮骨链。");
                 leftPose = new PoseStamp(a); rightPose = new PoseStamp(b);
-                int shape = shapeOwner == a && choiceMesh == AuthorSurfaceIntersection.MeshOf(a) ? sampleShape : -1;
+                bool selectedLayer = shapeOwner && (shapeOwner == a || shapeOwner == b);
+                int shape = selectedLayer && choiceMesh == shapeOwner.sharedMesh ? sampleShape : -1;
                 Action<GameObject> configure = trial == null || trial.CaptureOriginal ? null : (Action<GameObject>)trial.Plan.Apply;
                 var garmentDriver = trial == null ? null : trial.Plan.Driver(previewRoot);
                 motion = new AuthorSurfaceMotion(previewRoot, a, slotA, b, slotB, chain, accessoryRoot, shape,
-                    followBindings ? ShapeLinks : null, configure, FitColliderTarget(a, slotA, b, slotB), garmentDriver);
+                    followBindings ? ShapeLinks : null, configure, FitColliderTarget(a, slotA, b, slotB), garmentDriver,
+                    shapeOnSecondLayer: shapeOwner == b);
                 if (trial?.Plan.CheckNearbyLayers == true) motion.CheckNearbyLayers();
                 colliderTrial = trial;
                 viewWeight = motion.OriginalWeightIndex;
@@ -362,7 +364,17 @@ namespace AvatarWorkbench.Authoring
 
         void PickShape()
         {
-            var skin = first as SkinnedMeshRenderer;
+            var left = first as SkinnedMeshRenderer;
+            var right = second as SkinnedMeshRenderer;
+            bool leftHasShapes = left && left.sharedMesh && left.sharedMesh.blendShapeCount > 0;
+            bool rightHasShapes = right && right.sharedMesh && right.sharedMesh.blendShapeCount > 0;
+            var skin = leftHasShapes ? left : rightHasShapes ? right : null;
+            if (leftHasShapes && rightHasShapes && left != right)
+            {
+                int layer = EditorGUILayout.Popup("形态所在部件", shapeOwner == right ? 1 : 0,
+                    new[] { "第一层 · " + left.name, "第二层 · " + right.name });
+                skin = layer == 0 ? left : right;
+            }
             var mesh = skin ? skin.sharedMesh : null;
             if (skin != shapeOwner || mesh != choiceMesh)
             {
@@ -371,7 +383,7 @@ namespace AvatarWorkbench.Authoring
                     Enumerable.Range(0, mesh.blendShapeCount).Select(mesh.GetBlendShapeName)).ToArray() : Array.Empty<string>();
             }
             if (shapeChoices.Length <= 1) return;
-            sampleShape = EditorGUILayout.Popup("第一层形态复核", sampleShape + 1, shapeChoices) - 1;
+            sampleShape = EditorGUILayout.Popup(skin == first ? "第一层形态复核" : "第二层形态复核", sampleShape + 1, shapeChoices) - 1;
             if (sampleShape < 0) return;
             if (skin != lastOwner || ShapeLinks != lastLinks || sampleShape != lastShape)
             {
@@ -389,7 +401,7 @@ namespace AvatarWorkbench.Authoring
                 else if (followBindings) EditorGUILayout.LabelField("随动衣片 · " + linkHint, EditorStyles.wordWrappedMiniLabel);
             }
             if (!followBindings || (linkHint == null && linkProblem == null))
-                EditorGUILayout.LabelField("在同一组动骨姿势上分档检查第一层，其他形态保持当前值。", EditorStyles.wordWrappedMiniLabel);
+                EditorGUILayout.LabelField("在同一组动骨姿势上切换所选形态，其他形态保持当前值。", EditorStyles.wordWrappedMiniLabel);
         }
 
         void RebuildWeights()
@@ -407,7 +419,9 @@ namespace AvatarWorkbench.Authoring
                     worst = Math.Max(worst, count);
                     if (count > peakShapePairs) { peakShapePairs = count; peakWeight = w; peakFrame = f; }
                 }
-                weightLabels[w] = motion.Weights[w].ToString("G9") + " · " + crossed + " 帧相交 · 峰值 " + worst + " 对";
+                string weight = motion.Weights[w].ToString("G9");
+                if (w == motion.OriginalWeightIndex) weight += "（当前穿搭）";
+                weightLabels[w] = weight + " · " + crossed + " 帧相交 · 峰值 " + worst + " 对";
             }
         }
 
@@ -424,7 +438,8 @@ namespace AvatarWorkbench.Authoring
         void DrawWeights()
         {
             if (motion.Weights.Length == 0) return;
-            EditorGUILayout.LabelField("已检查形态 · " + motion.ShapeName, EditorStyles.boldLabel);
+            EditorGUILayout.LabelField((motion.ShapeOnSecondLayer ? "第二层形态 · " : "第一层形态 · ") +
+                motion.ShapeName, EditorStyles.boldLabel);
             if (!string.IsNullOrEmpty(motion.LinkedNames))
                 EditorGUILayout.LabelField("随动衣片 · " + motion.LinkedNames, EditorStyles.wordWrappedMiniLabel);
             int next = EditorGUILayout.Popup("查看形态值", viewWeight, weightLabels);
