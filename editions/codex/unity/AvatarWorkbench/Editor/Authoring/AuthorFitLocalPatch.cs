@@ -32,9 +32,9 @@ namespace AvatarWorkbench.Authoring
         Func<bool[][], bool> protectsFailedFrames;
         internal readonly int[] VisibleBefore;
         internal int[] VisibleAfter { get; private set; }
-        internal bool Finished => Attempt >= Total || (forefoot != null ? bestAppearance == 0 :
-            visibility != null && (VisibleAfter.All(remaining => remaining <= 0) ||
-                (readAppearance != null && Winner != null && bestAppearance == 0)));
+        internal bool Finished => Attempt >= Total ||
+            (readAppearance != null || forefoot != null ? bestAppearance == 0 :
+                visibility != null && VisibleAfter.All(remaining => remaining <= 0));
         internal bool Retrying => protectsFailedFrames != null;
         internal int ShapeStateCount => shapeStates?.Length ?? 1;
         internal int ProtectedShoeVertices => forefoot?.ProtectedVertices ?? 0;
