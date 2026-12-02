@@ -64,19 +64,19 @@ namespace AvatarWorkbench.Authoring
                 throw new InvalidOperationException("请在同一个目标副本内明确选择脚部网格和独立的鞋网格。");
             if (!(openingBias >= -.2f && openingBias <= .2f))
                 throw new InvalidOperationException("鞋口微调应在脚踝至趾骨距离的 -20% 到 +20% 内。");
-            var frames=FootFrames(target,out var feet);
+            var frames=FootFrames(target,out var feet,out var calves);
             var skin=Read(body,feet,frames,false);
-            var shell=Read(shoe,feet,frames,true);
+            var shell=Read(shoe,calves,frames,true,new AuthorParentFollow(target.transform));
             var result=Measure(frames,skin,shell,openingBias);
             ToMeshDeltas(body,result);
             return result;
         }
 
-        private static Frame[] FootFrames(Animator target,out Transform[] feet)
+        private static Frame[] FootFrames(Animator target,out Transform[] feet,out Transform[] lower)
         {
             feet = new[] {target.GetBoneTransform(HumanBodyBones.LeftFoot), target.GetBoneTransform(HumanBodyBones.RightFoot)};
             var toes = new[] {target.GetBoneTransform(HumanBodyBones.LeftToes), target.GetBoneTransform(HumanBodyBones.RightToes)};
-            var lower = new[] {target.GetBoneTransform(HumanBodyBones.LeftLowerLeg), target.GetBoneTransform(HumanBodyBones.RightLowerLeg)};
+            lower = new[] {target.GetBoneTransform(HumanBodyBones.LeftLowerLeg), target.GetBoneTransform(HumanBodyBones.RightLowerLeg)};
             var frames = new Frame[2];
             for (int i=0;i<2;i++)
             {
@@ -95,8 +95,8 @@ namespace AvatarWorkbench.Authoring
         {
             if (!rig || !rig.avatar || !rig.avatar.isValid || !rig.isHuman || !shoe || !shoe.transform.IsChildOf(rig.transform))
                 throw new InvalidOperationException("无法确认完整人形角色和所选鞋面的左右归属。");
-            var frames=FootFrames(rig,out var feet);
-            var mesh=Read(shoe,feet,frames,true);
+            var frames=FootFrames(rig,out _,out var calves);
+            var mesh=Read(shoe,calves,frames,true,new AuthorParentFollow(rig.transform));
             return ShoeSides(frames,mesh.Points,mesh.Faces,mesh.Sides);
         }
 
@@ -129,7 +129,8 @@ namespace AvatarWorkbench.Authoring
             return measured;
         }
 
-        private static Geometry Read(Renderer renderer, Transform[] feet, Frame[] frames, bool isShoe)
+        private static Geometry Read(Renderer renderer, Transform[] sideRoots, Frame[] frames, bool isShoe,
+            AuthorParentFollow follow = null)
         {
             var skin = renderer as SkinnedMeshRenderer;
             var filter = renderer.GetComponent<MeshFilter>();
@@ -173,7 +174,7 @@ namespace AvatarWorkbench.Authoring
                             throw new InvalidOperationException(renderer.name+" 含无效顶点位置。");
                     }
                     var sides=new byte[points.Length];
-                    if(skin) AssignSkinSides(skin,feet,sides);
+                    if(skin) AssignSkinSides(skin,sideRoots,sides,follow);
                     if(isShoe)
                         for(int i=0;i<points.Length;i++)
                             if(sides[i]==0) sides[i]=GeometricSide(points[i],frames);
@@ -183,13 +184,22 @@ namespace AvatarWorkbench.Authoring
             finally { if(baked) UnityEngine.Object.DestroyImmediate(baked); }
         }
 
-        private static void AssignSkinSides(SkinnedMeshRenderer renderer,Transform[] feet,byte[] sides)
+        // Shoes can contain a calf-weighted sock and laces on a private bone tree.
+        // Body samples keep using foot roots so a clothing adjustment stays local to the foot.
+        internal static byte BoneSide(Transform bone, Transform[] roots, AuthorParentFollow follow)
+        {
+            for (var node = bone; node; node = follow?.SourceOf(node) ?? node.parent)
+            {
+                if (node == roots[0]) return 1;
+                if (node == roots[1]) return 2;
+            }
+            return 0;
+        }
+
+        private static void AssignSkinSides(SkinnedMeshRenderer renderer,Transform[] roots,byte[] sides,AuthorParentFollow follow)
         {
             var bones=renderer.bones;
-            var boneSide=new byte[bones.Length];
-            for(int i=0;i<bones.Length;i++)
-                if(bones[i])
-                    boneSide[i]=(byte)(bones[i].IsChildOf(feet[0])?1:bones[i].IsChildOf(feet[1])?2:0);
+            var boneSide=Array.ConvertAll(bones,bone=>BoneSide(bone,roots,follow));
             var mesh=renderer.sharedMesh;
             var counts=mesh.GetBonesPerVertex();
             var weights=mesh.GetAllBoneWeights();

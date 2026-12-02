@@ -57,6 +57,31 @@ namespace AvatarWorkbench.Authoring.Tests
                 AuthorNativeFootPose.RequireSideMotion(1,sides,before,right,Matrix4x4.identity,false));
         }
 
+        [Test] public void FootwearSideFollowsCalfWeightsAndTheActualLaceAnchor()
+        {
+            var avatar = new GameObject("Avatar");
+            Transform Child(Transform parent, string name)
+            {
+                var node = new GameObject(name).transform;
+                node.SetParent(parent, false);
+                return node;
+            }
+            try
+            {
+                var calves = new[] { Child(avatar.transform, "Left calf"), Child(avatar.transform, "Right calf") };
+                var rightFoot = Child(calves[1], "Right foot");
+                var copiedFoot = Child(avatar.transform, "Footwear anchor");
+                var lace = Child(copiedFoot, "Lace");
+                AuthorParentFollow.Bind(copiedFoot, rightFoot);
+                var follow = new AuthorParentFollow(avatar.transform);
+
+                Assert.That(AuthorToeCoverageGeometry.BoneSide(calves[0], calves, follow), Is.EqualTo(1));
+                Assert.That(AuthorToeCoverageGeometry.BoneSide(lace, calves, follow), Is.EqualTo(2));
+                Assert.That(AuthorToeCoverageGeometry.BoneSide(lace, calves, null), Is.Zero);
+            }
+            finally { Object.DestroyImmediate(avatar); }
+        }
+
         [Test] public void AOneSidedUpperMustBePhysicallyOverTheSameFootAsItsSkin()
         {
             var length=.2f;

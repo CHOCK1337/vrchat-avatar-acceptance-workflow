@@ -277,7 +277,7 @@
     "Editor/Authoring/AuthorToeCoverageGeometry.Cavity.cs.meta": "68388d77f1d7733b0626371c7bfb21ef47208e69d1314431e4ce6347d050303b",
     "Editor/Authoring/AuthorToeCoverageGeometry.Surface.cs": "c3b1cd9a4101d51a005c5be1c9275e33308612cb0e91f2ae1a6d86758bd8fc96",
     "Editor/Authoring/AuthorToeCoverageGeometry.Surface.cs.meta": "6bb294e8a3507e1ad355508a89f2bf21c4e224a896c5fb645e86646982c2183e",
-    "Editor/Authoring/AuthorToeCoverageGeometry.cs": "400494069b300004d3fb3efad22d18e3c65e6014556c60af283a89324388489d",
+    "Editor/Authoring/AuthorToeCoverageGeometry.cs": "77d20624f51a318084f962e99660789dea6362b4e3af793d636af3efe4ca740d",
     "Editor/Authoring/AuthorToeCoverageGeometry.cs.meta": "bc046e1ddad7c50517714fed231b95c9d897d455490d78bf6304beefb8344d59",
     "Editor/Authoring/AuthorToeCoverageQuality.cs": "c5e54165c676f2cd9a0b4b06a13c84e3f0ac3ad79aa42a551cb92b2f2c6afef8",
     "Editor/Authoring/AuthorToeCoverageQuality.cs.meta": "adf4852270bea402b29d5a852d414ac19ec0b183e20289eb59a5af33c4c419a3",
@@ -299,7 +299,7 @@
     "Editor/Authoring/AuthorFootwearReview.NativePose.cs.meta": "1f03416c3461edd0f25bb60996201a75fa22b3432831a65b7cf40684efecd657",
     "Editor/Authoring/AuthorNativeFootPose.cs": "c811cb6b9305ae55bc7eb4c1a716c3d7d5f000290980e09d5a22aac518eb0b4b",
     "Editor/Authoring/AuthorNativeFootPose.cs.meta": "087fc361429e81fbc92a233743fbd858dff83f47cf3d145d5cc3250c8ff9f540",
-    "Tests/Editor/AuthorNativeFootPoseTests.cs": "9e94052592ca2930d3ffdeaacb9ba62176420e478999f1f1566d5be95533e85c",
+    "Tests/Editor/AuthorNativeFootPoseTests.cs": "3534ff13e990231da0535170e2cf27433f7d55669b9204d366d94ae87c17aa93",
     "Tests/Editor/AuthorNativeFootPoseTests.cs.meta": "d70b80096b1008d06f0ad61520f64e7fce392cedb0d11728dea081d8b5d12a8b",
     "Tests/Editor/AuthorGenericFitRootColliderTests.cs": "aea9f191724aabdf50b97f5f0a901437504b97b166ee078cc100bedcf8ffdd03",
     "Tests/Editor/AuthorGenericFitRootColliderTests.cs.meta": "8116277ba443d324c26623eb55c56a58035baeedd8bb554cc1a73d73df0de192",
@@ -1257,6 +1257,12 @@
       "3d1f5e575994afe8c7ae15ab8558d180af8878c887d5d14cdd70102aafba303b",
       "6b46f06cff0b8e360146a76672369f68af354d295354a0ac5c52593c1b2f353f",
       "2af99af3763d82bbeb1f3323cb573a20caf7d48380aecd94fe6f1e8207881137"
+    ],
+    "Editor/Authoring/AuthorToeCoverageGeometry.cs": [
+      "400494069b300004d3fb3efad22d18e3c65e6014556c60af283a89324388489d"
+    ],
+    "Tests/Editor/AuthorNativeFootPoseTests.cs": [
+      "9e94052592ca2930d3ffdeaacb9ba62176420e478999f1f1566d5be95533e85c"
     ]
   }
 }
