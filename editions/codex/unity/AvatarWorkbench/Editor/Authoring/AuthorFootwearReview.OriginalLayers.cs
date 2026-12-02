@@ -145,7 +145,11 @@ namespace AvatarWorkbench.Authoring
                 StopOriginalLayerScan("所选部件当前不可见。请重新检查当前穿搭。");
                 return;
             }
-            if (reportOpponent != renderer) ClearLayerToggle(null);
+            if (reportOpponent != renderer)
+            {
+                StopLocalPatch(null);
+                ClearLayerToggle(null);
+            }
             roles[Array.IndexOf(parts, reportOpponent)] = 0;
             reportOpponent = renderer;
             roles[index] = 1;

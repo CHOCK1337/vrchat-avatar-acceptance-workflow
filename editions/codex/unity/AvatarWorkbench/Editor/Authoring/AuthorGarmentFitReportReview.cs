@@ -30,6 +30,17 @@ namespace AvatarWorkbench.Authoring
         internal static bool CanOpen(AuthorGarmentFitBuild.FitReport report, AuthorGarmentFitBuild.PartReport part)
             => report.status != "Manual" && part?.builtAfter?.Length == AuthorFitBuiltReview.PoseNames.Length;
 
+        internal static AuthorGarmentFitBuild.OriginalLayerContact DescribeOriginalLayer(
+            Transform root, Renderer renderer, long[] crossings = null)
+        {
+            var mesh = AuthorSurfaceIntersection.MeshOf(renderer);
+            return new AuthorGarmentFitBuild.OriginalLayerContact {
+                path = AnimationUtility.CalculateTransformPath(renderer.transform, root),
+                meshId = EditorUtility.IsPersistent(mesh) ? AuthorAssets.ObjectId(mesh) : "",
+                crossings = crossings
+            };
+        }
+
         internal static Renderer ResolveOriginalLayer(Transform root, Renderer[] available,
             AuthorGarmentFitBuild.OriginalLayerContact contact)
         {

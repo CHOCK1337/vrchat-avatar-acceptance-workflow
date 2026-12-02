@@ -63,11 +63,20 @@ namespace AvatarWorkbench.Authoring
 
         void StartLocalPatch(PatchView view)
         {
-            if (!ReviewingReport || reportOpponent != reportBody || !fitReport.builtMenuVerified)
-                throw new InvalidOperationException("请从验过穿脱的报告打开衣片与身体的复核。");
+            if (!ReviewingReport || !fitReport.builtMenuVerified || !Shown(reportOpponent))
+                throw new InvalidOperationException("请从验过穿脱的报告打开两层当前可见的网格。");
+            AuthorGarmentFitBuild.OriginalLayerContact originalLayer = null;
+            if (reportOpponent != reportBody)
+            {
+                if (view != null)
+                    throw new InvalidOperationException("露肤框选需要使用身体作为对照。");
+                originalLayer = AuthorGarmentFitReportReview.DescribeOriginalLayer(copy.transform, reportOpponent);
+                if (string.IsNullOrEmpty(originalLayer.meshId))
+                    throw new InvalidOperationException("这个构建网格无法通过原资产确认。请在候选中手动调整。");
+            }
             StopLocalPatch(null);
             AuthorSurfaceIntersectionWindow.PreviewChanging(copy);
-            localPatch = new LocalPatchTrial(reportCandidate, reportCandidateHash, fitReport, reportPart, reportPose, view);
+            localPatch = new LocalPatchTrial(reportCandidate, reportCandidateHash, fitReport, reportPart, reportPose, view, originalLayer);
             Repaint();
         }
 
@@ -105,8 +114,9 @@ namespace AvatarWorkbench.Authoring
         {
             if (localPatch == null)
             {
-                if (reportOpponent == reportBody && fitReport.builtMenuVerified && reportPart.builtAfter[reportPose] > 0 &&
-                    GUILayout.Button("试算这处穿模的局部修形"))
+                bool body = reportOpponent == reportBody;
+                if (fitReport.builtMenuVerified && (body ? reportPart.builtAfter[reportPose] > 0 : Shown(reportOpponent)) &&
+                    GUILayout.Button(body ? "试算这处穿模的局部修形" : "试算这两层的局部修形"))
                 {
                     try { BeginLocalPatch(); }
                     catch (InvalidOperationException e) { StopLocalPatch(e.Message); }
@@ -146,6 +156,9 @@ namespace AvatarWorkbench.Authoring
             readonly AuthorFootwearReview worker;
             readonly SkinnedMeshRenderer cloth;
             readonly Renderer[] layers;
+            readonly Renderer[] originalLayers;
+            readonly int bodyLayer;
+            readonly string comparison;
             readonly float[] weights;
             readonly Mesh original;
             readonly Action<int> pose;
@@ -178,15 +191,17 @@ namespace AvatarWorkbench.Authoring
                 internal AuthorSurfaceIntersection.EditedContactFrame Self;
             }
             Vector3[] handoffVertices;
-            long[] handoffCounts;
+            long[][] handoffCounts;
             Bounds handoffBounds;
             string handoffIssue, ended;
             internal bool CanTakeOver => handoffVertices != null && !Ready;
             internal bool Ready { get; private set; }
             internal bool Finished => Ready || ended != null;
             internal GameObject Saved { get; private set; }
-            internal long[] Before => search.Before.Take(AuthorFitBuiltReview.PoseNames.Length).Select(row => row[0]).ToArray();
-            internal long[] After => search.After?.Take(AuthorFitBuiltReview.PoseNames.Length).Select(row => row[0]).ToArray();
+            static long[] PoseCounts(long[][] counts, int layer)
+                => counts?.Take(AuthorFitBuiltReview.PoseNames.Length).Select(row => row[layer]).ToArray();
+            internal long[] Before => PoseCounts(search.Before, 0);
+            internal long[] After => PoseCounts(search.After, 0);
             internal int ComparedFrames { get; private set; }
             int MotionChecks => motionPoses.Length * AuthorSurfaceMotion.FrameCount * search.ShapeStateCount;
             string Coverage => fittingForefoot
@@ -201,7 +216,7 @@ namespace AvatarWorkbench.Authoring
             string FxCoverage => checkedFxStates == 0 ? "" :
                 $" 构建后 {checkedFxStates} 组实际形态各核对四姿势，另作 {checkedFxMotion} 次形态与动作逐帧对照。";
             internal string Status => ended ?? (Ready
-                ? $"身体交面 {string.Join(" / ", Before)} → {string.Join(" / ", After)}。{Coverage}{FxCoverage} 可另存后检查原材质覆盖。{(ComparedFrames > 0 ? $" 已复核 {ComparedFrames} 帧动骨。" : "")}"
+                ? $"{comparison}交面 {string.Join(" / ", Before)} → {string.Join(" / ", After)}。{Coverage}{FxCoverage} 可另存后检查原材质覆盖。{(ComparedFrames > 0 ? $" 已复核 {ComparedFrames} 帧动骨。" : "")}"
                 : fxStatus ?? (!search.Finished
                     ? (search.Retrying
                         ? $"按 {failedFrames.Count} 个失败帧筛选其他修形 · {search.Attempt} / {search.Total}"
@@ -209,7 +224,7 @@ namespace AvatarWorkbench.Authoring
                     : $"{(motionIssue == null ? "正在复测同一组动骨姿势" : "正在收集其他动作失败帧")} · {motionSample} / {MotionChecks} 次"));
 
             internal LocalPatchTrial(GameObject candidate, Hash128 expected, AuthorGarmentFitBuild.FitReport report,
-                AuthorGarmentFitBuild.PartReport part, int anchor, PatchView view)
+                AuthorGarmentFitBuild.PartReport part, int anchor, PatchView view, AuthorGarmentFitBuild.OriginalLayerContact originalLayer)
             {
                 this.anchor = anchor;
                 fittingForefoot = view != null && view.ShoeSides != 0;
@@ -234,7 +249,13 @@ namespace AvatarWorkbench.Authoring
                     int switchIndex = AuthorGarmentFitReportReview.MenuIndex(worker.toggleNames ?? Array.Empty<string>(), report.menuLabel);
                     worker.SampleToggle(switchIndex, 2);
                     if (!Shown(cloth) || !Shown(body)) throw new InvalidOperationException("当前穿衣菜单未显示所选衣片和身体。");
-                    layers = new[] { (Renderer)body }.Concat(worker.parts.Where(r => r != cloth && r != body && Shown(r))).ToArray();
+                    originalLayers = VisibleOriginalLayers(worker.parts, built.outfit, body, built.owned);
+                    var opponent = originalLayer == null ? body :
+                        AuthorGarmentFitReportReview.ResolveOriginalLayer(worker.copy.transform, originalLayers, originalLayer);
+                    comparison = originalLayer == null ? "身体" : opponent.name + " 的";
+                    var leading = opponent == body ? new[] { opponent } : new[] { opponent, body };
+                    bodyLayer = Array.IndexOf(leading, body);
+                    layers = leading.Concat(worker.parts.Where(r => r != cloth && !leading.Contains(r) && Shown(r))).ToArray();
                     var builtRig = worker.copy.GetComponent<Animator>();
                     var authored = source.GetComponent<Animator>();
                     if (!builtRig || !authored || !builtRig.isHuman || !authored.isHuman)
@@ -243,8 +264,9 @@ namespace AvatarWorkbench.Authoring
                     var rest = worker.copy.GetComponentsInChildren<Transform>(true).Select(t =>
                         (Bone: t, Position: t.localPosition, Rotation: t.localRotation)).ToArray();
                     var parents = new AuthorParentFollow(worker.copy.transform);
-                    if (parents.HasUnsampledParentFor(body) || parents.HasUnsampledParentFor(cloth))
-                        throw new InvalidOperationException("衣片或身体有暂时无法求解的父约束，请先核对绑定。");
+                    if (parents.HasUnsampledParentFor(body) || parents.HasUnsampledParentFor(cloth) ||
+                        (opponent != body && parents.HasUnsampledParentFor(opponent)))
+                        throw new InvalidOperationException("衣片或对照部件有暂时无法求解的父约束，请先核对绑定。");
                     pose = index =>
                     {
                         foreach (var joint in rest) joint.Bone.SetLocalPositionAndRotation(joint.Position, joint.Rotation);
@@ -735,7 +757,7 @@ namespace AvatarWorkbench.Authoring
             void LeaveFxForReview(string finding)
             {
                 handoffVertices = search.Winner;
-                handoffCounts = After;
+                handoffCounts = search.After;
                 handoffBounds = bounds;
                 handoffIssue = finding;
                 ended = finding + "可另存待调整候选或取消。";
@@ -748,7 +770,7 @@ namespace AvatarWorkbench.Authoring
                 if (handoffVertices == null)
                 {
                     handoffVertices = search.Winner;
-                    handoffCounts = After;
+                    handoffCounts = search.After;
                     handoffBounds = bounds;
                     handoffIssue = motionIssue;
                 }
@@ -766,8 +788,8 @@ namespace AvatarWorkbench.Authoring
             {
                 EnsureSource();
                 if (Saved) return Saved;
-                var after = manual ? handoffCounts : After;
-                string finding = $"局部修形 · {partPath} · 固定姿势身体交面 {string.Join(" / ", Before)} → {string.Join(" / ", after)}。";
+                var after = manual ? handoffCounts : search.After;
+                string finding = $"局部修形 · {partPath} · 固定姿势{comparison}交面 {string.Join(" / ", Before)} → {string.Join(" / ", PoseCounts(after, 0))}。";
                 string note = manual
                     ? "待手动调整。" + handoffIssue + finding
                     : finding + Coverage + FxCoverage + (ComparedFrames > 0 ? $" 另测 {ComparedFrames} 帧{(fittingForefoot ? $"（{MotionChecks} 次对比）" : "")}，其他衣层及网格内部均未增加交面。" :
@@ -789,14 +811,28 @@ namespace AvatarWorkbench.Authoring
                     var record = next.parts.Single(p => p.path == partPath);
                     record.meshAsset = meshPath;
                     record.candidateMeshId = AuthorAssets.ObjectId(mesh);
-                    record.builtBefore = Before;
-                    record.builtAfter = after;
+                    record.builtBefore = PoseCounts(search.Before, bodyLayer);
+                    record.builtAfter = PoseCounts(after, bodyLayer);
+                    record.originalLayerContacts = OriginalContacts(after);
                     record.builtCorrection = !manual;
                     if (manual) record.needsReview = true;
                     else if (winningGrips != null) record.handChecks = winningGrips;
                     record.summary += " " + note;
                     next.status = "NeedsReview";
                 }, note);
+            }
+
+            AuthorGarmentFitBuild.OriginalLayerContact[] OriginalContacts(long[][] counts)
+            {
+                var contacts = new List<AuthorGarmentFitBuild.OriginalLayerContact>();
+                foreach (var layer in originalLayers)
+                {
+                    var crossings = PoseCounts(counts, Array.IndexOf(layers, layer));
+                    if (crossings.Any(count => count > 0))
+                        contacts.Add(AuthorGarmentFitReportReview.DescribeOriginalLayer(worker.copy.transform, layer, crossings));
+                }
+                return contacts.OrderByDescending(contact => contact.crossings.Max())
+                    .ThenBy(contact => contact.path, StringComparer.Ordinal).ToArray();
             }
 
             public void Dispose()

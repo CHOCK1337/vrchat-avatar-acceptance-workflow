@@ -56,7 +56,6 @@ namespace AvatarWorkbench.Authoring
             }
             finally { pose(0); }
 
-            var paths = layers.Select(layer => UnityEditor.AnimationUtility.CalculateTransformPath(layer.transform, root)).ToArray();
             for (int piece = 0; piece < rows.Length; piece++)
             {
                 var contacts = new List<AuthorGarmentFitBuild.OriginalLayerContact>();
@@ -64,11 +63,7 @@ namespace AvatarWorkbench.Authoring
                 {
                     var crossings = evidence.Select(counts => counts[piece, layer]).ToArray();
                     if (!crossings.Any(count => count > 0)) continue;
-                    var mesh = AuthorSurfaceIntersection.MeshOf(layers[layer]);
-                    contacts.Add(new AuthorGarmentFitBuild.OriginalLayerContact {
-                        path = paths[layer], crossings = crossings,
-                        meshId = UnityEditor.EditorUtility.IsPersistent(mesh) ? AuthorAssets.ObjectId(mesh) : ""
-                    });
+                    contacts.Add(AuthorGarmentFitReportReview.DescribeOriginalLayer(root, layers[layer], crossings));
                 }
                 rows[piece].originalLayerContacts = contacts.OrderByDescending(contact => contact.crossings.Max())
                     .ThenBy(contact => contact.path, StringComparer.Ordinal).ToArray();

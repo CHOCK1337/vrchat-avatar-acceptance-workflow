@@ -62,10 +62,10 @@ namespace AvatarWorkbench.Authoring
             }
         }
 
-        internal bool HasUnsampledParentFor(SkinnedMeshRenderer renderer)
+        internal bool HasUnsampledParentFor(Renderer renderer)
         {
             if (unsampledParents.Length == 0) return false;
-            var bones = renderer.bones;
+            var bones = renderer is SkinnedMeshRenderer skin ? skin.bones : Array.Empty<Transform>();
             return unsampledParents.Any(ancestor => renderer.transform.IsChildOf(ancestor) ||
                 bones.Any(bone => bone && bone.IsChildOf(ancestor)));
         }
