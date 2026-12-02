@@ -105,13 +105,17 @@ namespace AvatarWorkbench.Authoring
             reportInspection.ShapeLinks = shapeLinks;
             reportInspection.FrameMotionSurface = FrameMotionSurface;
             reportInspection.ShowContactArea = PreviewContactArea;
-            if (reportGrip == 0 && reportOpponent == reportBody && reportCandidate && reportOutfit)
+            if (!WornShapePreviewActive && reportGrip == 0 && reportOpponent == reportBody && reportCandidate && reportOutfit)
                 reportInspection.BindFitCollider(reportCandidate, fitReport, reportOutfit, reportGarment, reportBody, reportCandidateHash);
             reportInspection.BeginFocused(reportGarment, reportOpponent);
         }
 
         void ForgetReport()
         {
+            RestoreWornShapePreview(false);
+            wornShapeChoice = -1;
+            wornShapeVariant = null;
+            wornShapeMessage = null;
             StopDrivenNeighbor();
             StopLocalPatch(null);
             StopOriginalLayerScan(null);
@@ -136,6 +140,7 @@ namespace AvatarWorkbench.Authoring
 
         void ChangeReportGrip(int grip)
         {
+            RestoreWornShapePreview(false);
             StopDrivenNeighbor();
             StopLocalPatch(null);
             StopOriginalLayerScan(null);
@@ -160,12 +165,13 @@ namespace AvatarWorkbench.Authoring
                 int nextGrip = EditorGUILayout.Popup("手势", Array.IndexOf(options, reportGrip), options.Select(AuthorHandPoses.Label).ToArray());
                 if (options[nextGrip] != reportGrip) ChangeReportGrip(options[nextGrip]);
             }
-            if (reportGrip == 0)
+            DrawWornShape();
+            if (!WornShapePreviewActive && reportGrip == 0)
             {
                 DrawDrivenNeighbor();
                 if (drivenTrial == null) DrawLocalPatch();
             }
-            DrawOriginalLayers();
+            if (!WornShapePreviewActive) DrawOriginalLayers();
             int next = GUILayout.Toolbar(mode, reportOpponent == reportBody ? ReportModes : LayerModes);
             if (next != mode)
             {

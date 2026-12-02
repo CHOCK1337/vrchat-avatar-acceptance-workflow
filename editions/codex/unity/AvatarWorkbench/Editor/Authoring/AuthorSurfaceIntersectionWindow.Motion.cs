@@ -117,8 +117,14 @@ namespace AvatarWorkbench.Authoring
         internal void BindFitCollider(GameObject source, AuthorGarmentFitBuild.FitReport report, Transform outfit,
             SkinnedMeshRenderer cloth, SkinnedMeshRenderer body, Hash128 sourceHash)
         {
+            if (!previewRoot || !cloth.transform.IsChildOf(previewRoot.transform)) return;
             fitColliderContext = new FitColliderContext { Source = source, Report = report, Outfit = outfit, Cloth = cloth, Body = body,
                 SourceHash = sourceHash };
+        }
+
+        internal void ClearFitCollider(GameObject root)
+        {
+            if (previewRoot == root) fitColliderContext = null;
         }
 
         bool FitColliderTarget(Renderer a, int slotA, Renderer b, int slotB) =>

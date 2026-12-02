@@ -153,13 +153,13 @@ namespace AvatarWorkbench.Authoring
                     EditorGUILayout.LabelField($"蓝色标出选区中趾骨前的身体。{comparison.separatedToes} 个像素和衣片相隔较远，" +
                         $"{comparison.toesOutside} 个像素超出衣片轮廓。可换侧面与原版核对鞋头、鞋口及袜层。",
                         EditorStyles.wordWrappedMiniLabel);
-                if (mode == 0 && reportGrip == 0 && fitReport.builtMenuVerified && comparison.nearSkin > 0 &&
+                if (!WornShapePreviewActive && mode == 0 && reportGrip == 0 && fitReport.builtMenuVerified && comparison.nearSkin > 0 &&
                     localPatch == null && GUILayout.Button(body ? "试修框选露肤" : "试修框选的层间穿插"))
                 {
                     try { BeginVisibleSkinPatch(); }
                     catch (Exception failure) { StopLocalPatch(failure.GetBaseException().Message); }
                 }
-                if (mode == 0 && reportGrip == 0 && fitReport.builtMenuVerified && comparison.shoeSides != 0 &&
+                if (!WornShapePreviewActive && mode == 0 && reportGrip == 0 && fitReport.builtMenuVerified && comparison.shoeSides != 0 &&
                     localPatch == null && GUILayout.Button(new GUIContent("试修闭合鞋头", "将需要遮住的脚趾和鞋底一起框选。")))
                 {
                     try { BeginForefootSkinPatch(); }

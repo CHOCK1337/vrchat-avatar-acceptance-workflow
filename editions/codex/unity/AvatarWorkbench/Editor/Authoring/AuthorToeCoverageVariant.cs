@@ -173,32 +173,7 @@ namespace AvatarWorkbench.Authoring
         }
 
         static GameObject Attach(Transform shoe, SkinnedMeshRenderer target, GameObject avatar, int index, string shapeName, float weight)
-        {
-            var changerType = AuthorBridge.Ma("ModularAvatarShapeChanger");
-            if (changerType == null) throw new InvalidOperationException("当前 MA 缺少 Shape Changer。");
-            var node = new GameObject("AW Closed Toe Coverage " + index);
-            node.transform.SetParent(shoe, false);
-            using (var changer = new SerializedObject(node.AddComponent(changerType)))
-            {
-                var shapes = changer.FindProperty("m_shapes");
-                if (shapes == null || !shapes.isArray) throw new InvalidOperationException("当前 MA 无法序列化脚趾形态控制。");
-                shapes.arraySize=1;
-                var shape=shapes.GetArrayElementAtIndex(0);
-                var binding = shape.FindPropertyRelative("Object");
-                var path = PathOf(target, avatar);
-                binding.FindPropertyRelative("referencePath").stringValue = path.Length == 0 ?
-                    (string)AuthorBridge.Ma("AvatarObjectReference").GetField("AVATAR_ROOT").GetValue(null) : path;
-                binding.FindPropertyRelative("targetObject").objectReferenceValue = target.gameObject;
-                shape.FindPropertyRelative("ShapeName").stringValue = shapeName;
-                var operation = shape.FindPropertyRelative("ChangeType");
-                int set = Array.IndexOf(operation.enumNames,"Set");
-                if (set < 0) throw new InvalidOperationException("MA 未提供形态赋值模式。");
-                operation.enumValueIndex = set;
-                shape.FindPropertyRelative("Value").floatValue = weight;
-                changer.ApplyModifiedPropertiesWithoutUndo();
-            }
-            return node;
-        }
+            => AuthorWornShape.Attach(shoe, target, avatar, "AW Closed Toe Coverage " + index, shapeName, weight);
 
         internal static string Build(GameObject previewPrefab, SkinnedMeshRenderer body, Renderer shoe,
             SkinnedMeshRenderer[] socks, bool closedToe, float openingBias, string outputFolder)
