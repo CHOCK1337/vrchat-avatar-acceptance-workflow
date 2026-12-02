@@ -255,7 +255,7 @@
     "Editor/Authoring/AuthorFitShading.cs.meta": "dd66a1fd1fed0deeb3e700ab04c3e5ed37eac7119087badc67be5f0613d37130",
     "Editor/Authoring/AuthorGarmentFitBuild.PhysicsMenu.cs": "bb2eec59b8200938751b212c67f11ab70932f00bcb955bb94c5309e586c18c19",
     "Editor/Authoring/AuthorGarmentFitBuild.PhysicsMenu.cs.meta": "e654801e7711da756c379d10e48c3a4e688ba945ac76397ce1e82780ad5af11a",
-    "Editor/Authoring/AuthorGarmentFitBuild.cs": "68699c09679ff6ad23fde8824b22a82f97f92950f475d445b0a748e7595d5df5",
+    "Editor/Authoring/AuthorGarmentFitBuild.cs": "9df169dd8c26abbe0461606d3822d57984c34ebf4bd3abc9b0c53b9d450886b1",
     "Editor/Authoring/AuthorGarmentFitBuild.cs.meta": "044535ee6a221a9ad5399ca2ece37c0eba9f94137565f7764479c1e78b3a2aba",
     "Editor/Authoring/AuthorGarmentFitWindow.cs": "9190e3c43111286ea64c32f8756b4b042a43432afc321d09b60a7042e78bf8c1",
     "Editor/Authoring/AuthorGarmentFitWindow.cs.meta": "b3cc636e657bb7009a6959ffe8df8b40f4a85f2faa1df08c315b33bbf0bca412",
@@ -271,7 +271,7 @@
     "Editor/Authoring/AuthorGenericFitSegments.cs.meta": "3f04319f690201150a6ff6c2ee4dd5c66351aef08bcf7419d2fdb9f09ed3f32a",
     "Tests/Editor/AuthorFitClearanceTests.cs": "d64258e60175cdde16dc74e9406709eb410ac665cacb5f5a224cbb3ecad54973",
     "Tests/Editor/AuthorFitClearanceTests.cs.meta": "cbe1ecb689fa5a6238ce70fe1b05925087da7ad2e68c9ab5c2fcd1b809f1836a",
-    "Tests/Editor/AuthorGenericFitTests.cs": "34ac657e05e5ebda8fa1c299cceeb869200e3efa6f91a60beefa40142bb444cc",
+    "Tests/Editor/AuthorGenericFitTests.cs": "134cc27e75afdfa6b578851a9fa83fdc12ea569fe8f7143b1714655a8db82a4d",
     "Tests/Editor/AuthorGenericFitTests.cs.meta": "ae545a666c4f2f9a5a50096b944fadb5a69e76c2025d9be8d505f175ea4bba0a",
     "Editor/Authoring/AuthorToeCoverageGeometry.Cavity.cs": "742d86aa86eda53514eb0e5e693ed381712e5db879e4e7ebd1c48e68454629c1",
     "Editor/Authoring/AuthorToeCoverageGeometry.Cavity.cs.meta": "68388d77f1d7733b0626371c7bfb21ef47208e69d1314431e4ce6347d050303b",
@@ -356,7 +356,9 @@
     "Editor/Authoring/AuthorFitLimbClearance.Mixed.cs": "bf05f116a21794c2a77a8148a7dfb5b6ee4c0cfb5704ece76a087560f3727335",
     "Editor/Authoring/AuthorFitLimbClearance.Mixed.cs.meta": "428293a77e4c9465f8a93200518a2fd4761d6ea8fea2d419fed1fb69ab58d7dc",
     "Editor/Authoring/AuthorFitShoeForefoot.cs": "f3b0bb43967e98ca9d6e58f6ec27be2f5f4b52157b05a8dd625f6f3c01d38ed7",
-    "Editor/Authoring/AuthorFitShoeForefoot.cs.meta": "dcfeb5e1a9ec89d1b66126e962d5588ec76b572d690ddf28ebb94c7270585a96"
+    "Editor/Authoring/AuthorFitShoeForefoot.cs.meta": "dcfeb5e1a9ec89d1b66126e962d5588ec76b572d690ddf28ebb94c7270585a96",
+    "Editor/Authoring/AuthorFitFxReturn.cs": "e04f1d5f9a81d3bf7e513f1f2abdb1c1d10ee908ace30ebb6e241d1da104c2f7",
+    "Editor/Authoring/AuthorFitFxReturn.cs.meta": "e78353d6cb0729730bcbfcc0d1dd4024cc433e4937104c4db290f3b9f20fd089"
   },
   "baseline_files": {
     "BOOTH_NOTICE.md": [
@@ -1171,7 +1173,8 @@
       "8dab00c0f4a5a65b68369c23edd55b4102d43654c2056769428b71eb0585dc0d",
       "66a44888d10c32af7756b42cb774f68ae37ef35f7ef9a540aed8b40fe78b81a5",
       "d61b2ca74b50f0069ee8627eb8f34abe87ef2799002b0a83e654c13724955dc1",
-      "6590849fc90bd9c7a8c668d7e37dfd771d09f003a04c74c916afb2f6df8f33b9"
+      "6590849fc90bd9c7a8c668d7e37dfd771d09f003a04c74c916afb2f6df8f33b9",
+      "68699c09679ff6ad23fde8824b22a82f97f92950f475d445b0a748e7595d5df5"
     ],
     "Editor/Authoring/AuthorFitClearance.cs": [
       "eb872cf58f2ac18bcc1e3649cb473f5a8c3c3f639080801fc89874f15546d8ba",
@@ -1196,7 +1199,8 @@
     "Tests/Editor/AuthorGenericFitTests.cs": [
       "d032168d6330bdb49f6bd3095164871771f987a9fc469ad9b7695e639f833273",
       "6917f69312cb1ce0d7d04d6cc051afc057fc967f0c15788d3009603b97a0c4d1",
-      "04f9cb6af029937f8cb4972f1829e7b0f2563ba220d6b8bb25bc6bc96df709fa"
+      "04f9cb6af029937f8cb4972f1829e7b0f2563ba220d6b8bb25bc6bc96df709fa",
+      "34ac657e05e5ebda8fa1c299cceeb869200e3efa6f91a60beefa40142bb444cc"
     ],
     "Editor/Authoring/AuthorParentFollow.cs": [
       "dfc2356b865f0c0107fc24259e02ad9d6d57c06d3af7fbb4827273cdaae458ac",

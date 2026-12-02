@@ -11,6 +11,25 @@ namespace AvatarWorkbench.Authoring.Tests
     {
         private readonly List<Object> owned = new List<Object>();
 
+        [Test]
+        public void IndependentFxArmsGetSeparateNeutralClipsWithTheirOwnAuthoredWeights()
+        {
+            var neutral = Own(new AnimationClip());
+            var timer = UnityEditor.EditorCurveBinding.FloatCurve("", typeof(Transform), "m_LocalPosition.x");
+            UnityEditor.AnimationUtility.SetEditorCurve(neutral, timer, AnimationCurve.Constant(0, 1, 1));
+            var left = UnityEditor.EditorCurveBinding.FloatCurve("Shirt", typeof(SkinnedMeshRenderer), "blendShape.OpenL");
+            var right = UnityEditor.EditorCurveBinding.FloatCurve("Shirt", typeof(SkinnedMeshRenderer), "blendShape.OpenR");
+            var l = Own(AuthorFitFxReturn.WithReturnCurves(neutral, new[] { new AuthorFitFxReturn.Track { Binding = left, Rest = 15 } }));
+            var r = Own(AuthorFitFxReturn.WithReturnCurves(neutral, new[] { new AuthorFitFxReturn.Track { Binding = right, Rest = 8 } }));
+            Assert.That(UnityEditor.AnimationUtility.GetEditorCurve(l, left).Evaluate(.5f), Is.EqualTo(15));
+            Assert.That(UnityEditor.AnimationUtility.GetEditorCurve(r, right).Evaluate(.5f), Is.EqualTo(8));
+            Assert.That(UnityEditor.AnimationUtility.GetEditorCurve(l, right), Is.Null);
+            Assert.That(UnityEditor.AnimationUtility.GetEditorCurve(r, left), Is.Null);
+            Assert.That(UnityEditor.AnimationUtility.GetCurveBindings(neutral), Is.EqualTo(new[] { timer }));
+            Assert.That(l.length, Is.EqualTo(neutral.length));
+            Assert.That(r.length, Is.EqualTo(neutral.length));
+        }
+
         [TearDown]
         public void Release()
         {

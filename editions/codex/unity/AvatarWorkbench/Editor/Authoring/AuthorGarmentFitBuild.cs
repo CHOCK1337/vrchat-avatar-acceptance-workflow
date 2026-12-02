@@ -234,6 +234,7 @@ namespace AvatarWorkbench.Authoring
                     report.parts[i].meshAsset = path;
                     report.parts[i].candidateMeshId = AuthorAssets.ObjectId(meshes[i]);
                 }
+                if (!manual) AuthorFitFxReturn.Repair(dst, outfit, folder, report, progress);
                 report.preview = folder + "/Preview.prefab";
                 AuthorBridge.Save(dst, report.preview);
                 report.previewId = AuthorAssets.ObjectId(AssetDatabase.LoadAssetAtPath<GameObject>(report.preview));
