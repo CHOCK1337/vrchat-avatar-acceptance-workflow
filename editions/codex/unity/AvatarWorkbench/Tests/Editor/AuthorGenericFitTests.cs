@@ -39,6 +39,20 @@ namespace AvatarWorkbench.Authoring.Tests
             Assert.That(values, Is.EqualTo(new[] { 0f, .125f, .25f, .375f, .5f, .625f, .75f, .875f, 1f }));
         }
 
+        [Test]
+        public void PlayableTimeSamplingIncludesShortActivationBetweenShapeEndpoints()
+        {
+            var clip = Own(new AnimationClip());
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Coat", typeof(SkinnedMeshRenderer), "blendShape.Stretch"),
+                AnimationCurve.Linear(0, 0, 2, 100));
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Coat/Collider", typeof(GameObject), "m_IsActive"),
+                new AnimationCurve(new Keyframe(0, 0), new Keyframe(.8f, 1), new Keyframe(1.6f, 0)));
+            var thresholds = AuthorFootwearReview.DrivenTimeThresholds(clip, "Coat");
+            var stops = AuthorFootwearReview.DrivenShapeStops(thresholds, 0);
+            Assert.That(stops, Is.EqualTo(new[] {0f, .2f, .4f, .6f, .8f, .9f, 1f}).Within(1e-5f));
+            Assert.That(AuthorFootwearReview.DrivenTimeThresholds(clip, "Shirt"), Is.Empty);
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void AuthoredMergeAffixesUseTheDeclaredHierarchyAndKeepIndependentBones(bool duplicate)
@@ -81,6 +95,45 @@ namespace AvatarWorkbench.Authoring.Tests
             var other = Skin(outfit, new[] { unconfigured }, new[] { Vector3.zero, Vector3.up, Vector3.forward },
                 new[] { One(0), One(0), One(0) });
             Assert.Throws<AuthorGenericFit.ReviewException>(() => plan.Fit(other));
+        }
+
+        [TestCase("matched")]
+        [TestCase("duplicate")]
+        [TestCase("displaced")]
+        public void UndeclaredSuffixRequiresUniqueSourcePathsAndRestJointPositions(string mode)
+        {
+            var source = AvatarRig("source", .24f, .26f, withArmature: true);
+            var target = AvatarRig("target", .29f, .31f);
+            var outfit = Child(target.transform, "Dress", Vector3.zero);
+            var armature = Child(outfit, "Armature (Dress)", Vector3.zero);
+            Transform Joint(Transform parent, HumanBodyBones role)
+            {
+                var bone = Proxy(source, target, parent, role);
+                bone.name += " (Dress)";
+                return bone;
+            }
+            var hips = Joint(armature, HumanBodyBones.Hips);
+            var spine = Joint(hips, HumanBodyBones.Spine);
+            var chest = Joint(spine, HumanBodyBones.Chest);
+            var trim = Child(chest, "Ribbon strap", Vector3.forward * .05f);
+            var localHip = Joint(trim, HumanBodyBones.Hips);
+            if (mode == "duplicate") Joint(spine, HumanBodyBones.Chest);
+            if (mode == "displaced") chest.localPosition += Vector3.right * .08f;
+
+            var cloth = Skin(outfit, new[] { chest, localHip }, new[] { Vector3.zero, Vector3.up, Vector3.forward },
+                new[] { One(0), One(0), One(1) });
+            var plan = AuthorGenericFit.Prepare(source, target, outfit);
+            if (mode != "matched")
+            {
+                Assert.Throws<AuthorGenericFit.ReviewException>(() => plan.Fit(cloth));
+                return;
+            }
+
+            var fit = plan.Fit(cloth);
+            Own(fit.Mesh);
+            Assert.That(fit.Bones[0], Is.SameAs(target.GetBoneTransform(HumanBodyBones.Chest)));
+            Assert.That(fit.Bones[1], Is.SameAs(localHip));
+            Assert.That(trim.IsChildOf(chest), Is.True);
         }
 
         [Test]
@@ -224,7 +277,7 @@ namespace AvatarWorkbench.Authoring.Tests
             return result;
         }
 
-        private Animator AvatarRig(string prefix,float leftArm,float rightArm)
+        private Animator AvatarRig(string prefix,float leftArm,float rightArm,bool withArmature=false)
         {
             var root=Own(new GameObject(prefix)).transform;
             var rows=new Dictionary<HumanBodyBones,Transform>();
@@ -234,7 +287,8 @@ namespace AvatarWorkbench.Authoring.Tests
                 rows.Add(role,bone);
                 return bone;
             }
-            var hips=Bone(HumanBodyBones.Hips,root,0,1);
+            var container = withArmature ? Child(root,"Armature",Vector3.zero) : root;
+            var hips=Bone(HumanBodyBones.Hips,container,0,1);
             var spine=Bone(HumanBodyBones.Spine,hips,0,.17f);
             var chest=Bone(HumanBodyBones.Chest,spine,0,.22f);
             var neck=Bone(HumanBodyBones.Neck,chest,0,.18f);

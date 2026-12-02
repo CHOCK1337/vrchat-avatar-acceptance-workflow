@@ -126,6 +126,9 @@ namespace AvatarWorkbench.Authoring
             fitReport = null;
             reportPart = null;
             reportPoseLabel = null;
+            reportAxes = null;
+            previewAxis = previewStop = 0;
+            previewDriveLabel = null;
             reportHands = null;
             reportHandParents = null;
             reportGrip = 0;
@@ -150,7 +153,7 @@ namespace AvatarWorkbench.Authoring
 
         void DrawReportControls()
         {
-            EditorGUILayout.LabelField(reportPoseLabel, EditorStyles.wordWrappedLabel);
+            EditorGUILayout.LabelField(previewDriveLabel ?? reportPoseLabel, EditorStyles.wordWrappedLabel);
             if (reportHands != null)
             {
                 var options = Enumerable.Range(0, AuthorHandPoses.Both + 1).Where(side => (side & reportHands.Sides) == side).ToArray();

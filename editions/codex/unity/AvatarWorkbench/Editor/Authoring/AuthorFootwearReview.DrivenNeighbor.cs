@@ -15,6 +15,9 @@ namespace AvatarWorkbench.Authoring
         string drivenMessage;
         int drivenNeighbor;
         bool showDrivenTool;
+        DrivenNeighborTrial.Axis[] reportAxes;
+        int previewAxis, previewStop;
+        string previewDriveLabel;
 
         void StartDrivenNeighbor(AuthorGarmentFitBuild.PartReport neighbor)
         {
@@ -52,13 +55,30 @@ namespace AvatarWorkbench.Authoring
                 .Distinct().OrderBy(value => value).ToArray();
         }
 
+        internal static float[] DrivenTimeThresholds(AnimationClip clip, string path)
+        {
+            if (!clip || clip.length <= 0) return Array.Empty<float>();
+            var bindings = AnimationUtility.GetCurveBindings(clip);
+            if (!bindings.Any(binding => ShapeBinding(binding, path))) return Array.Empty<float>();
+            return bindings.Where(binding => ShapeBinding(binding, path) ||
+                binding.type == typeof(GameObject) && binding.propertyName == "m_IsActive" ||
+                typeof(Behaviour).IsAssignableFrom(binding.type) && binding.propertyName == "m_Enabled")
+                .SelectMany(binding => AnimationUtility.GetEditorCurve(clip, binding).keys)
+                .Select(key => Mathf.Clamp01(key.time / clip.length)).Append(0f).Append(1f).Distinct().ToArray();
+        }
+
+        static bool ShapeBinding(EditorCurveBinding binding, string path) => binding.path == path &&
+            binding.type == typeof(SkinnedMeshRenderer) &&
+            binding.propertyName.StartsWith(AuthorFitFxReturn.ShapePrefix, StringComparison.Ordinal);
+
         void DrawDrivenNeighbor()
         {
             if (!fitReport.builtMenuVerified) return;
             var choices = fitReport.parts.Where(part => part != reportPart && AuthorGarmentFitReportReview.CanOpen(fitReport, part)).ToArray();
-            if (choices.Length == 0) return;
             showDrivenTool = EditorGUILayout.Foldout(showDrivenTool, "驱动档位与邻层穿插", true);
             if (!showDrivenTool) return;
+            if (drivenTrial == null) DrawDrivePreview();
+            if (choices.Length == 0) return;
             if (drivenTrial == null)
             {
                 drivenNeighbor = EditorGUILayout.Popup("上端固定的邻层", Mathf.Clamp(drivenNeighbor, 0, choices.Length - 1),
@@ -81,6 +101,51 @@ namespace AvatarWorkbench.Authoring
             }
             if (!string.IsNullOrEmpty(drivenMessage))
                 EditorGUILayout.LabelField(drivenMessage, EditorStyles.wordWrappedMiniLabel);
+        }
+
+        void DrawDrivePreview()
+        {
+            reportAxes ??= DrivenNeighborTrial.FindAxes(this, reportGarment);
+            if (reportAxes.Length == 0) return;
+            int next = EditorGUILayout.Popup("FX 参数", previewAxis, reportAxes.Select(axis => axis.Name).ToArray());
+            if (next != previewAxis)
+            {
+                previewAxis = next;
+                previewStop = 0;
+            }
+            var selected = reportAxes[previewAxis];
+            previewStop = EditorGUILayout.Popup("档位", previewStop,
+                selected.Stops.Select(value => value.ToString("g4")).ToArray());
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button("预览实际档位"))
+                    SampleReportDrive(selected.Name, selected.Stops[previewStop]);
+                if (GUILayout.Button("恢复默认档位"))
+                    SampleReportDrive(null, 0f);
+            }
+        }
+
+        internal void SampleReportDrive(string parameter, float value)
+        {
+            int menu = AuthorGarmentFitReportReview.MenuIndex(toggleNames ?? Array.Empty<string>(), fitReport.menuLabel);
+            StopDrivenNeighbor();
+            StopLocalPatch(null);
+            StopOriginalLayerScan(null);
+            ClearLayerToggle(null);
+            SampleToggle(menu, 2);
+            if (parameter != null)
+            {
+                WriteParameter(parameter, value);
+                for (int frame = 0; frame < 45; frame++) graph.Evaluate(1f / 30f);
+            }
+            var rig = copy.GetComponent<Animator>();
+            AuthorFitBuiltReview.SetPose(rig, reportCandidate.GetComponent<Animator>(), reportPose);
+            foreach (var skin in reportOwned.Where(Shown)) AuthorSkinnedBounds.ExpandPreviewPose(skin);
+            AuthorSkinnedBounds.ExpandPreviewPose(reportBody);
+            rest = feet.Select(foot => foot.rotation).ToArray();
+            previewDriveLabel = parameter == null ? null : $"{AuthorFitBuiltReview.PoseNames[reportPose]} · 实际 FX 参数 {parameter} {value:g4}";
+            RefreshFrame();
+            OpenReportIntersection();
         }
 
         sealed class DrivenNeighborTrial : IDisposable
@@ -204,21 +269,30 @@ namespace AvatarWorkbench.Authoring
 
             internal static Axis[] FindAxes(AuthorFootwearReview view, SkinnedMeshRenderer garment)
             {
+                if (!view.graph.IsValid()) return Array.Empty<Axis>();
                 var descriptor = view.copy.GetComponents<Component>().First(c => c && c.GetType().Name == "VRCAvatarDescriptor");
                 var layers = WorkbenchGesturePreview.Member(descriptor, "baseAnimationLayers") as IEnumerable;
                 var fx = layers?.Cast<object>().FirstOrDefault(layer => WorkbenchGesturePreview.Member(layer, "type")?.ToString() == "FX");
                 if (!(WorkbenchGesturePreview.Member(fx, "animatorController") is AnimatorController controller)) return Array.Empty<Axis>();
                 var path = AnimationUtility.CalculateTransformPath(garment.transform, view.copy.transform);
-                return controller.layers.SelectMany(layer => AuthorFitFxReturn.States(layer.stateMachine))
-                    .Select(state => state.motion).OfType<BlendTree>().Where(tree => tree.blendType == BlendTreeType.Simple1D
-                        && view.parameters.TryGetValue(tree.blendParameter, out var parameter) && parameter.type == AnimatorControllerParameterType.Float
-                        && AuthorFitFxReturn.Curves(tree).Any(binding => binding.path == path &&
-                            binding.type == typeof(SkinnedMeshRenderer) && binding.propertyName.StartsWith(AuthorFitFxReturn.ShapePrefix, StringComparison.Ordinal)))
-                    .GroupBy(tree => tree.blendParameter).Select(trees =>
+                IEnumerable<(string Name, IEnumerable<float> Stops)> Axes(AnimatorState state)
+                {
+                    if (state.motion is BlendTree tree && tree.blendType == BlendTreeType.Simple1D &&
+                        AuthorFitFxReturn.Curves(tree).Any(binding => ShapeBinding(binding, path)))
+                        yield return (tree.blendParameter, tree.children.Select(child => child.threshold));
+                    if (state.timeParameterActive && state.motion is AnimationClip clip)
                     {
-                        float initial = view.defaults[trees.Key];
-                        var thresholds = trees.SelectMany(tree => tree.children.Select(child => child.threshold));
-                        return new Axis { Name = trees.Key, Default = initial, Stops = DrivenShapeStops(thresholds, initial) };
+                        var times = DrivenTimeThresholds(clip, path);
+                        if (times.Length != 0) yield return (state.timeParameter, times);
+                    }
+                }
+                return controller.layers.SelectMany(layer => AuthorFitFxReturn.States(layer.stateMachine))
+                    .SelectMany(Axes).Where(axis => !string.IsNullOrEmpty(axis.Name) &&
+                        view.parameters.TryGetValue(axis.Name, out var parameter) && parameter.type == AnimatorControllerParameterType.Float)
+                    .GroupBy(axis => axis.Name).Select(axes =>
+                    {
+                        float initial = view.defaults[axes.Key];
+                        return new Axis { Name = axes.Key, Default = initial, Stops = DrivenShapeStops(axes.SelectMany(axis => axis.Stops), initial) };
                     }).ToArray();
             }
 
@@ -251,7 +325,8 @@ namespace AvatarWorkbench.Authoring
                 AuthorFitLimbClearance.RestoreWeights(moving, movingWeights);
             }
 
-            string Describe(State state) => string.Join(" / ", axes.Select((axis, i) => $"{axis.Name} {state.Input[i]:g3}"));
+            string Describe(State state) => Describe(state.Input);
+            string Describe(float[] input) => string.Join(" / ", axes.Select((axis, i) => $"{axis.Name} {input[i]:g3}"));
 
             long Pair() => AuthorSurfaceIntersection.Check(moving, -1, driver, -1).CrossingPairs;
 
@@ -267,7 +342,7 @@ namespace AvatarWorkbench.Authoring
                     Status = $"实际 FX 档位取样 · {++tested} 组。";
                     Activate(input);
                     if (!Shown(driver) || !unchangedOthers())
-                        throw new InvalidOperationException("这些档位也改变了其他部件、骨骼或可见性。请在构建预览中逐档核对。");
+                        throw new InvalidOperationException($"{Describe(input)} 同时改变了其他部件、骨骼或可见性。可用「预览实际档位」查看当前状态。");
                     var weights = AuthorFitLimbClearance.ShapeWeights(driver);
                     if (!states.Any(previous => SameWeights(previous.Weights, weights)))
                     {

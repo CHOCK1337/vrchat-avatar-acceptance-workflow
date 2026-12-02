@@ -79,6 +79,7 @@ namespace AvatarWorkbench.Authoring
             private readonly Dictionary<Transform, Binding> bindings = new Dictionary<Transform, Binding>();
             private readonly Dictionary<Transform, HumanBodyBones> garmentRoles = new Dictionary<Transform, HumanBodyBones>();
             private readonly Dictionary<Transform, Transform> mergeSourceBones = new Dictionary<Transform, Transform>();
+            private readonly Dictionary<Transform, Transform> verifiedSourceBones = new Dictionary<Transform, Transform>();
             private readonly HashSet<Transform> localMergeBones = new HashSet<Transform>();
             private readonly HashSet<HumanBodyBones> independentRoles = new HashSet<HumanBodyBones>();
             private readonly Dictionary<SkinnedMeshRenderer, Part> fittedParts = new Dictionary<SkinnedMeshRenderer, Part>();
@@ -104,6 +105,7 @@ namespace AvatarWorkbench.Authoring
                 }
                 ResolveAccessoryFaceRoles();
                 ReadAuthoredMergeBones();
+                ReadVerifiedSuffixBones();
                 segments = MakeSegments(Source, Target);
                 if (sourceBody)
                 {
@@ -217,7 +219,10 @@ namespace AvatarWorkbench.Authoring
                 if (!garmentRoles.TryGetValue(node,out var role))
                 {
                     if (!mergeSourceBones.TryGetValue(node, out var match))
+                    {
+                        if (verifiedSourceBones.TryGetValue(node, out var verified)) return verified;
                         return localMergeBones.Contains(node) ? null : Source.Match(node, Garment, Source);
+                    }
                     if (match) return match;
                     throw new ReviewException($"衣装骨 {node.name} 在 MA 指定的合并分支中有同名候选，请明确层级。");
                 }
@@ -257,19 +262,69 @@ namespace AvatarWorkbench.Authoring
                         if (result != ReviewLocationMatch.Exact) continue;
                         sourceRoot = matches[0];
                     }
-                    MatchChildren(merge.transform, sourceRoot, prefix, suffix);
+                    MatchBranch(merge.transform, sourceRoot, prefix, suffix, roots, mergeSourceBones, localMergeBones);
                 }
                 int matched = mergeSourceBones.Count(entry => entry.Value);
                 if (matched > 0) Warnings.Add($"按衣装声明的 MA 合并目标和源骨层级确认了 {matched} 根合并骨。");
+            }
 
+            void ReadVerifiedSuffixBones()
+            {
+                var hips = Source.Human[HumanBodyBones.Hips];
+                var container = hips.parent;
+                if (!container || container == Source.Transform) return;
+                var human = new HashSet<Transform>(Source.Human.Values);
+                float torso = Vector3.Distance(Source.Point(HumanBodyBones.Hips), Source.Point(HumanBodyBones.Head));
+                if (torso <= 1e-5f) return;
+                var merge = AuthorBridge.MergeType;
+                var declared = merge == null ? new HashSet<Transform>() :
+                    new HashSet<Transform>(Garment.GetComponentsInChildren(merge, true)
+                        .OfType<Behaviour>().Where(component => component.enabled).Select(component => component.transform));
+                string start = container.name + " (";
+                var candidates = new List<(Transform Root, Dictionary<Transform, Transform> Bones, HashSet<Transform> Local)>();
+                foreach (var root in Garment.GetComponentsInChildren<Transform>(true))
+                {
+                    if (root == Garment || !root.name.StartsWith(start, StringComparison.Ordinal) ||
+                        !root.name.EndsWith(")", StringComparison.Ordinal) ||
+                        declared.Any(t => t.IsChildOf(root) || root.IsChildOf(t)) ||
+                        garmentRoles.Keys.Any(t => t.IsChildOf(root))) continue;
+                    string decoration = root.name.Substring(start.Length, root.name.Length - start.Length - 1);
+                    if (string.IsNullOrWhiteSpace(decoration) || decoration.IndexOfAny(new[] { '(', ')' }) >= 0) continue;
+
+                    var matched = new Dictionary<Transform, Transform>();
+                    var local = new HashSet<Transform>();
+                    MatchBranch(root, container, "", root.name.Substring(container.name.Length), declared, matched, local);
+                    if (matched.Values.Any(bone => !bone) || !matched.Values.Contains(hips)) continue;
+                    var anchors = matched.Where(pair => human.Contains(pair.Value)).ToArray();
+                    if (anchors.Length < 3) continue;
+
+                    // Garment rigs may use different bone rolls. Compare the joint positions in the original
+                    // avatar frame and require a consistent parent path all the way from the pelvis container.
+                    bool Located(KeyValuePair<Transform, Transform> pair) =>
+                        Vector3.Distance(Target.Transform.InverseTransformPoint(pair.Key.position),
+                            Source.Transform.InverseTransformPoint(pair.Value.position)) <= torso * .02f;
+                    if (!anchors.All(Located)) continue;
+                    candidates.Add((root, matched, local));
+                }
+                if (candidates.Count != 1) return;
+                var candidate = candidates[0];
+                foreach (var pair in candidate.Bones) verifiedSourceBones.Add(pair.Key, pair.Value);
+                localMergeBones.UnionWith(candidate.Local);
+                Warnings.Add($"按源本体层级和休止关节位置确认 {candidate.Root.name} 的 {candidate.Bones.Count} 根同后缀骨。衣装附加骨保留原链。");
+            }
+
+            void MatchBranch(Transform authoredRoot, Transform sourceRoot, string prefix, string suffix,
+                HashSet<Transform> roots, Dictionary<Transform, Transform> sourceBones, HashSet<Transform> localBones)
+            {
+                MatchChildren(authoredRoot, sourceRoot);
                 void KeepLocal(Transform node)
                 {
                     if (roots.Contains(node)) return;
-                    localMergeBones.Add(node);
+                    localBones.Add(node);
                     foreach (Transform child in node) KeepLocal(child);
                 }
 
-                void MatchChildren(Transform authored, Transform source, string prefix, string suffix)
+                void MatchChildren(Transform authored, Transform source)
                 {
                     string MergedName(Transform child) => child.name.Length > prefix.Length + suffix.Length &&
                         child.name.StartsWith(prefix, StringComparison.Ordinal) && child.name.EndsWith(suffix, StringComparison.Ordinal)
@@ -288,13 +343,13 @@ namespace AvatarWorkbench.Authoring
                         }
                         if (matches.Length != 1 || group.Count() != 1)
                         {
-                            foreach (var child in group) mergeSourceBones[child] = null;
+                            foreach (var child in group) sourceBones[child] = null;
                             continue;
                         }
                         var input = group.Single();
                         var output = matches[0];
-                        if (Source.ContainsBone(output)) mergeSourceBones[input] = output;
-                        MatchChildren(input, output, prefix, suffix);
+                        if (Source.ContainsBone(output)) sourceBones[input] = output;
+                        MatchChildren(input, output);
                     }
                 }
             }
