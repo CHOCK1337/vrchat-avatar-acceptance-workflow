@@ -23,6 +23,9 @@ namespace AvatarWorkbench.Authoring
         internal readonly (int Vertex, Bounds Area)[] ContactAreas;
         internal IReadOnlyList<bool> ConfirmedPixels => visible;
 
+        internal Vector3[] ConfirmedWorldPoints() => Enumerable.Range(0, visible.Length)
+            .Where(i => visible[i]).Select(i => WorldAt(i, bodyDepth[i])).ToArray();
+
         internal AuthorFitVisibleSkin(AuthorFootwearCamera camera, Vector2Int frame, RectInt region,
             Renderer body, SkinnedMeshRenderer cloth, Color32[] renderedOverlap, float maxDepth,
             bool trackSelection = false)

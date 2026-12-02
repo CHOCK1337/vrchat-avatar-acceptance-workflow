@@ -163,7 +163,7 @@ namespace AvatarWorkbench.Authoring
                         $"{comparison.toesOutside} 个像素超出衣片轮廓。可换侧面与原版核对鞋头、鞋口及袜层。",
                         EditorStyles.wordWrappedMiniLabel);
                 if (!WornShapePreviewActive && mode == 0 && reportGrip == 0 && fitReport.builtMenuVerified && comparison.nearSkin > 0 &&
-                    reportOpponent is SkinnedMeshRenderer && localPatch == null &&
+                    reportOpponent is SkinnedMeshRenderer && localPatch == null && liningTrial == null &&
                     GUILayout.Button(body ? "试修框选露肤" : "试修框选的层间穿插"))
                 {
                     try { BeginVisibleSkinPatch(); }
@@ -178,6 +178,7 @@ namespace AvatarWorkbench.Authoring
             }
             else EditorGUILayout.LabelField("橙色标出隐藏" + layer + "后才看到的衣片。结合交线、侧面与原衣装外观判断。",
                 EditorStyles.wordWrappedMiniLabel);
+            DrawLiningFit();
         }
     }
 }

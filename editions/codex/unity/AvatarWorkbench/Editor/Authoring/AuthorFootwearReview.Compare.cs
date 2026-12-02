@@ -228,6 +228,7 @@ namespace AvatarWorkbench.Authoring
         void InvalidateComparison(bool clearRegion)
         {
             StopFramedLayerScan();
+            StopLiningFit();
             comparison = null; compareMessage = null; compareRequested = false; requestedOverlay = -1; shownOverlay = -1;
             if (differenceOverlay) DestroyImmediate(differenceOverlay);
             differenceOverlay = null;

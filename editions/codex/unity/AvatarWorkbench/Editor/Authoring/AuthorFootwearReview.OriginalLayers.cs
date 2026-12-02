@@ -156,6 +156,7 @@ namespace AvatarWorkbench.Authoring
             if (reportOpponent != renderer)
             {
                 StopLocalPatch(null);
+                StopLiningFit();
                 ClearLayerToggle(null);
             }
             roles[Array.IndexOf(parts, reportOpponent)] = 0;
