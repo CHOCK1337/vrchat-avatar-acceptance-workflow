@@ -19,7 +19,7 @@ namespace AvatarWorkbench.Authoring
         readonly AuthorSurfaceIntersection.EditedContactFrame[] selfFrames;
         readonly Action<int> pose;
         readonly int anchor;
-        readonly AuthorFitVisibleSkin visual;
+        readonly AuthorFitVisibleSkin[] visibility;
         readonly Func<long> readAppearance;
         readonly Func<bool> checkAdditionalEvidence;
         readonly long initialAppearance;
@@ -30,9 +30,10 @@ namespace AvatarWorkbench.Authoring
         long bestAppearance;
         Vector3[] firstRejected;
         Func<bool[][], bool> protectsFailedFrames;
-        internal readonly int VisibleBefore;
-        internal int VisibleAfter { get; private set; }
-        internal bool Finished => Attempt >= Total || (forefoot != null ? bestAppearance == 0 : visual != null && VisibleAfter == 0);
+        internal readonly int[] VisibleBefore;
+        internal int[] VisibleAfter { get; private set; }
+        internal bool Finished => Attempt >= Total || (forefoot != null ? bestAppearance == 0 :
+            visibility != null && VisibleAfter.All(remaining => remaining <= 0));
         internal bool Retrying => protectsFailedFrames != null;
         internal int ShapeStateCount => shapeStates?.Length ?? 1;
         internal int ProtectedShoeVertices => forefoot?.ProtectedVertices ?? 0;
@@ -50,15 +51,15 @@ namespace AvatarWorkbench.Authoring
         internal int Total => GeometricOptions + (Retrying ? ReducedStrengths.Length : 0);
 
         internal AuthorFitLocalPatch(Animator rig, SkinnedMeshRenderer renderer, Renderer[] layers,
-            int selectedPose, Action<int> setPose, AuthorFitVisibleSkin visual = null, Func<long> readAppearance = null,
+            int selectedPose, Action<int> setPose, AuthorFitVisibleSkin[] visibility = null, Func<long> readAppearance = null,
             long initialAppearance = 0, Func<bool> checkAdditionalEvidence = null,
             byte shoeSides = 0, AuthorParentFollow parents = null, (int Key, float Weight)[] shapeStates = null,
             bool[] sourceContacts = null)
         {
-            this.visual = visual;
+            this.visibility = visibility;
             this.readAppearance = readAppearance;
             this.checkAdditionalEvidence = checkAdditionalEvidence;
-            VisibleBefore = VisibleAfter = visual?.Initial ?? 0;
+            VisibleBefore = VisibleAfter = visibility?.Select(sample => sample?.Initial ?? -1).ToArray() ?? Array.Empty<int>();
             this.initialAppearance = bestAppearance = initialAppearance;
             cloth = renderer;
             pose = setPose;
@@ -104,7 +105,7 @@ namespace AvatarWorkbench.Authoring
             var head = rig.GetBoneTransform(HumanBodyBones.Head).position;
             float reach = Vector3.Distance(hips, head);
             if (!(reach > 0) || !float.IsFinite(reach)) throw new InvalidOperationException("本体比例无法用于局部修形。");
-            if (visual != null) AddVisibleOptions(rig, hips, reach);
+            if (visibility != null) AddVisibleOptions(visibility[anchor], rig, hips, reach);
             else
             {
                 var hits = AuthorSurfaceIntersection.Check(cloth, -1, layers[0], -1);
@@ -133,7 +134,7 @@ namespace AvatarWorkbench.Authoring
             probe = Object.Instantiate(original);
         }
 
-        void AddVisibleOptions(Animator rig, Vector3 hips, float reach)
+        void AddVisibleOptions(AuthorFitVisibleSkin visual, Animator rig, Vector3 hips, float reach)
         {
             var center = visual.Area.center;
             var size = visual.Area.size;
@@ -250,7 +251,7 @@ namespace AvatarWorkbench.Authoring
         void Consider(Vector3[] trial)
         {
             var current = After ?? Before;
-            int remaining = 0;
+            var remaining = visibility == null ? null : new int[poseCount];
             long appearance = long.MaxValue;
             if (forefoot != null)
             {
@@ -258,13 +259,17 @@ namespace AvatarWorkbench.Authoring
                 appearance = readAppearance();
                 if (appearance >= bestAppearance) return;
             }
-            if (visual != null)
+            bool CheckVisibility(int index)
             {
-                CheckPose(anchor);
-                var screened = visual.Check();
-                remaining = screened.Remaining;
-                if (remaining >= VisibleBefore || remaining > VisibleAfter || screened.NewlyExposed > 0) return;
+                var sample = visibility[index];
+                if (sample == null) { remaining[index] = -1; return true; }
+                CheckPose(index);
+                var screened = sample.Check();
+                remaining[index] = screened.Remaining;
+                return screened.NewlyExposed == 0 && screened.Remaining <= VisibleAfter[index];
             }
+
+            if (visibility != null && (!CheckVisibility(anchor) || remaining[anchor] >= VisibleBefore[anchor])) return;
             var measured = new Func<int, long, long>[frames.Length];
             long[] skin = new long[frames.Length];
             bool Body(int i)
@@ -286,6 +291,9 @@ namespace AvatarWorkbench.Authoring
             for (int i = 0; i < frames.Length; i++) if (i != anchor && !Body(i)) return;
             if (readAppearance == null && skin.Sum() >= current.Sum(row => row[0])) return;
             if (!AuthorFitClearance.Safe(snapshot, probe, trial, faces)) return;
+            if (visibility != null)
+                for (int i = 0; i < poseCount; i++)
+                    if (i != anchor && !CheckVisibility(i)) return;
             var upgrade = new long[frames.Length][];
             for (int i = 0; i < frames.Length; i++)
             {
@@ -311,7 +319,7 @@ namespace AvatarWorkbench.Authoring
                 if (forefoot == null) appearance = readAppearance();
                 if (appearance >= bestAppearance ||
                     (checkAdditionalEvidence != null && !checkAdditionalEvidence())) return;
-                VisibleAfter = remaining;
+                if (remaining != null) VisibleAfter = remaining;
                 bestAppearance = appearance;
             }
             After = upgrade;

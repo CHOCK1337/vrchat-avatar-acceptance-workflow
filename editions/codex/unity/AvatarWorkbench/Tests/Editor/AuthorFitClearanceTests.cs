@@ -150,9 +150,22 @@ namespace AvatarWorkbench.Authoring.Tests
                 new Vector3(0, 0, 1), new Vector3(2, 0, 2), new Vector3(0, 2, 2),
                 new Vector3(0, 0, 3), new Vector3(2, 0, 3), new Vector3(0, 2, 3)
             };
-            var depth = AuthorFitVisibleSkin.Rasterize(points, new[] { 0, 1, 2, 3, 5, 4 }, new RectInt(0, 0, 2, 2));
+            var nearestFace = new int[4];
+            var depth = AuthorFitVisibleSkin.Rasterize(points, new[] { 3, 5, 4, 0, 1, 2 }, new RectInt(0, 0, 2, 2), nearestFace);
             Assert.That(depth[0], Is.EqualTo(4f / 3).Within(1e-5f));
+            Assert.That(nearestFace[0], Is.EqualTo(3));
             Assert.That(depth[3], Is.EqualTo(float.PositiveInfinity));
+        }
+
+        [Test]
+        public void VisibilityRegionFollowsBothContactsWhenOnlyOneLimbMoves()
+        {
+            var region = new RectInt(20, 20, 40, 24);
+            var frame = new Vector2Int(90, 70);
+            var moving = new[] { Vector2.zero, new Vector2(-8.25f, 30f) };
+            Assert.That(AuthorFitVisibleSkin.FollowRegion(region, frame, moving),
+                Is.EqualTo(new RectInt(11, 20, 49, 50)));
+            Assert.That(AuthorFitVisibleSkin.FollowRegion(region, frame, new[] { Vector2.up * 100 }).height, Is.Zero);
         }
 
         [Test]

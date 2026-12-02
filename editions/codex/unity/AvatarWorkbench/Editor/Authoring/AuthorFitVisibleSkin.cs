@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 
@@ -14,12 +15,15 @@ namespace AvatarWorkbench.Authoring
         readonly bool[] visible, covered;
         readonly SkinnedMeshRenderer cloth;
         readonly int[] triangles;
+        readonly (int Vertex, Vector2 Pixel)[] tracked;
+        internal RectInt Region => region;
         internal readonly Bounds Area;
         internal readonly Vector3 TowardCamera;
         internal readonly int Initial;
 
         internal AuthorFitVisibleSkin(AuthorFootwearCamera camera, Vector2Int frame, RectInt region,
-            SkinnedMeshRenderer body, SkinnedMeshRenderer cloth, Color32[] renderedOverlap, float maxDepth)
+            SkinnedMeshRenderer body, SkinnedMeshRenderer cloth, Color32[] renderedOverlap, float maxDepth,
+            bool trackSelection = false)
         {
             this.camera = camera;
             this.frame = frame;
@@ -27,16 +31,21 @@ namespace AvatarWorkbench.Authoring
             this.cloth = cloth;
             triangles = Triangles(cloth);
             bodyDepth = Depth(body, Triangles(body));
-            var fabricDepth = Depth(cloth, triangles);
+            var selectedFace = trackSelection ? new int[renderedOverlap.Length] : null;
+            var fabricDepth = Depth(cloth, triangles, selectedFace);
             visible = ConfirmNearSkin(bodyDepth, fabricDepth, renderedOverlap, maxDepth);
             covered = bodyDepth.Select((b, i) => float.IsFinite(b) && fabricDepth[i] + DepthMargin < b).ToArray();
 
+            var selected = trackSelection ? new HashSet<int>() : null;
             Bounds box = default;
             Vector3 direction = Vector3.zero;
             int count = 0;
             for (int i = 0; i < visible.Length; i++)
             {
                 if (!visible[i]) continue;
+                if (selected != null)
+                    for (int corner = 0; corner < 3; corner++)
+                        selected.Add(triangles[selectedFace[i] + corner]);
                 var pixel = new Vector3((region.x + i % region.width + .5f) / frame.x,
                     (region.y + i / region.width + .5f) / frame.y, fabricDepth[i]);
                 var clothPoint = camera.Unproject(pixel);
@@ -47,6 +56,30 @@ namespace AvatarWorkbench.Authoring
             Area = box;
             TowardCamera = direction.normalized;
             Initial = count;
+            if (selected != null)
+            {
+                var pixels = ProjectedVertices(cloth);
+                tracked = selected.Select(vertex => (vertex, (Vector2)pixels[vertex])).ToArray();
+            }
+        }
+
+        internal RectInt FollowSelection()
+        {
+            var next = ProjectedVertices(cloth);
+            var movement = tracked.Where(sample => next[sample.Vertex].z > 0f && float.IsFinite(next[sample.Vertex].sqrMagnitude))
+                .Select(sample => (Vector2)next[sample.Vertex] - sample.Pixel).ToArray();
+            return FollowRegion(region, frame, movement);
+        }
+
+        internal static RectInt FollowRegion(RectInt original, Vector2Int frame, Vector2[] motion)
+        {
+            if (motion.Length == 0) return default;
+            // Preserve the margin around all selected contact faces, including separated limbs.
+            int left = Mathf.FloorToInt(Mathf.Clamp(original.xMin + motion.Min(point => point.x), 0, frame.x));
+            int bottom = Mathf.FloorToInt(Mathf.Clamp(original.yMin + motion.Min(point => point.y), 0, frame.y));
+            int right = Mathf.CeilToInt(Mathf.Clamp(original.xMax + motion.Max(point => point.x), 0, frame.x));
+            int top = Mathf.CeilToInt(Mathf.Clamp(original.yMax + motion.Max(point => point.y), 0, frame.y));
+            return new RectInt(left, bottom, right - left, top - bottom);
         }
 
         internal static float DepthLimit(Animator rig)
@@ -104,7 +137,10 @@ namespace AvatarWorkbench.Authoring
             return sum;
         }
 
-        float[] Depth(SkinnedMeshRenderer skin, int[] indices)
+        float[] Depth(SkinnedMeshRenderer skin, int[] indices, int[] selectedFace = null) =>
+            Rasterize(ProjectedVertices(skin), indices, region, selectedFace);
+
+        Vector3[] ProjectedVertices(SkinnedMeshRenderer skin)
         {
             var pixels = AuthorFitLocalPatch.PosedVertices(skin).Select(camera.Project).ToArray();
             for (int i = 0; i < pixels.Length; i++)
@@ -112,7 +148,7 @@ namespace AvatarWorkbench.Authoring
                 pixels[i].x *= frame.x;
                 pixels[i].y *= frame.y;
             }
-            return Rasterize(pixels, indices, region);
+            return pixels;
         }
 
         static int[] Triangles(SkinnedMeshRenderer skin) => Enumerable.Range(0, skin.sharedMesh.subMeshCount)
@@ -129,7 +165,7 @@ namespace AvatarWorkbench.Authoring
             return mask;
         }
 
-        internal static float[] Rasterize(Vector3[] points, int[] triangles, RectInt region)
+        internal static float[] Rasterize(Vector3[] points, int[] triangles, RectInt region, int[] selectedFace = null)
         {
             var result = Enumerable.Repeat(float.PositiveInfinity, region.width * region.height).ToArray();
             for (int k = 0; k < triangles.Length; k += 3)
@@ -155,7 +191,9 @@ namespace AvatarWorkbench.Authoring
                     if (u < 0 || v < 0 || w < 0) continue;
                     float depth = 1f / (u / a.z + v / b.z + w / c.z);
                     int index = (y - region.y) * region.width + x - region.x;
-                    if (depth < result[index]) result[index] = depth;
+                    if (!(depth < result[index])) continue;
+                    result[index] = depth;
+                    if (selectedFace != null) selectedFace[index] = k;
                 }
             }
             return result;

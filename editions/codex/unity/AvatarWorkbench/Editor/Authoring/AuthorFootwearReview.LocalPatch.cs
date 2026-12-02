@@ -191,7 +191,13 @@ namespace AvatarWorkbench.Authoring
             int MotionChecks => motionPoses.Length * AuthorSurfaceMotion.FrameCount * search.ShapeStateCount;
             string Coverage => fittingForefoot
                 ? $" 框选露肤像素（{search.ShapeStateCount} 种形态合计）{search.AppearanceBefore} → {search.AppearanceAfter}。保护了 {search.ProtectedShoeVertices} 个动骨或约束关联顶点。"
-                : search.VisibleBefore > 0 ? $" 框选露肤像素 {search.VisibleBefore} → {search.VisibleAfter}。" : "";
+                : search.VisibleBefore.Length > 0
+                    ? $" 同机位跟随框选衣片的露肤像素（{string.Join(" / ", AuthorFitBuiltReview.PoseNames)}）" +
+                      $"{VisibleCounts(search.VisibleBefore)} → {VisibleCounts(search.VisibleAfter)}。"
+                    : "";
+            static string VisibleCounts(int[] counts) =>
+                string.Join(" / ", counts.Select(count => count < 0 ? "移出画面" : count.ToString()));
+
             string FxCoverage => checkedFxStates == 0 ? "" :
                 $" 构建后 {checkedFxStates} 组实际形态各核对四姿势，另作 {checkedFxMotion} 次形态与动作逐帧对照。";
             internal string Status => ended ?? (Ready
@@ -254,7 +260,7 @@ namespace AvatarWorkbench.Authoring
                         ? (fittingForefoot ? new[] { 1, 3, anchor } : new[] { 1, anchor }).Distinct().ToArray()
                         : Array.Empty<int>();
                     replays = new AuthorSurfaceMotion[motionPoses.Length];
-                    AuthorFitVisibleSkin visual = null;
+                    AuthorFitVisibleSkin[] visibility = null;
                     Func<bool> checkGrips = null;
                     var shapeStates = fittingForefoot ? AuthorFitShoeForefoot.ShapeStates(original, weights) : null;
                     if (view != null)
@@ -265,7 +271,8 @@ namespace AvatarWorkbench.Authoring
                         var image = worker.preview.PixelSize;
                         visibleBuffer = new Texture2D(image.x, image.y, TextureFormat.RGB24, false)
                             { hideFlags = HideFlags.HideAndDontSave };
-                        Color32[] TakeFrame() => worker.ReadRegion(view.Viewport, view.Region, visibleBuffer, image);
+                        Color32[] TakeRegion(RectInt area) => worker.ReadRegion(view.Viewport, area, visibleBuffer, image);
+                        Color32[] TakeFrame() => TakeRegion(view.Region);
                         var full = TakeFrame();
                         if (CountChanged(view.Expected, full) != 0)
                             throw new InvalidOperationException("保存候选的画面与框选时不同，请重开报告后复核该区域。");
@@ -275,29 +282,63 @@ namespace AvatarWorkbench.Authoring
                         }
                         else
                         {
-                            Color32[] without, neither;
-                            body.enabled = false;
-                            try
+                            visibility = new AuthorFitVisibleSkin[AuthorFitBuiltReview.PoseNames.Length];
+                            float maxDepth = AuthorFitVisibleSkin.DepthLimit(builtRig);
+                            (AuthorFitVisibleSkin Sample, long Difference) CaptureVisibility(
+                                RectInt area, Color32[] shown, bool trackSelection = false)
                             {
-                                without = TakeFrame();
-                                cloth.enabled = false;
-                                try { neither = TakeFrame(); }
-                                finally { cloth.enabled = true; }
+                                Color32[] without, neither;
+                                body.enabled = false;
+                                try
+                                {
+                                    without = TakeRegion(area);
+                                    cloth.enabled = false;
+                                    try { neither = TakeRegion(area); }
+                                    finally { cloth.enabled = true; }
+                                }
+                                finally { body.enabled = true; }
+                                if (CountChanged(shown, TakeRegion(area)) != 0)
+                                    throw new InvalidOperationException("恢复穿搭后的区域画面仍在变化，请重新取样。");
+                                var mask = new Color32[shown.Length];
+                                TallyGarmentOverlap(shown, without, neither, mask);
+                                var sample = new AuthorFitVisibleSkin(worker.preview, image, area, body, cloth, mask, maxDepth, trackSelection);
+                                return (sample, sample.MaterialDifference(shown, without));
                             }
-                            finally { body.enabled = true; }
-                            var mask = new Color32[full.Length];
-                            TallyGarmentOverlap(full, without, neither, mask);
-                            visual = new AuthorFitVisibleSkin(worker.preview, image, view.Region, body, cloth, mask,
-                                AuthorFitVisibleSkin.DepthLimit(builtRig));
-                            if (visual.Initial == 0)
+
+                            var initial = CaptureVisibility(view.Region, full, true);
+                            if (initial.Sample.Initial == 0)
                                 throw new InvalidOperationException("框选区域没有能够对照的近距离皮肤遮挡。");
-                            beforeAppearance = visual.MaterialDifference(full, without);
+                            visibility[anchor] = initial.Sample;
+                            beforeAppearance = initial.Difference;
+                            for (int index = 0; index < visibility.Length; index++)
+                            {
+                                if (index == anchor) continue;
+                                pose(index);
+                                var area = initial.Sample.FollowSelection();
+                                if (area.width <= 0 || area.height <= 0) continue;
+                                var sampled = CaptureVisibility(area, TakeRegion(area));
+                                visibility[index] = sampled.Sample;
+                                beforeAppearance += sampled.Difference;
+                            }
+                            pose(anchor);
                             readAppearance = () =>
                             {
-                                var shown = TakeFrame();
-                                body.enabled = false;
-                                try { return visual.MaterialDifference(shown, TakeFrame()); }
-                                finally { body.enabled = true; worker.preview.Dirty = true; }
+                                long difference = 0;
+                                try
+                                {
+                                    for (int index = 0; index < visibility.Length; index++)
+                                    {
+                                        var sample = visibility[index];
+                                        if (sample == null || sample.Initial == 0) continue;
+                                        pose(index);
+                                        var shown = TakeRegion(sample.Region);
+                                        body.enabled = false;
+                                        try { difference += sample.MaterialDifference(shown, TakeRegion(sample.Region)); }
+                                        finally { body.enabled = true; }
+                                    }
+                                    return difference;
+                                }
+                                finally { pose(anchor); worker.preview.Dirty = true; }
                             };
                         }
                         if (CountChanged(full, TakeFrame()) != 0)
@@ -327,7 +368,7 @@ namespace AvatarWorkbench.Authoring
                         });
                         sourceContacts = AuthorFitShoeForefoot.SourceContacts(report, part, visible, original);
                     }
-                    search = new AuthorFitLocalPatch(builtRig, cloth, layers, anchor, pose, visual,
+                    search = new AuthorFitLocalPatch(builtRig, cloth, layers, anchor, pose, visibility,
                         readAppearance, beforeAppearance, checkGrips, view?.ShoeSides ?? 0, parents, shapeStates, sourceContacts);
                 }
                 catch
