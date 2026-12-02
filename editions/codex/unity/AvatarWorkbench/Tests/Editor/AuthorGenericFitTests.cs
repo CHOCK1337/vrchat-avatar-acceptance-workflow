@@ -302,6 +302,51 @@ namespace AvatarWorkbench.Authoring.Tests
         }
 
         [Test]
+        public void KeepsSkinnedAccessoryAndMorphInWorldSpaceWhenItsAttachmentMoves()
+        {
+            var source = AvatarRig("source", .25f, .25f);
+            var target = AvatarRig("target", .25f, .25f);
+            var targetHead = target.GetBoneTransform(HumanBodyBones.Head);
+            targetHead.localPosition += new Vector3(.031f, .085f, .026f);
+            var outfit = Child(target.transform, "outfit", Vector3.zero);
+            var socket = Proxy(source, target, outfit, HumanBodyBones.Head);
+            var chain = Child(socket, "headset bone", new Vector3(.04f, .015f, .021f));
+            var part = Skin(socket, new[] { chain },
+                new[] { Vector3.zero, Vector3.right * .1f, Vector3.forward * .093f }, new[] { One(0), One(0), One(0) });
+            var delta = new[] { Vector3.up * .03f, Vector3.right * .02f, Vector3.forward * -.015f };
+            part.sharedMesh.AddBlendShapeFrame("headset adjustment", 100, delta, null, null);
+            part.SetBlendShapeWeight(0, 37);
+            var plan = AuthorGenericFit.Prepare(source, target, outfit);
+            var fit = plan.Fit(part);
+            Own(fit.Mesh);
+            var authored = part.transform.localToWorldMatrix;
+            var vertices = fit.Mesh.vertices;
+            var frames = new Vector3[vertices.Length];
+            fit.Mesh.GetBlendShapeFrameVertices(0, 0, frames, null, null);
+            var shading = authored.inverse.transpose.MultiplyVector(fit.Mesh.normals[0]).normalized;
+
+            plan.BindExtras();
+            Assert.That(Vector3.Distance(part.transform.position, authored.GetColumn(3)), Is.GreaterThan(.05f));
+            fit.Bind(part);
+            Assert.That(part.GetBlendShapeWeight(0), Is.EqualTo(37));
+            Assert.That(part.bones[0], Is.SameAs(chain));
+            var constraint = socket.GetComponent<ParentConstraint>();
+            Assert.That(constraint.GetSource(0).sourceTransform, Is.SameAs(targetHead));
+            Near(part.transform.worldToLocalMatrix.transpose.MultiplyVector(part.sharedMesh.normals[0]).normalized, shading);
+
+            var baked = Own(new Mesh());
+            foreach (var weight in new[] { 0, 100 })
+            {
+                part.SetBlendShapeWeight(0, weight);
+                part.BakeMesh(baked);
+                var sample = baked.vertices;
+                for (int i = 0; i < vertices.Length; i++)
+                    Near(part.transform.TransformPoint(sample[i]),
+                        authored.MultiplyPoint3x4(vertices[i] + frames[i] * (weight / 100f)));
+            }
+        }
+
+        [Test]
         public void TransfersAsymmetricLengthsAndTwoTrueShapeFramesAcrossDifferentNamedRigs()
         {
             var source=AvatarRig("源Q",.26f,.27f);

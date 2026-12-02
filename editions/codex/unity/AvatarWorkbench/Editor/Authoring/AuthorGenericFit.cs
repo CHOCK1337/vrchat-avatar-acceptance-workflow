@@ -20,10 +20,17 @@ namespace AvatarWorkbench.Authoring
             internal Transform RootBone;
             internal SkinnedMeshRenderer Owner;
             internal float[] ShapeWeights;
+            internal Matrix4x4 FitToWorld;
 
             internal void Bind(SkinnedMeshRenderer renderer)
             {
                 if (!renderer || renderer != Owner) throw new ReviewException("请将适配网格绑定回原候选衣片。");
+                var current = renderer.transform.localToWorldMatrix;
+                if (!current.Equals(FitToWorld))
+                {
+                    ReframeGeometry(Mesh, FitToWorld, current, renderer.name);
+                    FitToWorld = current;
+                }
                 var bindposes = new Matrix4x4[Bones.Length];
                 for (var i = 0; i < Bones.Length; i++)
                     bindposes[i] = Bones[i] ? Bones[i].worldToLocalMatrix * renderer.transform.localToWorldMatrix : Matrix4x4.identity;
@@ -73,6 +80,7 @@ namespace AvatarWorkbench.Authoring
             private readonly Dictionary<Transform, HumanBodyBones> garmentRoles = new Dictionary<Transform, HumanBodyBones>();
             private readonly Dictionary<Transform, Transform> mergeSourceBones = new Dictionary<Transform, Transform>();
             private readonly HashSet<HumanBodyBones> independentRoles = new HashSet<HumanBodyBones>();
+            private readonly HashSet<SkinnedMeshRenderer> fittedParts = new HashSet<SkinnedMeshRenderer>();
             private bool bound;
 
             internal Plan(Animator source, Animator target, Transform garment, SkinnedMeshRenderer sourceBody, SkinnedMeshRenderer targetBody)
@@ -108,7 +116,9 @@ namespace AvatarWorkbench.Authoring
             {
                 if (bound || !sourcePart || !sourcePart.transform.IsChildOf(Garment) || !sourcePart.sharedMesh)
                     throw new ReviewException("请在绑定前选择当前衣装副本中的蒙皮衣片。");
-                return FitGeometry(this, sourcePart);
+                var part = FitGeometry(this, sourcePart);
+                fittedParts.Add(sourcePart);
+                return part;
             }
 
             internal Binding Resolve(Transform bone)
@@ -296,8 +306,9 @@ namespace AvatarWorkbench.Authoring
                     if (anchor.GetComponents<Component>().Any(c => c is IConstraint || c &&
                         (c.GetType().Namespace ?? "").StartsWith("VRC.SDK3.Dynamics.Constraint", StringComparison.Ordinal)))
                         throw new ReviewException($"衣装锚点 {anchor.name} 已有约束，请人工确认驱动来源。");
-                    if (anchor.GetComponentsInChildren<SkinnedMeshRenderer>(true).Length != 0)
-                        throw new ReviewException($"衣片渲染器位于活动锚点 {anchor.name} 下，请人工确认其坐标系。");
+                    var unfitted = anchor.GetComponentsInChildren<SkinnedMeshRenderer>(true).FirstOrDefault(part => !fittedParts.Contains(part));
+                    if (unfitted)
+                        throw new ReviewException($"活动锚点 {anchor.name} 下的衣片 {unfitted.name} 尚未适配，请先拟合该衣片。");
                 }
                 var world = Target.Transform.localToWorldMatrix;
                 var toRoot = Target.Transform.worldToLocalMatrix;

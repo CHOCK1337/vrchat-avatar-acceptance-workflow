@@ -81,6 +81,36 @@ namespace AvatarWorkbench.Authoring.Tests
         }
 
         [Test]
+        public void WardrobeCanTurnOffLocalParticlesWithTheirPhysicsHost()
+        {
+            var physBone = AuthorBridge.Find("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone");
+            if (physBone == null || AuthorBridge.Ma("ModularAvatarObjectToggle") == null)
+                Assert.Ignore("Requires the SDK and Modular Avatar.");
+            var avatar = new GameObject("Avatar");
+            try
+            {
+                var garment = new GameObject("Outfit");
+                garment.transform.SetParent(avatar.transform, false);
+                var trail = new GameObject("Own Tail");
+                trail.transform.SetParent(garment.transform, false);
+                trail.AddComponent(physBone);
+                var emitter = new GameObject("Own Particles");
+                emitter.transform.SetParent(trail.transform, false);
+                emitter.AddComponent<ParticleSystem>();
+
+                var audio = new GameObject("Audio Attachment");
+                audio.transform.SetParent(garment.transform, false);
+                audio.AddComponent(physBone);
+                audio.AddComponent<AudioSource>();
+                var report = new AuthorGarmentFitBuild.FitReport();
+                Assert.That(AuthorGarmentFitBuild.OwnedPhysicsHosts(avatar, garment, report), Is.EqualTo(new[] { trail }));
+                Assert.That(report.physicsMenuManaged, Is.EqualTo(1));
+                Assert.That(report.physicsMenuReview, Is.EqualTo(1));
+            }
+            finally { Object.DestroyImmediate(avatar); }
+        }
+
+        [Test]
         public void AcceptsOnlyALeafAtTheVerifiedSkeletonRootWithoutChangingItsPose()
         {
             var garment=new GameObject("Candidate");

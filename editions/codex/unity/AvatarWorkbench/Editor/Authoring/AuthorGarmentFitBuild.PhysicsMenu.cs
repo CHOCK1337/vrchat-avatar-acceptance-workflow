@@ -44,7 +44,8 @@ namespace AvatarWorkbench.Authoring
                 string reason = null;
                 if (match != ReviewLocationMatch.Exact || node == outfit.transform) reason = "宿主路径不唯一或位于衣装根";
                 else if (roots.Any(r => !r.IsChildOf(outfit.transform))) reason = "动骨根引用衣装以外的骨骼";
-                else if (node.GetComponentsInChildren<Component>(true).Any(c => !c || (!(c is Transform) && c.GetType() != type)))
+                else if (node.GetComponentsInChildren<Component>(true).Any(c =>
+                    !c || !(c is Transform || c is ParticleSystem || c is ParticleSystemRenderer || c.GetType() == type)))
                     reason = "同一分支还挂有其他组件";
                 else if (protectedBones.Any(b => b.IsChildOf(node) || roots.Any(r => b.IsChildOf(r))) ||
                     (canMerge && node.GetComponentsInChildren<Transform>(true).Any(t => sharedNames.Contains(t.name))))

@@ -34,7 +34,8 @@ namespace AvatarWorkbench.Authoring
                 var counts=source.GetBonesPerVertex();
                 if(counts.Length!=source.vertexCount || source.vertexCount==0 || bones.Length!=bindposes.Length)
                     throw new ReviewException($"衣片 {skin.name} 的顶点、蒙皮或绑定矩阵数不一致。");
-                var partToTarget=plan.Target.Transform.worldToLocalMatrix*skin.transform.localToWorldMatrix;
+                var fitToWorld = skin.transform.localToWorldMatrix;
+                var partToTarget=plan.Target.Transform.worldToLocalMatrix*fitToWorld;
                 if(!Invertible(partToTarget)) throw new ReviewException($"衣片 {skin.name} 的层级含零缩放。");
                 var targetToPart=partToTarget.inverse;
                 var targetBones=new Transform[bones.Length];
@@ -83,57 +84,10 @@ namespace AvatarWorkbench.Authoring
                 var root=plan.ResolveRoot(skin.rootBone);
                 copy=Object.Instantiate(source);
                 copy.name=original.name;
-                var positions=source.vertices;
-                var normals=source.HasVertexAttribute(VertexAttribute.Normal) ? source.normals : null;
-                var tangents=source.HasVertexAttribute(VertexAttribute.Tangent) ? source.tangents : null;
-                if(positions.Length!=source.vertexCount || normals!=null && normals.Length!=positions.Length ||
-                    tangents!=null && tangents.Length!=positions.Length) throw new ReviewException($"无法完整读取衣片 {skin.name} 的网格通道。");
-                var updated=new Vector3[positions.Length];
-                var updatedNormals=normals==null ? null : new Vector3[positions.Length];
-                var updatedTangents=tangents==null ? null : new Vector4[positions.Length];
-                for(int i=0;i<positions.Length;i++)
-                {
-                    updated[i]=transforms[i].MultiplyPoint3x4(positions[i]);
-                    if(!Finite(updated[i])) throw new ReviewException($"衣片 {skin.name} 的顶点 {i} 含有无效坐标。");
-                    if(normals!=null) updatedNormals[i]=Direction(normalMaps[i].MultiplyVector(normals[i]));
-                    if(tangents==null) continue;
-                    var t=MapTangent(transforms[i],tangents[i],updatedNormals==null?Vector3.zero:updatedNormals[i]);
-                    updatedTangents[i]=new Vector4(t.x,t.y,t.z,tangents[i].w*Mathf.Sign(transforms[i].determinant));
-                }
-                copy.ClearBlendShapes();
-                copy.vertices=updated;
-                if(updatedNormals!=null) copy.normals=updatedNormals;
-                if(updatedTangents!=null) copy.tangents=updatedTangents;
-                copy.RecalculateBounds();
-                var bounds=copy.bounds;
-                var deltaP=new Vector3[positions.Length];
-                var deltaN=normals==null ? null : new Vector3[positions.Length];
-                var deltaT=tangents==null ? null : new Vector3[positions.Length];
-                for(int shape=0;shape<source.blendShapeCount;shape++)
-                    for(int frame=0;frame<source.GetBlendShapeFrameCount(shape);frame++)
-                    {
-                        source.GetBlendShapeFrameVertices(shape,frame,deltaP,deltaN,deltaT);
-                        for(int i=0;i<positions.Length;i++)
-                        {
-                            var p=transforms[i].MultiplyPoint3x4(positions[i]+deltaP[i]);
-                            if(!Finite(p)) throw new ReviewException($"形态 {source.GetBlendShapeName(shape)} 的顶点 {i} 异常。");
-                            bounds.Encapsulate(p);
-                            deltaP[i]=p-updated[i];
-                            var n=Vector3.zero;
-                            if(normals!=null)
-                            {
-                                n=Direction(normalMaps[i].MultiplyVector(normals[i]+deltaN[i]));
-                                deltaN[i]=n-updatedNormals[i];
-                            }
-                            if(tangents!=null)
-                                deltaT[i]=MapTangent(transforms[i],(Vector3)tangents[i]+deltaT[i],n)-(Vector3)updatedTangents[i];
-                        }
-                        copy.AddBlendShapeFrame(source.GetBlendShapeName(shape),source.GetBlendShapeFrameWeight(shape,frame),deltaP,deltaN,deltaT);
-                    }
-                copy.bounds=bounds;
+                MapGeometry(source, copy, transforms, normalMaps, skin.name);
                 var shapeWeights=new float[original.blendShapeCount];
                 for(int i=0;i<shapeWeights.Length;i++) shapeWeights[i]=skin.GetBlendShapeWeight(i);
-                var result=new Part {Mesh=copy,Bones=targetBones,RootBone=root,Owner=skin,ShapeWeights=shapeWeights};
+                var result=new Part {Mesh=copy,Bones=targetBones,RootBone=root,Owner=skin,ShapeWeights=shapeWeights,FitToWorld=fitToWorld};
                 copy=null;
                 return result;
             }
@@ -142,6 +96,73 @@ namespace AvatarWorkbench.Authoring
                 if(copy) Object.DestroyImmediate(copy);
                 if(readable) Object.DestroyImmediate(readable);
             }
+        }
+
+        private static void ReframeGeometry(Mesh mesh, Matrix4x4 fitted, Matrix4x4 current, string label)
+        {
+            if (!Invertible(current)) throw new ReviewException($"衣片 {label} 的最终坐标系有零缩放。");
+            var correction = current.inverse * fitted;
+            if (!Invertible(correction)) throw new ReviewException($"衣片 {label} 的挂点转换退化。");
+            // The fitted geometry was measured before its parent moved. Write that same shape
+            // in the final renderer frame, including every blendshape endpoint.
+            var source = mesh.blendShapeCount > 0 ? Object.Instantiate(mesh) : mesh;
+            try { MapGeometry(source, mesh, new[] { correction }, new[] { correction.inverse.transpose }, label); }
+            finally { if (source != mesh) Object.DestroyImmediate(source); }
+        }
+
+        private static void MapGeometry(Mesh source, Mesh copy, Matrix4x4[] transforms, Matrix4x4[] normalMaps, string label)
+        {
+            bool uniform = transforms.Length == 1;
+            var positions=source.vertices;
+            var normals=source.HasVertexAttribute(VertexAttribute.Normal) ? source.normals : null;
+            var tangents=source.HasVertexAttribute(VertexAttribute.Tangent) ? source.tangents : null;
+            if(positions.Length!=source.vertexCount || normals!=null && normals.Length!=positions.Length ||
+                tangents!=null && tangents.Length!=positions.Length) throw new ReviewException($"无法完整读取衣片 {label} 的网格通道。");
+            var updated=new Vector3[positions.Length];
+            var updatedNormals=normals==null ? null : new Vector3[positions.Length];
+            var updatedTangents=tangents==null ? null : new Vector4[positions.Length];
+            for(int i=0;i<positions.Length;i++)
+            {
+                int map = uniform ? 0 : i;
+                updated[i]=transforms[map].MultiplyPoint3x4(positions[i]);
+                if(!Finite(updated[i])) throw new ReviewException($"衣片 {label} 的顶点 {i} 含有无效坐标。");
+                if(normals!=null) updatedNormals[i]=Direction(normalMaps[map].MultiplyVector(normals[i]));
+                if(tangents==null) continue;
+                var t=MapTangent(transforms[map],tangents[i],updatedNormals==null?Vector3.zero:updatedNormals[i]);
+                updatedTangents[i]=new Vector4(t.x,t.y,t.z,tangents[i].w*Mathf.Sign(transforms[map].determinant));
+            }
+            copy.ClearBlendShapes();
+            copy.vertices=updated;
+            if(updatedNormals!=null) copy.normals=updatedNormals;
+            if(updatedTangents!=null) copy.tangents=updatedTangents;
+            copy.RecalculateBounds();
+            var bounds=copy.bounds;
+            var deltaP=new Vector3[positions.Length];
+            var deltaN=normals==null ? null : new Vector3[positions.Length];
+            var deltaT=tangents==null ? null : new Vector3[positions.Length];
+            for(int shape=0;shape<source.blendShapeCount;shape++)
+                for(int frame=0;frame<source.GetBlendShapeFrameCount(shape);frame++)
+                {
+                    source.GetBlendShapeFrameVertices(shape,frame,deltaP,deltaN,deltaT);
+                    for(int i=0;i<positions.Length;i++)
+                    {
+                        int map = uniform ? 0 : i;
+                        var p=transforms[map].MultiplyPoint3x4(positions[i]+deltaP[i]);
+                        if(!Finite(p)) throw new ReviewException($"形态 {source.GetBlendShapeName(shape)} 的顶点 {i} 异常。");
+                        bounds.Encapsulate(p);
+                        deltaP[i]=p-updated[i];
+                        var n=Vector3.zero;
+                        if(normals!=null)
+                        {
+                            n=Direction(normalMaps[map].MultiplyVector(normals[i]+deltaN[i]));
+                            deltaN[i]=n-updatedNormals[i];
+                        }
+                        if(tangents!=null)
+                            deltaT[i]=MapTangent(transforms[map],(Vector3)tangents[i]+deltaT[i],n)-(Vector3)updatedTangents[i];
+                    }
+                    copy.AddBlendShapeFrame(source.GetBlendShapeName(shape),source.GetBlendShapeFrameWeight(shape,frame),deltaP,deltaN,deltaT);
+                }
+            copy.bounds=bounds;
         }
 
         private static Vector3 MapTangent(Matrix4x4 map,Vector3 tangent,Vector3 normal)
