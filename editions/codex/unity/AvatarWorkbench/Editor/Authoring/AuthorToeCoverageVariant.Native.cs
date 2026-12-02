@@ -41,6 +41,15 @@ namespace AvatarWorkbench.Authoring
             return Evaluate(previewPrefab, body, shoe, socks, closedToe, 0, outputFolder, null, progress, shape, weight);
         }
 
+        internal static string BuildNativeRefinedInteractive(GameObject previewPrefab, SkinnedMeshRenderer body,
+            Renderer shoe, SkinnedMeshRenderer[] socks, bool closedToe, string shape, float weight,
+            string outputFolder, Action<string, float> progress)
+        {
+            ValidateNative(shape, weight);
+            ValidateOutput(outputFolder);
+            return Evaluate(previewPrefab, body, shoe, socks, closedToe, 0, outputFolder, null, progress, shape, weight, true);
+        }
+
         internal static Overview PreviewNative(GameObject previewPrefab, SkinnedMeshRenderer body, Renderer shoe,
             SkinnedMeshRenderer[] socks, bool closedToe, string shape, float weight)
         {
@@ -77,7 +86,7 @@ namespace AvatarWorkbench.Authoring
         }
 
         static void NativeLayer(GameObject avatar, Animator rig, Renderer shoe, SkinnedMeshRenderer part, string shape,
-            float weight, Record record, List<Mesh> owned, Overview overview)
+            float weight, Record record, List<Mesh> owned, Overview overview, string refineMenu, Action<string, float> progress)
         {
             var source = part.sharedMesh;
             string sourceId = AuthorAssets.ObjectId(source);
@@ -145,7 +154,13 @@ namespace AvatarWorkbench.Authoring
                     surface.Fitted=fitted;
                     overview.Layers.Add(surface);
                 }
-                else Attach(shoe.transform,part,avatar,1,shape,weight);
+                else
+                {
+                    part.SetBlendShapeWeight(key, original);
+                    var node = Attach(shoe.transform, part, avatar, 1, shape, weight);
+                    if (refineMenu != null)
+                        RefineNativeLayer(avatar, shoe, part, node, key, weight, oldWeights, record, row, owned, refineMenu, progress);
+                }
             }
             finally
             {
@@ -153,6 +168,57 @@ namespace AvatarWorkbench.Authoring
                 Object.DestroyImmediate(before);
                 Object.DestroyImmediate(after);
             }
+        }
+
+        static void RefineNativeLayer(GameObject avatar, Renderer shoe, SkinnedMeshRenderer part, GameObject nativeNode,
+            int key, float worn, float[] originalWeights, Record record, LayerRecord row, List<Mesh> owned,
+            string menuLabel, Action<string, float> progress)
+        {
+            var mesh = part.sharedMesh;
+            var vertices = mesh.vertices;
+            var wornWeights = (float[])originalWeights.Clone();
+            wornWeights[key] = worn;
+            var rest = AuthorToeCoverageQuality.EvaluateShapes(mesh, vertices, originalWeights);
+            var shaped = AuthorToeCoverageQuality.EvaluateShapes(mesh, vertices, wornWeights);
+            var nativeDelta = shaped.Select((point, i) => point - rest[i]).ToArray();
+            Vector3[] Combined(Vector3[] adjustment) => nativeDelta.Select((d, i) => d + adjustment[i]).ToArray();
+
+            var review = ScriptableObject.CreateInstance<AuthorFootwearReview>();
+            try
+            {
+                progress?.Invoke("用真实穿脱菜单开启已有脚型", .49f);
+                review.Open(avatar, null, "已有脚型与前掌试修");
+                review.VerifyToeCoverage(record, shoe, menuLabel, null);
+                var result = review.RefineNativeForefoot(avatar, part, shoe, record.menu,
+                    adjustment => !AuthorToeCoverageQuality.Check(mesh, Combined(adjustment), originalWeights).NeedsReview, progress);
+                var delta = Combined(result.Delta);
+                var quality = AuthorToeCoverageQuality.Check(mesh, delta, originalWeights);
+                var refined = FittedCopy(mesh, delta);
+                owned[owned.IndexOf(mesh)] = refined;
+                part.sharedMesh = refined;
+                for (int i = 0; i < originalWeights.Length; i++) part.SetBlendShapeWeight(i, originalWeights[i]);
+                Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(nativeNode);
+                Attach(shoe.transform, part, avatar, 1, Marker, 100f);
+
+                var indices = refined.triangles;
+                int changed = 0;
+                for (int i = 0; i < indices.Length; i += 3)
+                    if (delta[indices[i]] != Vector3.zero || delta[indices[i + 1]] != Vector3.zero ||
+                        delta[indices[i + 2]] != Vector3.zero) changed++;
+                row.shape = Marker;
+                row.originalWeight = 0;
+                row.wornWeight = 100;
+                row.markedVertices = delta.Count(d => d != Vector3.zero);
+                row.triangles = changed;
+                row.maxDisplacement = delta.Max(d => d.magnitude);
+                row.needsReview = quality.NeedsReview;
+                row.quality = quality.Summary;
+                row.summary += $" 叠加前掌试修。原材质四个取景选区的皮肤变化像素 {string.Join(" / ", result.Before)} → {string.Join(" / ", result.After)}。";
+                record.operation = "ShapeChanger.Set";
+                record.verified = false;
+            }
+            finally { Object.DestroyImmediate(review); }
         }
     }
 }

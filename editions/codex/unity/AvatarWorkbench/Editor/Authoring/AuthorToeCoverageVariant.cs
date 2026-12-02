@@ -165,7 +165,7 @@ namespace AvatarWorkbench.Authoring
             catch { Object.DestroyImmediate(copy); throw; }
         }
 
-        static void Attach(Transform shoe, SkinnedMeshRenderer target, GameObject avatar, int index, string shapeName, float weight)
+        static GameObject Attach(Transform shoe, SkinnedMeshRenderer target, GameObject avatar, int index, string shapeName, float weight)
         {
             var changerType = AuthorBridge.Ma("ModularAvatarShapeChanger");
             if (changerType == null) throw new InvalidOperationException("当前 MA 缺少 Shape Changer。");
@@ -190,6 +190,7 @@ namespace AvatarWorkbench.Authoring
                 shape.FindPropertyRelative("Value").floatValue = weight;
                 changer.ApplyModifiedPropertiesWithoutUndo();
             }
+            return node;
         }
 
         internal static string Build(GameObject previewPrefab, SkinnedMeshRenderer body, Renderer shoe,
@@ -311,7 +312,7 @@ namespace AvatarWorkbench.Authoring
 
         static string Evaluate(GameObject asset, SkinnedMeshRenderer body, Renderer shoe, SkinnedMeshRenderer[] socks,
             bool closed, float bias, string output, Overview overview, Action<string,float> progress = null,
-            string nativeShape = null, float weight = 0)
+            string nativeShape = null, float weight = 0, bool refineNative = false)
         {
             if (!closed) throw new InvalidOperationException("开放鞋、凉鞋或需要露趾的款式请保留原状。请先确认闭合鞋头，再调整穿鞋脚型。");
             if (!AuthorAssets.Prefab(asset) || !AuthorBridge.IsAvatar(asset)) throw new ArgumentException("请选择完整、可重开的角色候选 Prefab。");
@@ -335,6 +336,13 @@ namespace AvatarWorkbench.Authoring
                     control = "";
                     overview.SwitchNotice = ex.Message;
                 }
+                string menuLabel = null;
+                if (overview == null)
+                {
+                    var menu = copy.transform.Find(control).GetComponent(AuthorBridge.Ma("ModularAvatarMenuItem"));
+                    string label = WorkbenchGesturePreview.Member(menu, "label") as string;
+                    menuLabel = string.IsNullOrEmpty(label) ? menu.name : label;
+                }
                 var record = new Record { source = AssetDatabase.GetAssetPath(asset), shoePath = PathOf(foot, copy),
                     switchPath = control, closedToe = closed, openingBias = bias };
                 if (nativeShape != null) record.operation = "NativeShape.Set";
@@ -345,7 +353,8 @@ namespace AvatarWorkbench.Authoring
                     progress?.Invoke("计算 " + part.name + " 的局部脚趾形态", .04f + .46f * i / input.Length);
                     if (nativeShape != null)
                     {
-                        if (i == 0) NativeLayer(copy, rig, foot, part, nativeShape, weight, record, owned, overview);
+                        if (i == 0) NativeLayer(copy, rig, foot, part, nativeShape, weight, record, owned, overview,
+                            refineNative ? menuLabel : null, progress);
                         else
                         {
                             record.layers.Add(new LayerRecord { path = PathOf(part,copy), unchanged = true,
@@ -417,9 +426,7 @@ namespace AvatarWorkbench.Authoring
                 {
                     progress?.Invoke("构建候选与真实换装菜单",.65f);
                     review.Open(AssetDatabase.LoadAssetAtPath<GameObject>(record.preview), null, "闭合鞋头穿脱核对");
-                    var menu = copy.transform.Find(control).GetComponent(AuthorBridge.Ma("ModularAvatarMenuItem"));
-                    string label = WorkbenchGesturePreview.Member(menu, "label") as string;
-                    review.VerifyToeCoverage(record, foot, string.IsNullOrEmpty(label) ? menu.name : label, progress);
+                    review.VerifyToeCoverage(record, foot, menuLabel, progress);
                 }
                 finally { Object.DestroyImmediate(review); }
                 WriteRecord(folder,record);

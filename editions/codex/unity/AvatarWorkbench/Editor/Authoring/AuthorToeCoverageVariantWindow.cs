@@ -18,6 +18,7 @@ namespace AvatarWorkbench.Authoring
         [SerializeField] float bias;
         [SerializeField] bool closed;
         [SerializeField] bool useNative = true;
+        [SerializeField] bool refineNative;
         [SerializeField] float strength = 100;
         List<AuthorNativeFootPose.Option> native;
         int nativeIndex;
@@ -100,6 +101,7 @@ namespace AvatarWorkbench.Authoring
                 nativeIndex = EditorGUILayout.Popup("脚部形态帧",nativeIndex,native.Select(o=>
                     $"{o.Name} · {o.Weight:g4} · {(o.Left && o.Right ? "双脚" : o.Left ? "左脚" : "右脚")}").ToArray());
                 strength = EditorGUILayout.Slider("所选帧强度（%）",strength,0,100);
+                refineNative = EditorGUILayout.ToggleLeft("穿鞋后试修前掌并核对鞋底", refineNative);
                 EditorGUILayout.LabelField($"穿鞋时设为 {NativeWeight:g4}，脱鞋时恢复本体原权重。", EditorStyles.miniLabel);
                 if (socks.Count>0) EditorGUILayout.HelpBox("已有脚型仅作用于身体。所选袜层可叠加查看，继续沿用各自原样。",MessageType.Info);
             }
@@ -135,8 +137,15 @@ namespace AvatarWorkbench.Authoring
                         void Progress(string step, float value) {
                             if (EditorUtility.DisplayCancelableProgressBar("核实闭合鞋头穿脱", step, value)) throw new OperationCanceledException();
                         }
-                        var path = useNative ? AuthorToeCoverageVariant.BuildNativeInteractive(avatar,body,shoe,socks.ToArray(),closed,NativeOption.Name,NativeWeight,dest,Progress)
-                            : AuthorToeCoverageVariant.BuildInteractive(avatar,body,shoe,socks.ToArray(),closed,bias,dest,Progress);
+                        string path;
+                        if (!useNative)
+                            path = AuthorToeCoverageVariant.BuildInteractive(avatar, body, shoe, socks.ToArray(), closed, bias, dest, Progress);
+                        else if (refineNative)
+                            path = AuthorToeCoverageVariant.BuildNativeRefinedInteractive(avatar, body, shoe, socks.ToArray(),
+                                closed, NativeOption.Name, NativeWeight, dest, Progress);
+                        else
+                            path = AuthorToeCoverageVariant.BuildNativeInteractive(avatar, body, shoe, socks.ToArray(),
+                                closed, NativeOption.Name, NativeWeight, dest, Progress);
                         saved = AssetDatabase.LoadAssetAtPath<GameObject>(path);
                         message = null; EditorGUIUtility.PingObject(saved);
                     }

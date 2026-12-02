@@ -65,7 +65,7 @@ namespace AvatarWorkbench.Authoring
 
         // Ask Unity to evaluate the author's active BlendShape frames, including signed or multi-frame channels.
         // The identity bone keeps the comparison in the renderer's mesh space, independently of rig or current pose.
-        static Vector3[] EvaluateShapes(Mesh source, Vector3[] vertices, float[] weights)
+        internal static Vector3[] EvaluateShapes(Mesh source, Vector3[] vertices, float[] weights)
         {
             var scene = EditorSceneManager.NewPreviewScene();
             var input = new Mesh(); var output = new Mesh();

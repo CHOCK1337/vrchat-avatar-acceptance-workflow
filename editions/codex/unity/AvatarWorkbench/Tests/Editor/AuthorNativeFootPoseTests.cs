@@ -18,6 +18,22 @@ namespace AvatarWorkbench.Authoring.Tests
         }
         [TearDown] public void Clear() => Object.DestroyImmediate(mesh);
 
+        [Test] public void ForefootRefinementRetainsAnkleAndContinuousToeOrder()
+        {
+            const float length = .10f;
+            Vector3 Fit(Vector3 point) => point + AuthorFootwearReview.NativeForefootDelta(point, length, .76f, .71f, -.035f);
+            var ankle = new Vector3(.02f, -.04f, .04f);
+            Assert.That(Fit(ankle), Is.EqualTo(ankle));
+            float previous = ankle.z;
+            for (float z = .05f; z <= .16f; z += .001f)
+            {
+                var toe = Fit(new Vector3(.032f, -.043f, z));
+                Assert.That(toe.z, Is.GreaterThan(previous));
+                Assert.That(toe.x, Is.InRange(0f, .032f));
+                previous = toe.z;
+            }
+        }
+
         [Test] public void UsesActualDisplacementEvenWhenNamesSuggestOtherwise()
         {
             var data = Enumerable.Range(0,9).Select(i => i<6 ? Vector3.forward : Vector3.zero).ToArray();
