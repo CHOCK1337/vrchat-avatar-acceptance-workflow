@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -23,6 +24,7 @@ namespace AvatarWorkbench.Authoring
             internal long WholeGarmentPairs;
             internal AuthorSurfaceIntersection.Result WithinGarment;
             internal long WithinGarmentPairs => WithinGarment?.CrossingPairs ?? 0;
+            internal (long Self, long[] Neighbors)? Nearby;
             internal AuthorSurfaceIntersection.Result[] Shapes;
 
             internal AuthorSurfaceIntersection.Result At(int weightIndex) =>
@@ -54,6 +56,9 @@ namespace AvatarWorkbench.Authoring
         Quaternion[] originalRotations, expectedRestRotations;
         bool[] originalActive;
         Task<AuthorSurfaceIntersection.Result> pending, pendingWhole, pendingCloth;
+        Renderer[] nearby;
+        internal string[] NearbyLabels { get; private set; }
+        Task<(long Self, long[] Neighbors)> pendingNearby;
         JointChange[] captured, replayed;
         int warmup, captureWeight;
         readonly int shapeIndex;
@@ -322,6 +327,15 @@ namespace AvatarWorkbench.Authoring
 
         internal static Vector3 Offset(int i) => new Vector3(.075f * Mathf.Sin(.33f * i), 0, .025f * Mathf.Sin(.27f * i));
 
+        internal void CheckNearbyLayers()
+        {
+            nearby = clone.GetComponentsInChildren<Renderer>(true).Where(renderer =>
+                renderer != a && renderer != b && renderer.enabled && renderer.gameObject.activeInHierarchy &&
+                !renderer.forceRenderingOff && (renderer is SkinnedMeshRenderer || renderer is MeshRenderer) &&
+                AuthorSurfaceIntersection.MeshOf(renderer)).ToArray();
+            NearbyLabels = nearby.Select(renderer => UnityEditor.AnimationUtility.CalculateTransformPath(renderer.transform, clone.transform)).ToArray();
+        }
+
         // At most one SDK step or one completed background result is consumed per editor update.
         internal void Tick()
         {
@@ -329,7 +343,7 @@ namespace AvatarWorkbench.Authoring
             if (pending != null)
             {
                 if (!pending.IsCompleted || (pendingWhole != null && !pendingWhole.IsCompleted) ||
-                    (pendingCloth != null && !pendingCloth.IsCompleted)) return;
+                    (pendingCloth != null && !pendingCloth.IsCompleted) || (pendingNearby != null && !pendingNearby.IsCompleted)) return;
                 int i = Frames.Count;
                 var result = pending.GetAwaiter().GetResult();
                 if (shapeResults != null)
@@ -345,8 +359,9 @@ namespace AvatarWorkbench.Authoring
                 long whole = pendingWhole == null ? result.CrossingPairs : pendingWhole.GetAwaiter().GetResult().CrossingPairs;
                 var cloth = pendingCloth?.GetAwaiter().GetResult();
                 Frames.Add(new Frame { Result = result, Changes = captured, Shapes = shapeResults,
-                    WholeGarmentPairs = whole, WithinGarment = cloth });
+                    WholeGarmentPairs = whole, WithinGarment = cloth, Nearby = pendingNearby?.GetAwaiter().GetResult() });
                 pending = pendingWhole = pendingCloth = null; captured = null; shapeResults = null; captureWeight = 0;
+                pendingNearby = null;
                 if (result.CrossingPairs > 0 && FirstCrossing < 0) FirstCrossing = i;
                 if (Worst < 0 || result.CrossingPairs > Frames[Worst].Result.CrossingPairs) Worst = i;
                 if (Complete) EndSimulation();
@@ -389,6 +404,8 @@ namespace AvatarWorkbench.Authoring
                     pendingWhole = AuthorSurfaceIntersection.CheckMotionAsync(a, slotA, b, slotB, null, cancellation.Token);
                 if (withinGarment)
                     pendingCloth = AuthorSurfaceIntersection.CheckMotionAsync(a, -1, a, -1, withinGarment, cancellation.Token);
+                if (nearby != null)
+                    pendingNearby = AuthorSurfaceIntersection.CheckNearbyLayersAsync(a, nearby, cancellation.Token);
             }
             finally
             {

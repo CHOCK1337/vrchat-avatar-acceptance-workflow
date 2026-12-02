@@ -23,6 +23,8 @@ namespace AvatarWorkbench.Authoring
         {
             internal AuthorFitContactCollider Plan;
             internal long[] Original, WholeGarment, WithinGarment;
+            internal (long Self, long[] Neighbors)?[] Nearby;
+            internal string[] NearbyLabels;
             internal bool CaptureOriginal;
             internal int MovedJoints;
             internal GameObject Saved;
@@ -96,7 +98,8 @@ namespace AvatarWorkbench.Authoring
                 Action<GameObject> configure = trial == null || trial.CaptureOriginal ? null : (Action<GameObject>)trial.Plan.Apply;
                 var garmentDriver = trial == null ? null : trial.Plan.Driver(previewRoot);
                 motion = new AuthorSurfaceMotion(previewRoot, a, slotA, b, slotB, chain, accessoryRoot, shape,
-                    followBindings ? ShapeLinks : null, configure, FitColliderTarget(a, slotA, b, slotB, chain), garmentDriver);
+                    followBindings ? ShapeLinks : null, configure, FitColliderTarget(a, slotA, b, slotB), garmentDriver);
+                if (trial?.Plan.CheckNearbyLayers == true) motion.CheckNearbyLayers();
                 colliderTrial = trial;
                 viewWeight = motion.OriginalWeightIndex;
                 contactSet = AuthorSurfaceIntersection.ContactSet.All;
@@ -118,12 +121,11 @@ namespace AvatarWorkbench.Authoring
                 SourceHash = sourceHash };
         }
 
-        bool FitColliderTarget(Renderer a, int slotA, Renderer b, int slotB, Transform scope) =>
+        bool FitColliderTarget(Renderer a, int slotA, Renderer b, int slotB) =>
             fitColliderContext != null && fitColliderContext.Source && fitColliderContext.Outfit &&
-            a == fitColliderContext.Cloth && b == fitColliderContext.Body && slotA == -1 && slotB == -1 &&
-            (!scope || scope.IsChildOf(fitColliderContext.Outfit));
+            a == fitColliderContext.Cloth && b == fitColliderContext.Body && slotA == -1 && slotB == -1;
 
-        bool CanReviewCollider => FitColliderTarget(first, firstSlot, second, secondSlot, motionChain) &&
+        bool CanReviewCollider => FitColliderTarget(first, firstSlot, second, secondSlot) &&
             motion?.Complete == true && motion.Weights.Length == 0;
 
         long[] MotionCounts() => motion.Frames.Select(f => f.Result.CrossingPairs).ToArray();
@@ -132,11 +134,33 @@ namespace AvatarWorkbench.Authoring
 
         long[] WithinGarmentCounts() => motion.Frames.Select(f => f.WithinGarmentPairs).ToArray();
 
-        bool ColliderImproved => colliderTrial != null && !colliderTrial.CaptureOriginal &&
+        bool ColliderBodyImproved => colliderTrial != null && !colliderTrial.CaptureOriginal &&
             AuthorFitContactCollider.Improved(colliderTrial.Original, MotionCounts(),
                 colliderTrial.MovedJoints, motion.FirstEvidence.MovedJoints) &&
-            AuthorFitContactCollider.Preserves(colliderTrial.WholeGarment, WholeMotionCounts()) &&
-            AuthorFitContactCollider.Preserves(colliderTrial.WithinGarment, WithinGarmentCounts());
+            AuthorFitContactCollider.Preserves(colliderTrial.WholeGarment, WholeMotionCounts());
+
+        bool ColliderImproved => ColliderBodyImproved &&
+            AuthorFitContactCollider.Preserves(colliderTrial.WithinGarment, WithinGarmentCounts()) &&
+            NearbyRegression().detail == null;
+
+        (int frame, string detail) NearbyRegression()
+        {
+            if (colliderTrial?.Plan.CheckNearbyLayers != true) return (-1, null);
+            if (colliderTrial.NearbyLabels == null || !colliderTrial.NearbyLabels.SequenceEqual(motion.NearbyLabels))
+                return (-1, "两次试测的可见邻层不同，请重新试测。");
+            for (int i = 0; i < motion.Frames.Count; i++)
+            {
+                var old = colliderTrial.Nearby[i];
+                var current = motion.Frames[i].Nearby;
+                if (!old.HasValue || !current.HasValue) return (-1, "逐帧邻层记录不完整，请重新试测。");
+                if (current.Value.Self > old.Value.Self)
+                    return (i, $"第 {i + 1} 帧整片内部交面 {old.Value.Self} → {current.Value.Self} 对。");
+                for (int j = 0; j < current.Value.Neighbors.Length; j++)
+                    if (current.Value.Neighbors[j] > old.Value.Neighbors[j])
+                        return (i, $"第 {i + 1} 帧与 {motion.NearbyLabels[j]} 的交面 {old.Value.Neighbors[j]} → {current.Value.Neighbors[j]} 对。");
+            }
+            return (-1, null);
+        }
 
         internal void BeginFitColliderTrial()
         {
@@ -148,7 +172,7 @@ namespace AvatarWorkbench.Authoring
             try
             {
                 var context = fitColliderContext;
-                var plan = AuthorFitContactCollider.Propose(previewRoot, context.Outfit, context.Cloth, context.Body,
+                var plan = AuthorFitContactCollider.Propose(previewRoot, context.Source, context.Outfit, context.Cloth, context.Body,
                     motion.Frames[groupWorst].Result, motion.Frames.Select(f => f.Result), scope, motion.ParentSource);
                 trial = new ColliderTrial { Plan = plan, CaptureOriginal = true };
             }
@@ -157,19 +181,37 @@ namespace AvatarWorkbench.Authoring
         }
 
         internal GameObject SaveFitColliderTrial()
+            => SaveCollider(draft: false);
+
+        internal GameObject SaveFitColliderDraft()
+            => SaveCollider(draft: true);
+
+        GameObject SaveCollider(bool draft)
         {
-            if (!CanReviewCollider || !MotionCurrent() || !ColliderImproved)
+            if (!CanReviewCollider || !MotionCurrent() || (draft ? !ColliderBodyImproved : !ColliderImproved))
                 throw new InvalidOperationException("贴体胶囊未通过本组逐帧对照，原候选可以继续使用。");
             var context = fitColliderContext;
             if (AssetDatabase.GetAssetDependencyHash(AssetDatabase.GetAssetPath(context.Source)) != context.SourceHash)
                 throw new InvalidOperationException("候选或依赖已改变，请从报告重新试测。");
+            string summary = ColliderComparison;
+            if (draft)
+                summary += "。待调整 " + (NearbyRegression().detail ?? ColliderRefusal(FirstWithinGarmentRegression()));
             return colliderTrial.Saved ? colliderTrial.Saved :
-                (colliderTrial.Saved = colliderTrial.Plan.SaveVariant(context.Source, context.Report, ColliderComparison));
+                (colliderTrial.Saved = colliderTrial.Plan.SaveVariant(context.Source, context.Report, summary, draft));
         }
 
-        string ColliderComparison => $"36 帧峰值 {colliderTrial.Original.Max()} → {motion.Frames.Max(f => f.Result.CrossingPairs)} 对" +
-            (motionChain ? $"，整片峰值 {colliderTrial.WholeGarment.Max()} → {motion.Frames.Max(f => f.WholeGarmentPairs)} 对" : "") +
-            $"，衣片内部峰值 {colliderTrial.WithinGarment.Max()} → {motion.Frames.Max(f => f.WithinGarmentPairs)} 对";
+        string ColliderComparison
+        {
+            get
+            {
+                var summary = $"36 帧峰值 {colliderTrial.Original.Max()} → {motion.Frames.Max(f => f.Result.CrossingPairs)} 对";
+                if (motionChain)
+                    summary += $"，整片峰值 {colliderTrial.WholeGarment.Max()} → {motion.Frames.Max(f => f.WholeGarmentPairs)} 对";
+                return summary + (colliderTrial.Nearby != null && colliderTrial.Nearby.All(v => v.HasValue) && motion.Frames.All(f => f.Nearby.HasValue)
+                    ? $"，整片内部峰值 {colliderTrial.Nearby.Max(v => v.Value.Self)} → {motion.Frames.Max(f => f.Nearby.Value.Self)} 对"
+                    : $"，同片骨链与邻面峰值 {colliderTrial.WithinGarment.Max()} → {motion.Frames.Max(f => f.WithinGarmentPairs)} 对");
+            }
+        }
 
         void DrawFitCollider()
         {
@@ -191,9 +233,14 @@ namespace AvatarWorkbench.Authoring
                 else
                 {
                     int frame = FirstWithinGarmentRegression();
-                    EditorGUILayout.HelpBox(ColliderRefusal(frame), MessageType.Info);
-                    if (frame >= 0 && GUILayout.Button($"在原预览定位第 {frame + 1} 帧"))
+                    var nearby = NearbyRegression();
+                    EditorGUILayout.HelpBox(nearby.detail ?? ColliderRefusal(frame), MessageType.Info);
+                    if (nearby.frame >= 0 && GUILayout.Button($"查看修正后的第 {nearby.frame + 1} 帧"))
+                        ShowMotionFrame(nearby.frame);
+                    else if (frame >= 0 && GUILayout.Button($"在原预览定位第 {frame + 1} 帧"))
                         ShowColliderFailureFrame(frame);
+                    if (ColliderBodyImproved && GUILayout.Button("另存待调整碰撞体候选"))
+                        EditorGUIUtility.PingObject(SaveFitColliderDraft());
                 }
             }
             catch (InvalidOperationException ex) { message = ex.Message; }
@@ -237,6 +284,11 @@ namespace AvatarWorkbench.Authoring
                         trial.Original = MotionCounts();
                         trial.WholeGarment = WholeMotionCounts();
                         trial.WithinGarment = WithinGarmentCounts();
+                        if (trial.Plan.CheckNearbyLayers)
+                        {
+                            trial.Nearby = motion.Frames.Select(frame => frame.Nearby).ToArray();
+                            trial.NearbyLabels = motion.NearbyLabels;
+                        }
                         trial.MovedJoints = motion.FirstEvidence.MovedJoints;
                         trial.CaptureOriginal = false;
                         CaptureMotion(first, firstSlot, second, secondSlot, motionChain, trial);
@@ -442,6 +494,7 @@ namespace AvatarWorkbench.Authoring
                     "动作取样 " + motion.Frames.Count + " / " + AuthorSurfaceMotion.FrameCount;
                 if (motion.Weights.Length > 0 && motion.Warmed >= AuthorSurfaceMotion.WarmupSteps)
                     status += " · 形态取样 " + motion.CompletedSamples + " / " + (motion.Weights.Length * AuthorSurfaceMotion.FrameCount);
+                if (motion.NearbyLabels != null) status += " · 同时复核整片与可见邻层";
                 EditorGUILayout.LabelField(status);
                 if (GUILayout.Button("取消动作检查")) StopMotion("已取消动作检查，可继续修改。");
                 return;

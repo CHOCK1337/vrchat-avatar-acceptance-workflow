@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using NUnit.Framework;
 using UnityEditor.SceneManagement;
@@ -10,6 +11,34 @@ namespace AvatarWorkbench.Authoring.Tests
 {
     public sealed class AuthorSurfaceMotionTests
     {
+        [Test]
+        public void ContactWithAFingerFollowsTheContactedForearmSide()
+        {
+            var avatar = new GameObject("Target");
+            try
+            {
+                Transform Child(Transform parent)
+                {
+                    var node = new GameObject("Joint").transform;
+                    node.SetParent(parent, false);
+                    return node;
+                }
+                var left = Child(avatar.transform);
+                var right = Child(avatar.transform);
+                var leftHand = Child(left);
+                var rightHand = Child(right);
+                var anchors = new Dictionary<Transform, HumanBodyBones> {
+                    [left] = HumanBodyBones.LeftLowerArm, [right] = HumanBodyBones.RightLowerArm,
+                    [leftHand] = HumanBodyBones.LeftHand, [rightHand] = HumanBodyBones.RightHand
+                };
+                Assert.That(AuthorFitContactCollider.ContactLimb(Child(Child(leftHand)), anchors), Is.EqualTo(HumanBodyBones.LeftLowerArm));
+                Assert.That(AuthorFitContactCollider.ContactLimb(Child(rightHand), anchors), Is.EqualTo(HumanBodyBones.RightLowerArm));
+                Assert.That(AuthorFitContactCollider.ContactLimb(Child(right), anchors), Is.EqualTo(HumanBodyBones.RightLowerArm));
+                Assert.That(AuthorFitContactCollider.ContactLimb(Child(avatar.transform), anchors), Is.EqualTo(HumanBodyBones.LastBone));
+            }
+            finally { Object.DestroyImmediate(avatar); }
+        }
+
         [Test]
         public void ConstraintRoundoffKeepsRecordedPoseCurrent()
         {

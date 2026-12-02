@@ -1,13 +1,41 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace AvatarWorkbench.Authoring
 {
     internal static partial class AuthorSurfaceIntersection
     {
+        internal static Task<(long Self, long[] Neighbors)> CheckNearbyLayersAsync(Renderer cloth, Renderer[] nearby,
+            CancellationToken token)
+        {
+            var garment = Capture(cloth, -1);
+            var surroundings = Array.ConvertAll(nearby, renderer => Capture(renderer, -1));
+            var origin = garment.ToWorld.MultiplyPoint3x4(Vector3.zero);
+            return Task.Run(() =>
+            {
+                TransformPoints(garment, origin, token);
+                var faces = Faces(garment, token, out _);
+                var mask = Array.ConvertAll(garment.Indices, triangles =>
+                    Enumerable.Repeat(true, triangles.Length / 3).ToArray());
+                var self = new PreparedLayer(faces).CountSelf(mask, long.MaxValue);
+                var counts = new long[surroundings.Length];
+                for (int i = 0; i < surroundings.Length; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var surface = surroundings[i];
+                    TransformPoints(surface, origin, token);
+                    var opposing = Faces(surface, token, out _);
+                    if (opposing.Length > 0) counts[i] = new PreparedLayer(opposing).Count(faces, long.MaxValue);
+                }
+                return (self, counts);
+            }, token);
+        }
+
         // For a frozen pose, bake each original layer once even when several clothes touch it.
         internal static long[,] MeasureLayerPairs(Renderer[] garments, Renderer[] layers, Vector3 origin, Action checkpoint)
         {
