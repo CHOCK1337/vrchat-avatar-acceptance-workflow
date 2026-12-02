@@ -68,8 +68,10 @@ namespace AvatarWorkbench.Authoring
             AuthorGarmentFitBuild.OriginalLayerContact originalLayer = null;
             if (reportOpponent != reportBody)
             {
-                if (view != null)
-                    throw new InvalidOperationException("露肤框选需要使用身体作为对照。");
+                if (view?.ShoeSides > 0)
+                    throw new InvalidOperationException("闭合鞋头试修需要使用身体作为对照。");
+                if (view != null && !(reportOpponent is SkinnedMeshRenderer))
+                    throw new InvalidOperationException("框选试修需要可取样的蒙皮部件作为对照。");
                 originalLayer = AuthorGarmentFitReportReview.DescribeOriginalLayer(copy.transform, reportOpponent);
                 if (string.IsNullOrEmpty(originalLayer.meshId))
                     throw new InvalidOperationException("这个构建网格无法通过原资产确认。请在候选中手动调整。");
@@ -207,7 +209,7 @@ namespace AvatarWorkbench.Authoring
             string Coverage => fittingForefoot
                 ? $" 框选露肤像素（{search.ShapeStateCount} 种形态合计）{search.AppearanceBefore} → {search.AppearanceAfter}。保护了 {search.ProtectedShoeVertices} 个动骨或约束关联顶点。"
                 : search.VisibleBefore.Length > 0
-                    ? $" 同机位跟随框选衣片的露肤像素（{string.Join(" / ", AuthorFitBuiltReview.PoseNames)}）" +
+                    ? $" 同机位跟随框选衣片的遮挡像素（{string.Join(" / ", AuthorFitBuiltReview.PoseNames)}）" +
                       $"{VisibleCounts(search.VisibleBefore)} → {VisibleCounts(search.VisibleAfter)}。"
                     : "";
             static string VisibleCounts(int[] counts) =>
@@ -306,23 +308,24 @@ namespace AvatarWorkbench.Authoring
                         }
                         else
                         {
+                            var visibleLayer = (SkinnedMeshRenderer)opponent;
                             visibility = new AuthorFitVisibleSkin[AuthorFitBuiltReview.PoseNames.Length];
                             float maxDepth = AuthorFitVisibleSkin.DepthLimit(builtRig);
                             (AuthorFitVisibleSkin Sample, long Difference) CaptureVisibility(
                                 RectInt area, Color32[] shown, bool trackSelection = false)
                             {
                                 var mask = new Color32[shown.Length];
-                                worker.ReadGarmentVisibility(view.Viewport, area, visibleBuffer, image, body, cloth,
+                                worker.ReadGarmentVisibility(view.Viewport, area, visibleBuffer, image, visibleLayer, cloth,
                                     shown, mask, true, out var without);
                                 if (CountChanged(shown, TakeRegion(area)) != 0)
                                     throw new InvalidOperationException("恢复穿搭后的区域画面仍在变化，请重新取样。");
-                                var sample = new AuthorFitVisibleSkin(worker.preview, image, area, body, cloth, mask, maxDepth, trackSelection);
+                                var sample = new AuthorFitVisibleSkin(worker.preview, image, area, visibleLayer, cloth, mask, maxDepth, trackSelection);
                                 return (sample, sample.MaterialDifference(shown, without));
                             }
 
                             var initial = CaptureVisibility(view.Region, full, true);
                             if (initial.Sample.Initial == 0)
-                                throw new InvalidOperationException("框选区域没有能够对照的近距离皮肤遮挡。");
+                                throw new InvalidOperationException("所选层在框选区域没有可供试修的近距离遮挡。");
                             visibility[anchor] = initial.Sample;
                             beforeAppearance = initial.Difference;
                             for (int index = 0; index < visibility.Length; index++)
@@ -347,9 +350,9 @@ namespace AvatarWorkbench.Authoring
                                         if (sample == null || sample.Initial == 0) continue;
                                         pose(index);
                                         var shown = TakeRegion(sample.Region);
-                                        body.enabled = false;
+                                        visibleLayer.enabled = false;
                                         try { difference += sample.MaterialDifference(shown, TakeRegion(sample.Region)); }
-                                        finally { body.enabled = true; }
+                                        finally { visibleLayer.enabled = true; }
                                     }
                                     return difference;
                                 }

@@ -82,28 +82,31 @@ namespace AvatarWorkbench.Authoring
             var buffer = new Texture2D(size.x, size.y, TextureFormat.RGB24, false) { hideFlags = HideFlags.HideAndDontSave };
             try
             {
+                var skinnedLayer = reportOpponent as SkinnedMeshRenderer;
+                bool compareDepth = skinnedLayer && skinnedLayer.sharedMesh;
+                bool compareFoot = reportOpponent == reportBody;
                 var original = ReadRegion(viewport, region, buffer, size);
                 var mask = new Color32[original.Length];
                 var counts = ReadGarmentVisibility(viewport, region, buffer, size, reportOpponent, reportGarment,
-                    original, mask, reportOpponent == reportBody, out var noBody);
+                    original, mask, compareDepth, out var withoutLayer);
                 var restored = ReadRegion(viewport, region, buffer, size);
                 if (CountChanged(original, restored) != 0)
                     throw new InvalidOperationException("恢复显示后画面仍在变化，请重新检查该姿势。");
                 var compared = new FootwearComparison {
                     region = region, bodyChanged = counts.bodyChanged, garmentOverlap = counts.garmentOverlap
                 };
-                if (reportOpponent == reportBody)
+                if (compareDepth)
                 {
                     var rig = copy.GetComponent<Animator>();
                     float maxDepth = AuthorFitVisibleSkin.DepthLimit(rig);
-                    var optical = new AuthorFitVisibleSkin(preview, size, region, reportBody, reportGarment, mask, maxDepth);
+                    var optical = new AuthorFitVisibleSkin(preview, size, region, skinnedLayer, reportGarment, mask, maxDepth);
                     var overlay = optical.Overlay();
                     compared.nearSkin = optical.Initial;
                     compared.originalRegion = original;
-                    if (compared.bodyChanged > 0)
+                    if (compareFoot && compared.bodyChanged > 0)
                     {
                         var exposed = new Color32[original.Length];
-                        CountChanged(original, noBody, exposed);
+                        CountChanged(original, withoutLayer, exposed);
                         var toes = optical.CompareForefoot(rig, exposed, mask, overlay, maxDepth);
                         compared.shoeSides = toes.Sides;
                         compared.separatedToes = toes.Separated;
@@ -128,7 +131,8 @@ namespace AvatarWorkbench.Authoring
         void DrawGarmentComparisonPanel()
         {
             if (!CanCompareGarment) return;
-            string layer = reportOpponent == reportBody ? "身体" : "所选层";
+            bool body = reportOpponent == reportBody;
+            string layer = body ? "身体" : reportOpponent.name;
             if (selectedRegion.width <= 0 || selectedRegion.height <= 0)
                 EditorGUILayout.LabelField("拖框圈出衣片上需要复核的位置。", EditorStyles.wordWrappedMiniLabel);
             using (new EditorGUI.DisabledScope(selectedRegion.width <= 0 || selectedRegion.height <= 0))
@@ -143,14 +147,14 @@ namespace AvatarWorkbench.Authoring
                 EditorStyles.wordWrappedMiniLabel);
             if (comparison.nearSkin >= 0)
             {
-                EditorGUILayout.LabelField($"橙色标出皮肤挡在邻近布料前的 {comparison.nearSkin} 个像素。确认这处需要覆盖后再试修。",
+                EditorGUILayout.LabelField($"橙色标出{layer}挡在邻近布料前的 {comparison.nearSkin} 个像素。确认这处需要覆盖后再试修。",
                     EditorStyles.wordWrappedMiniLabel);
                 if (comparison.separatedToes + comparison.toesOutside > 0)
                     EditorGUILayout.LabelField($"蓝色标出选区中趾骨前的身体。{comparison.separatedToes} 个像素和衣片相隔较远，" +
                         $"{comparison.toesOutside} 个像素超出衣片轮廓。可换侧面与原版核对鞋头、鞋口及袜层。",
                         EditorStyles.wordWrappedMiniLabel);
                 if (mode == 0 && reportGrip == 0 && fitReport.builtMenuVerified && comparison.nearSkin > 0 &&
-                    localPatch == null && GUILayout.Button("试修框选露肤"))
+                    localPatch == null && GUILayout.Button(body ? "试修框选露肤" : "试修框选的层间穿插"))
                 {
                     try { BeginVisibleSkinPatch(); }
                     catch (Exception failure) { StopLocalPatch(failure.GetBaseException().Message); }
