@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -149,9 +150,16 @@ namespace AvatarWorkbench.Authoring
             Mesh patched;
             readonly Bounds initialBounds;
             Bounds bounds;
-            AuthorSurfaceMotion replay;
-            int motionIndex, motionFrame;
-            int firstPoseFailure = -1;
+            readonly AuthorSurfaceMotion[] replays;
+            readonly List<FailedMotionFrame> failedFrames = new List<FailedMotionFrame>();
+            int motionBuilt, motionSample, failuresAtStart;
+            string motionIssue;
+
+            sealed class FailedMotionFrame
+            {
+                internal int Pose, Sample;
+                internal AuthorSurfaceIntersection.EditedContactFrame Self;
+            }
             Vector3[] handoffVertices;
             long[] handoffCounts;
             Bounds handoffBounds;
@@ -167,8 +175,10 @@ namespace AvatarWorkbench.Authoring
             internal string Status => ended ?? (Ready
                 ? $"身体交面 {string.Join(" / ", Before)} → {string.Join(" / ", After)}。{Coverage} 可另存后检查原材质覆盖。{(ComparedFrames > 0 ? $" 已复核 {ComparedFrames} 帧动骨。" : "")}"
                 : !search.Finished
-                    ? $"正在试算局部修形 {search.Attempt} / {search.Total}"
-                    : $"正在复测{(search.Retrying ? "较轻修形的" : "同一组")}动骨姿势 · {ComparedFrames} / {motionPoses.Length * AuthorSurfaceMotion.FrameCount} 帧");
+                    ? (search.Retrying
+                        ? $"按 {failedFrames.Count} 个失败帧筛选其他修形 · {search.Attempt} / {search.Total}"
+                        : $"正在试算局部修形 {search.Attempt} / {search.Total}")
+                    : $"{(motionIssue == null ? "正在复测同一组动骨姿势" : "正在收集其他动作失败帧")} · {motionSample} / {motionPoses.Length * AuthorSurfaceMotion.FrameCount} 帧");
 
             internal LocalPatchTrial(GameObject candidate, Hash128 expected, AuthorGarmentFitBuild.FitReport report,
                 AuthorGarmentFitBuild.PartReport part, int anchor, PatchView view)
@@ -217,6 +227,7 @@ namespace AvatarWorkbench.Authoring
                     var physics = AuthorBridge.Find("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone");
                     bool moving = physics != null && worker.copy.GetComponentsInChildren(physics).OfType<Behaviour>().Any(p => p.isActiveAndEnabled);
                     motionPoses = moving ? new[] { 1, anchor }.Distinct().ToArray() : Array.Empty<int>();
+                    replays = new AuthorSurfaceMotion[motionPoses.Length];
                     AuthorFitVisibleSkin visual = null;
                     Func<bool> checkGrips = null;
                     if (view != null)
@@ -290,118 +301,172 @@ namespace AvatarWorkbench.Authoring
                     throw new InvalidOperationException("候选或依赖已经改变，请从最新报告开始试测。");
             }
 
-            void WithPatch(Action work)
+            void WithMesh(Mesh mesh, Action work)
             {
-                cloth.sharedMesh = patched;
+                var previous = cloth.sharedMesh;
+                cloth.sharedMesh = mesh;
                 AuthorFitLimbClearance.RestoreWeights(cloth, weights);
                 try { work(); }
                 finally
                 {
-                    cloth.sharedMesh = original;
+                    cloth.sharedMesh = previous;
                     AuthorFitLimbClearance.RestoreWeights(cloth, weights);
                 }
+            }
+
+            bool PreservesLayers(Mesh candidate, bool[][] edited)
+            {
+                var frame = new AuthorSurfaceIntersection.EditedLayerFrame(cloth, edited);
+                bool stable = false;
+                WithMesh(candidate, () => stable = frame.Preserves(layers));
+                return stable;
+            }
+
+            AuthorSurfaceMotion ShowSample(int motion, int frame)
+            {
+                pose(motionPoses[motion]);
+                var replay = replays[motion];
+                if (!replay.Show(frame))
+                    throw new InvalidOperationException("无法重放原动作，试修结果保留为未验证。");
+                return replay;
+            }
+
+            bool ProtectsFailedFrames(bool[][] edited)
+            {
+                var candidate = cloth.sharedMesh;
+                for (int i = 0; i < failedFrames.Count; i++)
+                {
+                    var failed = failedFrames[i];
+                    var replay = ShowSample(failed.Pose, failed.Sample);
+                    bool stable = false;
+                    try
+                    {
+                        if (failed.Self != null) stable = failed.Self.Preserves(cloth, edited);
+                        else WithMesh(original, () => stable = PreservesLayers(candidate, edited));
+                    }
+                    finally { replay.RestoreReplay(); }
+                    if (stable) continue;
+                    if (i != 0)
+                    {
+                        failedFrames.RemoveAt(i);
+                        failedFrames.Insert(0, failed);
+                    }
+                    return false;
+                }
+                return true;
             }
 
             internal void Advance()
             {
                 if (!search.Finished)
                 {
-                    search.Tick(5);
+                    search.Tick(search.Retrying ? 2 : 5);
                     return;
                 }
                 if (!patched)
                 {
                     if (search.Winner == null)
+                    {
+                        if (search.Retrying)
+                        {
+                            ended = "当前试算没有找到同时通过固定姿势和失败帧的方案。可以另存待调整候选或取消。";
+                            return;
+                        }
                         throw new InvalidOperationException(search.SawSelfContactRegression
                             ? "本次试算未找到满足各姿势的方案，部分修形会增加同一网格内的穿插。原候选可继续编辑。"
                             : "本次试算未找到各姿势与相邻衣层都通过的方案。原候选可继续编辑。");
+                    }
                     patched = search.MakeMesh(original);
-                    WithPatch(() =>
+                    WithMesh(patched, () =>
                     {
                         if (readAppearance != null)
                         {
                             pose(anchor);
                             if (readAppearance() >= beforeAppearance)
-                                throw new InvalidOperationException("重建着色后，框选部位的原材质遮挡未改善。");
+                                throw new InvalidOperationException("修形重建后，框选区域的原材质覆盖未改善。");
                         }
-                        for (int i = 0; i < Before.Length; i++)
+                        foreach (int index in Enumerable.Range(0, Before.Length))
                         {
-                            pose(i);
+                            pose(index);
                             bounds.Encapsulate(AuthorSkinnedBounds.MeasurePose(cloth));
                         }
                     });
-                    if (replay != null)
-                    {
-                        pose(motionPoses[motionIndex]);
-                        if (!replay.Current()) { replay.Dispose(); replay = null; }
-                    }
                 }
-                if (motionIndex == motionPoses.Length) { Ready = true; return; }
-                if (replay == null)
+                if (motionBuilt < motionPoses.Length)
                 {
-                    pose(motionPoses[motionIndex]);
-                    replay = new AuthorSurfaceMotion(worker.copy, cloth, -1, layers[0], -1, null);
-                }
-                if (!replay.Complete) { replay.Tick(); return; }
-
-                int frameIndex = motionFrame;
-                if (motionIndex == 0 && firstPoseFailure >= 0)
-                {
-                    if (motionFrame == 0) frameIndex = firstPoseFailure;
-                    else if (motionFrame <= firstPoseFailure) frameIndex--;
-                }
-                if (!replay.Show(frameIndex))
-                    throw new InvalidOperationException("无法重放原动作，试修结果保留为未验证。");
-                string regression = null;
-                try
-                {
-                    var frame = new AuthorSurfaceIntersection.CountFrame(cloth, layers);
-                    var baseline = AuthorFitLocalPatch.Read(frame.CaptureMoving(), layers.Length);
-                    var self = new AuthorSurfaceIntersection.EditedContactFrame(cloth, search.WinningFaces);
-                    WithPatch(() =>
+                    if (replays[motionBuilt] == null)
                     {
-                        var comparison = AuthorFitLocalPatch.Read(frame.CaptureMoving(), layers.Length);
-                        if (!AuthorFitLocalPatch.LayersPreserved(baseline, comparison))
-                            regression = $"试修在第 {frameIndex + 1} 帧增加了穿插。";
-                        else if (!self.Preserves(cloth, search.WinningFaces))
-                            regression = $"试修在第 {frameIndex + 1} 帧增加了同一网格内的穿插。";
-                        else bounds.Encapsulate(AuthorSkinnedBounds.MeasurePose(cloth));
-                    });
-                }
-                // Leave the private preview at rest before returning control to the native constraints.
-                finally { replay.RestoreReplay(); }
-                if (regression != null)
-                {
-                    if (handoffVertices == null)
-                    {
-                        handoffVertices = search.Winner;
-                        handoffCounts = After;
-                        handoffBounds = bounds;
-                        handoffIssue = AuthorFitBuiltReview.PoseNames[motionPoses[motionIndex]] + "动作。 " + regression;
+                        pose(motionPoses[motionBuilt]);
+                        replays[motionBuilt] = new AuthorSurfaceMotion(worker.copy, cloth, -1, layers[0], -1, null);
                     }
-                    if (!search.TryReduced())
-                    {
-                        replay.Dispose(); replay = null;
-                        ended = regression + "较轻的修形也未通过。可以另存待调整候选或取消。";
-                        return;
-                    }
-                    if (motionIndex == 0) firstPoseFailure = frameIndex;
-                    DestroyImmediate(patched); patched = null;
-                    bounds = initialBounds;
-                    ComparedFrames = motionFrame = 0;
-                    if (motionIndex != 0)
-                    {
-                        replay.Dispose(); replay = null;
-                    }
-                    motionIndex = 0;
+                    var building = replays[motionBuilt];
+                    building.Tick();
+                    if (building.Complete) motionBuilt++;
                     return;
                 }
-                ComparedFrames++;
-                if (++motionFrame == AuthorSurfaceMotion.FrameCount)
+
+                int samples = motionPoses.Length * AuthorSurfaceMotion.FrameCount;
+                if (motionSample == samples)
                 {
-                    replay.Dispose(); replay = null;
-                    motionFrame = 0; motionIndex++;
+                    if (motionIssue == null) { Ready = true; return; }
+                    if (failedFrames.Count == failuresAtStart)
+                    {
+                        ended = motionIssue + "可以另存待调整候选或取消。";
+                        return;
+                    }
+                    DestroyImmediate(patched); patched = null;
+                    bounds = initialBounds;
+                    failuresAtStart = failedFrames.Count;
+                    ComparedFrames = motionSample = 0;
+                    motionIssue = null;
+                    search.SearchAfterMotionFailure(ProtectsFailedFrames);
+                    return;
                 }
+
+                int motionIndex = motionSample % motionPoses.Length;
+                int frameIndex = motionSample / motionPoses.Length;
+                var replay = ShowSample(motionIndex, frameIndex);
+                try
+                {
+                    var edited = search.WinningFaces;
+                    var self = new AuthorSurfaceIntersection.EditedContactFrame(cloth, edited);
+                    bool inside = false;
+                    WithMesh(patched, () => inside = self.Preserves(cloth, edited));
+                    if (!inside)
+                        RememberFailure(motionIndex, frameIndex, true);
+                    else if (motionIssue == null)
+                    {
+                        if (!PreservesLayers(patched, edited))
+                            RememberFailure(motionIndex, frameIndex, false);
+                        else
+                        {
+                            WithMesh(patched, () => bounds.Encapsulate(AuthorSkinnedBounds.MeasurePose(cloth)));
+                            ComparedFrames++;
+                        }
+                    }
+                }
+                finally { replay.RestoreReplay(); }
+                motionSample++;
+            }
+
+            void RememberFailure(int motion, int frame, bool inside)
+            {
+                string detail = inside ? "增加了同一网格内的穿插" : "增加了穿插";
+                motionIssue ??= $"{AuthorFitBuiltReview.PoseNames[motionPoses[motion]]}动作。 试修在第 {frame + 1} 帧{detail}。";
+                if (handoffVertices == null)
+                {
+                    handoffVertices = search.Winner;
+                    handoffCounts = After;
+                    handoffBounds = bounds;
+                    handoffIssue = motionIssue;
+                }
+                if (failedFrames.Any(f => f.Pose == motion && f.Sample == frame && (f.Self != null) == inside)) return;
+                failedFrames.Add(new FailedMotionFrame
+                {
+                    Pose = motion,
+                    Sample = frame,
+                    Self = inside ? new AuthorSurfaceIntersection.EditedContactFrame(cloth) : null
+                });
             }
 
             internal GameObject Save(bool manual = false)
@@ -443,7 +508,7 @@ namespace AvatarWorkbench.Authoring
 
             public void Dispose()
             {
-                replay?.Dispose();
+                foreach (var replay in replays) replay?.Dispose();
                 search.Dispose();
                 if (patched) DestroyImmediate(patched);
                 if (visibleBuffer) DestroyImmediate(visibleBuffer);

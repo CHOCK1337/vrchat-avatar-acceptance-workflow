@@ -422,7 +422,7 @@ namespace AvatarWorkbench.Authoring
             }
         }
 
-        static Face[] Faces(Surface s, CancellationToken token, out int excluded)
+        static Face[] Faces(Surface s, CancellationToken token, out int excluded, bool[][] edited = null)
         {
             int count = 0;
             foreach (var slot in s.Indices) count += slot.Length / 3;
@@ -435,6 +435,7 @@ namespace AvatarWorkbench.Authoring
                 for (int i = 0; i < ids.Length; i += 3)
                 {
                     if ((i & 1023) == 0) token.ThrowIfCancellationRequested();
+                    if (edited != null && !edited[s.FirstSlot + slot][i / 3]) continue;
                     int ia = ids[i], ib = ids[i + 1], ic = ids[i + 2];
                     if (!IncludesFace(s.VertexMask, ia, ib, ic)) continue;
                     Vector3 a = s.Points[ia], b = s.Points[ib], c = s.Points[ic];

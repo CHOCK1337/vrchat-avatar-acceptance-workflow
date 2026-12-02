@@ -25,12 +25,12 @@ namespace AvatarWorkbench.Authoring
         readonly long initialAppearance;
         static readonly float[] ReducedStrengths = { .8f, .6f, .4f, .2f };
         long bestAppearance;
-        Vector3[] retryOrigin;
-        int retryIndex;
+        Vector3[] firstRejected;
+        Func<bool[][], bool> protectsFailedFrames;
         internal readonly int VisibleBefore;
         internal int VisibleAfter { get; private set; }
-        internal bool Finished => Retrying || Attempt >= Total || (visual != null && VisibleAfter == 0);
-        internal bool Retrying => retryOrigin != null;
+        internal bool Finished => Attempt >= Total || (visual != null && VisibleAfter == 0);
+        internal bool Retrying => protectsFailedFrames != null;
         readonly List<(Vector3 Center, float Radius, Vector3 Direction, float Move)> options =
             new List<(Vector3, float, Vector3, float)>();
         internal readonly long[][] Before;
@@ -39,7 +39,7 @@ namespace AvatarWorkbench.Authoring
         internal bool[][] WinningFaces { get; private set; }
         internal bool SawSelfContactRegression { get; private set; }
         internal int Attempt { get; private set; }
-        internal int Total => options.Count;
+        internal int Total => options.Count + (Retrying ? ReducedStrengths.Length : 0);
 
         internal AuthorFitLocalPatch(Animator rig, SkinnedMeshRenderer renderer, Renderer[] layers,
             int selectedPose, Action<int> setPose, AuthorFitVisibleSkin visual = null, Func<long> readAppearance = null,
@@ -162,39 +162,40 @@ namespace AvatarWorkbench.Authoring
             {
                 while (batch-- > 0 && !Finished)
                 {
-                    var option = options[Attempt++];
-                    float radiusSquared = option.Radius * option.Radius;
-                    for (int i = 0; i < trial.Length; i++)
+                    int choice = Attempt++;
+                    if (choice < options.Count)
                     {
-                        int j = seam[i];
-                        float blend = Mathf.Clamp01(1 - (world[j] - option.Center).sqrMagnitude / radiusSquared);
-                        trial[i] = vertices[i] + inverses[j].MultiplyVector(option.Direction * (option.Move * blend * blend));
+                        var option = options[choice];
+                        float radiusSquared = option.Radius * option.Radius;
+                        for (int i = 0; i < trial.Length; i++)
+                        {
+                            int j = seam[i];
+                            float blend = Mathf.Clamp01(1 - (world[j] - option.Center).sqrMagnitude / radiusSquared);
+                            trial[i] = vertices[i] + inverses[j].MultiplyVector(option.Direction * (option.Move * blend * blend));
+                        }
+                    }
+                    else
+                    {
+                        float strength = ReducedStrengths[choice - options.Count];
+                        for (int i = 0; i < trial.Length; i++)
+                            trial[i] = Vector3.LerpUnclamped(vertices[i], firstRejected[i], strength);
                     }
                     probe.vertices = trial;
-                    Consider(trial, true);
+                    Consider(trial);
                 }
             });
         }
 
-        // The strongest static proposal can fail once the character moves. Try the same
-        // deformation at smaller magnitudes, with the original poses and layers as reference.
-        internal bool TryReduced()
+        internal void SearchAfterMotionFailure(Func<bool[][], bool> protects)
         {
-            retryOrigin ??= Winner;
-            var previous = Winner;
-            var trial = new Vector3[vertices.Length];
-            WithProbe(() =>
-            {
-                while (retryIndex < ReducedStrengths.Length && Winner == previous)
-                {
-                    float strength = ReducedStrengths[retryIndex++];
-                    for (int i = 0; i < trial.Length; i++)
-                        trial[i] = Vector3.LerpUnclamped(vertices[i], retryOrigin[i], strength);
-                    probe.vertices = trial;
-                    Consider(trial, false);
-                }
-            });
-            return Winner != previous;
+            firstRejected ??= Winner;
+            protectsFailedFrames = protects;
+            Attempt = 0;
+            Winner = null;
+            After = null;
+            WinningFaces = null;
+            VisibleAfter = VisibleBefore;
+            bestAppearance = initialAppearance;
         }
 
         void WithProbe(Action test)
@@ -209,16 +210,16 @@ namespace AvatarWorkbench.Authoring
             }
         }
 
-        void Consider(Vector3[] trial, bool preferBest)
+        void Consider(Vector3[] trial)
         {
-            var current = preferBest ? After ?? Before : Before;
+            var current = After ?? Before;
             int remaining = 0;
             if (visual != null)
             {
                 pose(anchor);
                 var screened = visual.Check();
                 remaining = screened.Remaining;
-                if (remaining >= VisibleBefore || (preferBest && remaining > VisibleAfter) || screened.NewlyExposed > 0) return;
+                if (remaining >= VisibleBefore || remaining > VisibleAfter || screened.NewlyExposed > 0) return;
             }
             var measured = new Func<int, long, long>[frames.Length];
             long[] skin = new long[frames.Length];
@@ -232,6 +233,12 @@ namespace AvatarWorkbench.Authoring
 
             if (!Body(anchor)) return;
             if (visual == null && (skin[anchor] >= Before[anchor][0] || skin[anchor] > current[anchor][0])) return;
+            bool[][] edited = null;
+            if (Retrying)
+            {
+                edited = AuthorSurfaceIntersection.EditedContactFrame.ChangedFaces(snapshot, trial);
+                if (!protectsFailedFrames(edited)) return;
+            }
             for (int i = 0; i < frames.Length; i++) if (i != anchor && !Body(i)) return;
             if (visual == null && skin.Sum() >= current.Sum(row => row[0])) return;
             if (!AuthorFitClearance.Safe(snapshot, probe, trial, faces)) return;
@@ -246,7 +253,7 @@ namespace AvatarWorkbench.Authoring
                     if (counts[j] > Before[i][j]) return;
                 }
             }
-            var edited = AuthorSurfaceIntersection.EditedContactFrame.ChangedFaces(snapshot, trial);
+            edited ??= AuthorSurfaceIntersection.EditedContactFrame.ChangedFaces(snapshot, trial);
             for (int i = 0; i < selfFrames.Length; i++)
             {
                 pose(i);
@@ -258,7 +265,7 @@ namespace AvatarWorkbench.Authoring
             {
                 pose(anchor);
                 long appearance = readAppearance();
-                if (appearance >= (preferBest ? bestAppearance : initialAppearance) ||
+                if (appearance >= bestAppearance ||
                     (checkAdditionalEvidence != null && !checkAdditionalEvidence())) return;
                 VisibleAfter = remaining;
                 bestAppearance = appearance;

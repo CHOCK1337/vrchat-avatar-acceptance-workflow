@@ -178,6 +178,32 @@ namespace AvatarWorkbench.Authoring.Tests
             Assert.That(sample(0, long.MaxValue), Is.EqualTo(75), "a captured proposal is immutable");
         }
 
+        [Test] public void EditedFaceComparisonKeepsTheWholeLayerDifferenceAcrossSlots()
+        {
+            var garment = Part(Flat);
+            var body = Part(Cross);
+            var mesh = garment.GetComponent<MeshFilter>().sharedMesh;
+            mesh.vertices = Flat.Concat(Flat.Select(v => v + Vector3.right * 4)).ToArray();
+            mesh.subMeshCount = 2;
+            mesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+            mesh.SetTriangles(new[] { 3, 4, 5 }, 1);
+            var proposal = mesh.vertices;
+            for (int i = 3; i < 6; i++) proposal[i] -= Vector3.right * 4;
+            var edited = AuthorSurfaceIntersection.EditedContactFrame.ChangedFaces(AuthorMeshFold.Capture(mesh), proposal);
+            var comparison = new AuthorSurfaceIntersection.CountFrame(garment, body);
+            var region = new AuthorSurfaceIntersection.EditedLayerFrame(garment, edited);
+            Assert.That(comparison.CaptureMoving()(0, long.MaxValue), Is.EqualTo(1));
+            Assert.That(region.Preserves(new Renderer[] { body }), Is.True);
+
+            mesh.vertices = proposal;
+            Assert.That(comparison.CaptureMoving()(0, long.MaxValue), Is.EqualTo(2));
+            Assert.That(region.Preserves(new Renderer[] { body }), Is.False);
+            var corrected = new AuthorSurfaceIntersection.EditedLayerFrame(garment, edited);
+            for (int i = 3; i < 6; i++) proposal[i] += Vector3.right * 4;
+            mesh.vertices = proposal;
+            Assert.That(corrected.Preserves(new Renderer[] { body }), Is.True);
+        }
+
         [Test] public void PreparedCountsCaptureEachPoseAgainWhenTheOtherLayerMoves()
         {
             var garment = Part(Flat);

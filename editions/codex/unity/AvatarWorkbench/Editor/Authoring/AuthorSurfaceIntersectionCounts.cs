@@ -38,6 +38,53 @@ namespace AvatarWorkbench.Authoring
             }
         }
 
+        // The opponent geometry is fixed within the replayed frame. Contacts on all
+        // unchanged faces cancel. Only faces inside the union of both edits can intersect.
+        internal sealed class EditedLayerFrame
+        {
+            readonly Renderer moving;
+            readonly Vector3 origin;
+            readonly bool[][] edited;
+            readonly Face[] original;
+
+            internal EditedLayerFrame(Renderer moving, bool[][] edited)
+            {
+                this.moving = moving;
+                this.edited = edited;
+                origin = moving.localToWorldMatrix.MultiplyPoint3x4(Vector3.zero);
+                original = AtOrigin(moving, origin, edited);
+            }
+
+            internal bool Preserves(Renderer[] opponents)
+            {
+                if (!origin.Equals(moving.localToWorldMatrix.MultiplyPoint3x4(Vector3.zero)))
+                    throw new InvalidOperationException("衣片的取样位置已改变，请重新取样。");
+                var proposed = AtOrigin(moving, origin, edited);
+                var low = Vector3.one * float.PositiveInfinity;
+                var high = Vector3.one * float.NegativeInfinity;
+                ExpandBounds(original, ref low, ref high);
+                ExpandBounds(proposed, ref low, ref high);
+                foreach (var opponent in opponents)
+                {
+                    var faces = InRegion(AtOrigin(opponent, origin), low, high);
+                    if (faces.Length == 0) continue;
+                    var layer = new PreparedLayer(faces);
+                    long before = layer.Count(original, long.MaxValue);
+                    if (layer.Count(proposed, before + 1) > before) return false;
+                }
+                return true;
+            }
+
+            static void ExpandBounds(Face[] faces, ref Vector3 low, ref Vector3 high)
+            {
+                foreach (var face in faces)
+                {
+                    low = Vector3.Min(low, face.Low);
+                    high = Vector3.Max(high, face.High);
+                }
+            }
+        }
+
         // Use the same triangle identities for the original and proposed geometry.
         internal sealed class EditedContactFrame
         {
@@ -64,12 +111,7 @@ namespace AvatarWorkbench.Authoring
                     high = Vector3.Max(high, face.High);
                 }
 
-                // Faces outside this bound cannot cross any part of the edit.
-                int kept = 0;
-                foreach (var face in faces)
-                    if (Overlap(low, high, face.Low, face.High)) faces[kept++] = face;
-                if (kept != faces.Length) Array.Resize(ref faces, kept);
-                return faces;
+                return InRegion(faces, low, high);
             }
 
             internal static bool[][] ChangedFaces(AuthorMeshFold.Snapshot original, Vector3[] proposed)
@@ -164,13 +206,22 @@ namespace AvatarWorkbench.Authoring
             internal bool Preserves(Renderer renderer, long[] baseline) => Check(renderer, null, baseline);
         }
 
-        static Face[] AtOrigin(Renderer renderer, Vector3 origin)
+        static Face[] AtOrigin(Renderer renderer, Vector3 origin, bool[][] edited = null)
         {
             var captured = Capture(renderer, -1);
             TransformPoints(captured, origin, CancellationToken.None);
-            var faces = Faces(captured, CancellationToken.None, out _);
-            if (faces.Length == 0)
+            var faces = Faces(captured, CancellationToken.None, out _, edited);
+            if (faces.Length == 0 && edited == null)
                 throw new InvalidOperationException("所选槽没有可计算的有效三角面。");
+            return faces;
+        }
+
+        static Face[] InRegion(Face[] faces, Vector3 low, Vector3 high)
+        {
+            int kept = 0;
+            foreach (var face in faces)
+                if (Overlap(low, high, face.Low, face.High)) faces[kept++] = face;
+            if (kept != faces.Length) Array.Resize(ref faces, kept);
             return faces;
         }
 
