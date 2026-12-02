@@ -34,6 +34,7 @@ namespace AvatarWorkbench.Authoring
         Func<bool[][], bool> protectsFailedFrames;
         Vector3[] restoredMotion;
         int restoredMotionVertices;
+        bool restoredSectionFit;
         internal readonly int[] VisibleBefore;
         internal int[] VisibleAfter { get; private set; }
         internal bool Finished => Attempt >= Total ||
@@ -252,6 +253,7 @@ namespace AvatarWorkbench.Authoring
                             if (Winner != null)
                             {
                                 RestoredMotionVertices = restoredMotionVertices;
+                                UsedSectionFit = restoredSectionFit;
                                 Attempt = Total;
                             }
                             continue;
@@ -316,6 +318,7 @@ namespace AvatarWorkbench.Authoring
             protectsFailedFrames = protects;
             restoredMotion = restoredPoints;
             restoredMotionVertices = restoredVertices;
+            restoredSectionFit = UsedSectionFit;
             RestoredMotionVertices = 0;
             Attempt = 0;
             Winner = null;
@@ -433,49 +436,67 @@ namespace AvatarWorkbench.Authoring
             var points = proposal;
             for (int pass = 0; pass <= 3; pass++)
             {
-                var edited = AuthorSurfaceIntersection.EditedContactFrame.ChangedFaces(snapshot, points);
-                bool crosses = false, altered = false;
-                for (int i = 0; i < selfFrames.Length; i++)
-                {
-                    CheckPose(i);
-                    var before = selfFrames[i];
-                    var after = new AuthorSurfaceIntersection.EditedContactFrame(cloth, edited);
-                    long limit = before.Count(edited);
-                    if (after.Count(edited, limit + 1) > limit)
-                    {
-                        crosses = true;
-                        altered |= rollback.Protect(before.ContactsByFace(edited), after.ContactsByFace(edited));
-                    }
-                    var measure = frames[i].CaptureMoving();
-                    for (int layer = 1; layer < opponents.Length; layer++)
-                    {
-                        long baseline = Before[i][layer];
-                        if (measure(layer, baseline + 1) <= baseline) continue;
-                        crosses = true;
-                        var other = opponents[layer];
-                        var added = AuthorSurfaceIntersection.ContactCountsByFace(cloth, other);
-                        cloth.sharedMesh = original;
-                        try
-                        {
-                            AuthorFitLimbClearance.RestoreWeights(cloth, weights);
-                            SetShapeState(i / poseCount);
-                            var previous = AuthorSurfaceIntersection.ContactCountsByFace(cloth, other);
-                            altered |= rollback.Protect(previous, added, face => edited[face.Slot][face.Triangle]);
-                        }
-                        finally
-                        {
-                            cloth.sharedMesh = probe;
-                            AuthorFitLimbClearance.RestoreWeights(cloth, weights);
-                            SetShapeState(i / poseCount);
-                        }
-                    }
-                }
+                var (crosses, altered) = MarkPoseContacts(points, rollback, firstLayer: 1);
                 if (!crosses) return points;
                 if (!altered || pass == 3) break;
                 points = rollback.Restore(proposal, out _);
                 SetProbeVertices(points);
             }
             return null;
+        }
+
+        internal (bool Crosses, bool Anchored) MarkRollbackContacts(Vector3[] points, AuthorFitContactRollback rollback)
+        {
+            (bool Crosses, bool Anchored) result = default;
+            WithProbe(() =>
+            {
+                SetProbeVertices(points);
+                result = MarkPoseContacts(points, rollback, firstLayer: 0);
+            });
+            return result;
+        }
+
+        (bool Crosses, bool Anchored) MarkPoseContacts(Vector3[] points, AuthorFitContactRollback rollback, int firstLayer)
+        {
+            var edited = AuthorSurfaceIntersection.EditedContactFrame.ChangedFaces(snapshot, points);
+            bool crosses = false, anchored = false;
+            for (int i = 0; i < selfFrames.Length; i++)
+            {
+                CheckPose(i);
+                var before = selfFrames[i];
+                var after = new AuthorSurfaceIntersection.EditedContactFrame(cloth, edited);
+                long limit = before.Count(edited);
+                if (after.Count(edited, limit + 1) > limit)
+                {
+                    crosses = true;
+                    anchored |= rollback.Protect(before.ContactsByFace(edited), after.ContactsByFace(edited));
+                }
+
+                var measure = frames[i].CaptureMoving();
+                for (int layer = firstLayer; layer < opponents.Length; layer++)
+                {
+                    long baseline = Before[i][layer];
+                    if (measure(layer, baseline + 1) <= baseline) continue;
+                    crosses = true;
+                    var other = opponents[layer];
+                    var added = AuthorSurfaceIntersection.ContactCountsByFace(cloth, other);
+                    cloth.sharedMesh = original;
+                    try
+                    {
+                        AuthorFitLimbClearance.RestoreWeights(cloth, weights);
+                        SetShapeState(i / poseCount);
+                        var previous = AuthorSurfaceIntersection.ContactCountsByFace(cloth, other);
+                        anchored |= rollback.Protect(previous, added, face => edited[face.Slot][face.Triangle]);
+                    }
+                    finally
+                    {
+                        cloth.sharedMesh = probe;
+                        AuthorFitLimbClearance.RestoreWeights(cloth, weights);
+                        SetShapeState(i / poseCount);
+                    }
+                }
+            }
+            return (crosses, anchored);
         }
 
         internal Mesh MakeMesh(Mesh basis, Vector3[] proposal = null)

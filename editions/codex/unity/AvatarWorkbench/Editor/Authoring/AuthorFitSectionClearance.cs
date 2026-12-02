@@ -66,7 +66,11 @@ namespace AvatarWorkbench.Authoring
                 indices.Add(faces[t]); indices.Add(faces[t + 1]); indices.Add(faces[t + 2]);
             }
             var projectedCloth = new Vector3[joints.Length * 2][];
+            var projectedSkin = new Vector3[projectedCloth.Length][];
             var profiles = new float[joints.Length * 2][,];
+            var skinContours = new AuthorFitMeasuredSections.Contour[profiles.Length];
+            var measuredUpper = Enumerable.Range(0, AuthorFitMeasuredSections.Variants).Select(_ => new Vector3[rest.Length]).ToArray();
+            var measuredLower = Enumerable.Range(0, AuthorFitMeasuredSections.Variants).Select(_ => new Vector3[rest.Length]).ToArray();
             var upperMoves = new Vector3[rest.Length];
             var lowerMoves = new Vector3[rest.Length];
             var upperJoined = new Vector3[rest.Length];
@@ -82,12 +86,14 @@ namespace AvatarWorkbench.Authoring
                 {
                     var island = islands[group];
                     var influence = new float[joints.Length];
+                    var anchorWeight = new float[bones.Length];
                     foreach (int vertex in island)
                         for (int b = offsets[vertex]; b < offsets[vertex + 1]; b++)
                         {
                             var weight = weights[b];
                             int side = slots[weight.boneIndex];
                             if (side >= 0) influence[side] += weight.weight;
+                            anchorWeight[weight.boneIndex] += weight.weight;
                         }
                     int limb = Array.IndexOf(influence, influence.Max());
                     if (influence[limb] < island.Length * .9f) continue;
@@ -124,7 +130,28 @@ namespace AvatarWorkbench.Authoring
                         var sections = AuthorGenericFit.TraceSections(posed, islandFaces, length, Levels);
                         if (sections.Where((_, index) => Levels[index] >= First && Levels[index] <= Last)
                             .Count(row => row.X.Diameter > 0 && row.Z.Diameter > 0) < 2) return false;
-                        var profile = profiles[segment] ??= Profile(Project(skin), skinFaces, length);
+                        var sectionSkin = projectedSkin[segment] ??= Project(skin);
+                        var profile = profiles[segment] ??= Profile(sectionSkin, skinFaces, length);
+                        float anchored = 0f;
+                        for (int bone = 0; bone < bones.Length; bone++)
+                            if (bones[bone] == from) anchored += anchorWeight[bone];
+                        if (anchored >= island.Length * .9f)
+                        {
+                            var bodyContour = skinContours[segment] ??= new AuthorFitMeasuredSections.Contour(sectionSkin, skinFaces, length);
+                            var clothContour = new AuthorFitMeasuredSections.Contour(posed, islandFaces, length);
+                            var measured = proximal ? measuredUpper : measuredLower;
+                            for (int trial = 0; trial < measured.Length; trial++)
+                            {
+                                var gap = AuthorFitMeasuredSections.Clearance(bodyContour, clothContour, length, trial);
+                                if (gap == null) continue;
+                                foreach (int i in island)
+                                {
+                                    int root = seam[i];
+                                    var offset = AuthorFitMeasuredSections.Offset(gap, posed[root], length);
+                                    measured[trial][i] = inverses[root].MultiplyVector(offset.x * x + offset.y * z);
+                                }
+                            }
+                        }
                         float begin = proximal ? First : -JointOverlap;
                         float end = proximal ? 1f + JointOverlap : Last;
                         foreach (int i in island)
@@ -155,6 +182,18 @@ namespace AvatarWorkbench.Authoring
             finally { Object.DestroyImmediate(baked); }
 
             var proposals = new List<Vector3[]>();
+            for (int trial = 0; trial < measuredUpper.Length; trial++)
+            {
+                var upper = measuredUpper[trial];
+                var lower = measuredLower[trial];
+                if (upper.Any(move => move != Vector3.zero) && lower.Any(move => move != Vector3.zero))
+                {
+                    AddProposal(upper, lower, 1f);
+                    AddProposal(upper, null, 1f);
+                    AddProposal(null, lower, 1f);
+                }
+                else AddProposal(upper, lower, 1f);
+            }
             AddOptions(upperMoves, lowerMoves);
             if (joinsJoint) AddOptions(upperJoined, lowerJoined);
             if (upperMoves.Any(move => move != Vector3.zero)) AddOptions(null, lowerMoves);
@@ -163,17 +202,20 @@ namespace AvatarWorkbench.Authoring
             void AddOptions(Vector3[] upper, Vector3[] lower)
             {
                 foreach (float strength in new[] { 1f, .65f, 1.25f })
+                    AddProposal(upper, lower, strength);
+            }
+
+            void AddProposal(Vector3[] upper, Vector3[] lower, float strength)
+            {
+                var points = new Vector3[rest.Length];
+                bool edited = false;
+                for (int i = 0; i < rest.Length; i++)
                 {
-                    var points = new Vector3[rest.Length];
-                    bool edited = false;
-                    for (int i = 0; i < rest.Length; i++)
-                    {
-                        var delta = lower[i] + (upper?[i] ?? Vector3.zero);
-                        points[i] = rest[i] + strength * delta;
-                        edited |= points[i] != rest[i];
-                    }
-                    if (edited) proposals.Add(points);
+                    var delta = (lower?[i] ?? Vector3.zero) + (upper?[i] ?? Vector3.zero);
+                    points[i] = rest[i] + strength * delta;
+                    edited |= points[i] != rest[i];
                 }
+                if (edited) proposals.Add(points);
             }
         }
 

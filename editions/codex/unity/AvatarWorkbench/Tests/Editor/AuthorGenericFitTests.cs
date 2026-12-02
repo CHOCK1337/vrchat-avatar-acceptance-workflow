@@ -51,6 +51,38 @@ namespace AvatarWorkbench.Authoring.Tests
         }
 
         [Test]
+        public void MeasuredSectionMovesBothFabricSurfacesTogetherOnlyWhereClearanceIsMissing()
+        {
+            const int sides = 24;
+            const float length = .20f;
+            Vector3[] Tube(float center, float width, float depth) => Enumerable.Range(0, 2 * sides).Select(i =>
+            {
+                float angle = 2 * Mathf.PI * (i % sides) / sides;
+                return new Vector3(center + width * Mathf.Cos(angle), i < sides ? 0 : length, depth * Mathf.Sin(angle));
+            }).ToArray();
+            var faces = Enumerable.Range(0, sides).SelectMany(i =>
+            {
+                int next = (i + 1) % sides;
+                return new[] { i, next, i + sides, next, next + sides, i + sides };
+            }).ToArray();
+            var body = new AuthorFitMeasuredSections.Contour(Tube(0, .025f, .020f), faces, length);
+            var points = Tube(.007f, .026f, .022f).Concat(Tube(.007f, .027f, .023f)).ToArray();
+            var layers = faces.Concat(faces.Select(i => i + 2 * sides)).ToArray();
+            var cloth = new AuthorFitMeasuredSections.Contour(points, layers, length);
+            var field = AuthorFitMeasuredSections.Clearance(body, cloth, length, 0);
+            Assert.That(field, Is.Not.Null);
+            var a = AuthorFitMeasuredSections.Offset(field, new Vector3(-.019f, length * .5f, 0), length);
+            var b = AuthorFitMeasuredSections.Offset(field, new Vector3(-.020f, length * .5f, 0), length);
+            Assert.That(a.x, Is.LessThan(-.004f));
+            Assert.That(Vector2.Distance(a, b), Is.LessThan(.000001f));
+            Assert.That(AuthorFitMeasuredSections.Offset(field, new Vector3(.033f, length * .5f, 0), length), Is.EqualTo(Vector2.zero));
+            Assert.That(AuthorFitMeasuredSections.Offset(field, new Vector3(-.019f, length, 0), length), Is.EqualTo(Vector2.zero));
+
+            var openFlap = new AuthorFitMeasuredSections.Contour(points, faces.Skip(10 * 6).Take(4 * 6).ToArray(), length);
+            Assert.That(AuthorFitMeasuredSections.Clearance(body, openFlap, length, 0), Is.Null);
+        }
+
+        [Test]
         public void LimbSectionsCoverBothKneesWithoutWideningOrMovingTheFeet()
         {
             var rig = AvatarRig("Section preview", .27f, .27f, true);

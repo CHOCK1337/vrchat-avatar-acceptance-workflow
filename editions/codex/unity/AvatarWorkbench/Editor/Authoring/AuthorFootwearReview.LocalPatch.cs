@@ -180,7 +180,8 @@ namespace AvatarWorkbench.Authoring
             readonly AuthorSurfaceMotion[] replays;
             readonly List<FailedMotionFrame> failedFrames = new List<FailedMotionFrame>();
             int motionBuilt, motionSample, failuresAtStart;
-            string motionIssue, fxStatus;
+            string motionIssue, fxStatus, motionRollbackProgress;
+            IEnumerator<(Vector3[] Points, int Restored)> motionRollback;
             IEnumerator fxReview;
             int checkedFxStates, checkedFxMotion;
 
@@ -226,7 +227,7 @@ namespace AvatarWorkbench.Authoring
                 ? $" 按失败帧局部回退了 {search.RestoredMotionVertices} 个顶点。" : "";
             internal string Status => ended ?? (Ready
                 ? $"{comparison}交面 {string.Join(" / ", Before)} → {string.Join(" / ", After)}。{(search.UsedSectionFit ? " 已按骨段截面调整衣片。" : "")}{Coverage}{FxCoverage}{RetainedFrames}{MotionRollbackSummary} 可另存后检查原材质覆盖。{(ComparedFrames > 0 ? $" 已复核 {ComparedFrames} 帧动骨。" : "")}"
-                : fxStatus ?? (!search.Finished
+                : motionRollbackProgress ?? fxStatus ?? (!search.Finished
                     ? (search.Retrying
                         ? $"按 {failedFrames.Count} 个失败帧筛选其他修形 · {search.Attempt} / {search.Total}"
                         : $"正在试算{(fittingForefoot ? "闭合鞋头" : "局部修形")} {search.Attempt} / {search.Total}")
@@ -531,7 +532,7 @@ namespace AvatarWorkbench.Authoring
                 return true;
             }
 
-            (Vector3[] Points, int Restored) PlanMotionRollback()
+            IEnumerable<(Vector3[] Points, int Restored)> PlanMotionRollback()
             {
                 var basis = AuthorMeshFold.Capture(original);
                 var faces = basis.Indices.SelectMany(slot => slot).ToArray();
@@ -547,6 +548,7 @@ namespace AvatarWorkbench.Authoring
                         search.WriteTrialGeometry(trial, points);
                         var edited = AuthorSurfaceIntersection.EditedContactFrame.ChangedFaces(basis, points);
                         bool regressed = false, anchored = false;
+                        int checkedFrames = 0;
                         foreach (var failed in failedFrames)
                         {
                             var replay = ShowSample(failed.Pose, failed.Sample);
@@ -565,19 +567,34 @@ namespace AvatarWorkbench.Authoring
                                     });
                                 }
                                 var opponent = FirstLayerRegression(trial, edited);
-                                if (!opponent) continue;
-                                regressed = true;
-                                var before = AuthorSurfaceIntersection.ContactCountsByFace(cloth, opponent);
-                                WithMesh(trial, () =>
+                                if (opponent)
                                 {
-                                    var after = AuthorSurfaceIntersection.ContactCountsByFace(cloth, opponent);
-                                    anchored |= rollback.Protect(before, after, face => edited[face.Slot][face.Triangle]);
-                                });
+                                    regressed = true;
+                                    var before = AuthorSurfaceIntersection.ContactCountsByFace(cloth, opponent);
+                                    WithMesh(trial, () =>
+                                    {
+                                        var after = AuthorSurfaceIntersection.ContactCountsByFace(cloth, opponent);
+                                        anchored |= rollback.Protect(before, after, face => edited[face.Slot][face.Triangle]);
+                                    });
+                                }
                             }
                             finally { search.SetShapeState(0); ReleaseSample(replay); }
+                            motionRollbackProgress = $"核对局部回退 · 第 {pass + 1} 轮 · {++checkedFrames} / {failedFrames.Count} 个失败帧";
+                            yield return default;
                         }
 
-                        if (!regressed) return restored > 0 ? (points, restored) : default;
+                        if (search.UsedSectionFit && restored > 0)
+                        {
+                            // Restoring a motion contact can bend the neighboring cloth faces into one another in a fixed pose.
+                            var fixedPoses = search.MarkRollbackContacts(points, rollback);
+                            regressed |= fixedPoses.Crosses;
+                            anchored |= fixedPoses.Anchored;
+                        }
+                        if (!regressed)
+                        {
+                            if (restored > 0) yield return (points, restored);
+                            yield break;
+                        }
                         if (pass == 4 || !anchored) break;
                         points = rollback.Restore(search.Winner, out int removed);
                         if (removed <= restored) break;
@@ -592,7 +609,6 @@ namespace AvatarWorkbench.Authoring
                         });
                         if (points == null) break;
                     }
-                    return default;
                 }
                 finally { DestroyImmediate(trial); }
             }
@@ -668,13 +684,19 @@ namespace AvatarWorkbench.Authoring
                         ended = motionIssue + "可以另存待调整候选或取消。";
                         return;
                     }
-                    var motionRollback = PlanMotionRollback();
+                    motionRollback ??= PlanMotionRollback().GetEnumerator();
+                    bool advanced = motionRollback.MoveNext();
+                    var rollback = advanced ? motionRollback.Current : default;
+                    if (advanced && rollback.Points == null) return;
+                    motionRollback.Dispose();
+                    motionRollback = null;
+                    motionRollbackProgress = null;
                     DestroyImmediate(patched); patched = null;
                     bounds = initialBounds;
                     failuresAtStart = failedFrames.Count;
                     ComparedFrames = motionSample = 0;
                     motionIssue = null;
-                    search.SearchAfterMotionFailure(ProtectsFailedFrames, motionRollback.Points, motionRollback.Restored);
+                    search.SearchAfterMotionFailure(ProtectsFailedFrames, rollback.Points, rollback.Restored);
                     return;
                 }
 
@@ -692,7 +714,7 @@ namespace AvatarWorkbench.Authoring
                     WithMesh(patched, () => inside = self.Preserves(cloth, edited));
                     if (!inside)
                         RememberFailure(motionIndex, frameIndex, stateIndex, true);
-                    else if (motionIssue == null)
+                    else
                     {
                         var opponent = FirstLayerRegression(patched, edited);
                         if (opponent)
@@ -942,6 +964,7 @@ namespace AvatarWorkbench.Authoring
 
             public void Dispose()
             {
+                motionRollback?.Dispose();
                 (fxReview as IDisposable)?.Dispose();
                 foreach (var replay in replays) replay?.Dispose();
                 search.Dispose();
