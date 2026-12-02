@@ -178,6 +178,51 @@ namespace AvatarWorkbench.Authoring.Tests
             Assert.That(sample(0, long.MaxValue), Is.EqualTo(75), "a captured proposal is immutable");
         }
 
+        [Test] public void FixedContactReferenceRecountsChangedFacesAndKeepsBothLayerLimits()
+        {
+            var garment = DisconnectedTriangles(Flat, new List<Vector3>
+                { Vector3.zero, Vector3.right * .01f, Vector3.right * .02f, Vector3.right * .04f });
+            var body = DisconnectedTriangles(Cross, new List<Vector3>
+                { Vector3.zero, Vector3.right * .01f, Vector3.right * .03f });
+            var neighbor = DisconnectedTriangles(Cross, new List<Vector3>
+                { Vector3.right * .01f, Vector3.right * .02f, Vector3.right * .04f });
+            var frame = new AuthorSurfaceIntersection.CountFrame(garment, body, neighbor);
+            Assert.That(frame.CaptureSample().RecordFixedContacts(), Is.EqualTo(new long[] { 2, 3 }));
+
+            var mesh = garment.GetComponent<MeshFilter>().sharedMesh;
+            var points = mesh.vertices;
+            for (int i = 6; i < points.Length; i++) points[i] += Vector3.right * .01f;
+            mesh.vertices = points;
+
+            var measured = frame.CaptureMoving();
+            var direct = new AuthorSurfaceIntersection.CountFrame(garment, body, neighbor).CaptureMoving();
+            Assert.That(measured(0, long.MaxValue), Is.EqualTo(3));
+            Assert.That(measured(1, long.MaxValue), Is.EqualTo(1));
+            for (long limit = 0; limit <= 4; limit++)
+                for (int layer = 0; layer < 2; layer++)
+                    Assert.That(measured(layer, limit), Is.EqualTo(direct(layer, limit)));
+        }
+
+        [Test] public void FixedContactReferenceFallsBackWhenValidTriangleIdentitiesChange()
+        {
+            var offset = Vector3.right * .02f;
+            var garment = DisconnectedTriangles(Flat, new List<Vector3> { Vector3.zero, offset });
+            var body = DisconnectedTriangles(Cross, new List<Vector3> { offset });
+            var mesh = garment.GetComponent<MeshFilter>().sharedMesh;
+            var original = mesh.vertices;
+            var first = (Vector3[])original.Clone();
+            first[4] = first[5] = first[3];
+            mesh.vertices = first;
+            var frame = new AuthorSurfaceIntersection.CountFrame(garment, body);
+            Assert.That(frame.CaptureSample().RecordFixedContacts()[0], Is.Zero);
+
+            var second = (Vector3[])original.Clone();
+            second[1] = second[2] = second[0];
+            mesh.vertices = second;
+            Assert.That(frame.CaptureMoving()(0, long.MaxValue), Is.EqualTo(1));
+            Assert.That(AuthorSurfaceIntersection.Check(garment, -1, body, -1).CrossingPairs, Is.EqualTo(1));
+        }
+
         [Test] public void EditedFaceComparisonKeepsTheWholeLayerDifferenceAcrossSlots()
         {
             var garment = Part(Flat);

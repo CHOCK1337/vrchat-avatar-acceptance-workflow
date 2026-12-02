@@ -121,8 +121,8 @@ namespace AvatarWorkbench.Authoring
                 two = new AuthorSurfaceIntersection.CountFrame(second, fixedSurfaces);
                 var leading = one.CaptureSample();
                 var neighbor = two.CaptureSample(one);
-                First = AuthorFitLocalPatch.Read(leading.AgainstLayer, fixedSurfaces.Length);
-                Second = AuthorFitLocalPatch.Read(neighbor.AgainstLayer, fixedSurfaces.Length);
+                First = leading.RecordFixedContacts();
+                Second = neighbor.RecordFixedContacts();
                 Pair = leading.AgainstMoving(neighbor, long.MaxValue);
             }
 
@@ -243,8 +243,13 @@ namespace AvatarWorkbench.Authoring
                                 if (!lead.Preserved || !first.CheckBuilt(a)) continue;
                                 var leading = new Frame.Leading[frames.Length];
                                 leading[anchor] = lead;
+                                long knownFirstBody = lead.Body;
+                                bool firstCanWin = true;
                                 foreach (float share in new[] { 1f, .65f, 1.35f })
                                 {
+                                    long target = best?.Score ?? initialScore;
+                                    // Every neighbor contribution is nonnegative and ties keep the earlier candidate.
+                                    if (knownFirstBody >= target) break;
                                     checkpoint?.Invoke();
                                     var b = Offset(second.Basis, bd, strength * share);
                                     if (!second.CheckBuilt(b)) continue;
@@ -259,13 +264,25 @@ namespace AvatarWorkbench.Authoring
                                     {
                                         checkpoint?.Invoke();
                                         pose(i);
-                                        var trial = leading[i] ??= frames[i].CaptureFirst();
+                                        var trial = leading[i];
+                                        if (trial == null)
+                                        {
+                                            trial = leading[i] = frames[i].CaptureFirst();
+                                            knownFirstBody += trial.Body;
+                                        }
+                                        if (!trial.Preserved || knownFirstBody >= target)
+                                        {
+                                            firstCanWin = false;
+                                            break;
+                                        }
                                         if (frames[i].Review(trial, out step.FirstCounts[i], out step.SecondCounts[i], out step.PairCounts[i])) continue;
                                         valid = false;
                                         break;
                                     }
-                                    if (!valid || step.Score >= (best?.Score ?? initialScore)) continue;
-                                    if (!first.CheckRaw(a) || !second.CheckRaw(b)) continue;
+                                    if (!firstCanWin) break;
+                                    if (!valid || step.Score >= target) continue;
+                                    if (!first.CheckRaw(a)) break;
+                                    if (!second.CheckRaw(b)) continue;
                                     int rawPose = 0;
                                     rawPoses(() => { valid &= rawFrames[rawPose++].Review(out _, out _, out _); });
                                     if (!valid) continue;

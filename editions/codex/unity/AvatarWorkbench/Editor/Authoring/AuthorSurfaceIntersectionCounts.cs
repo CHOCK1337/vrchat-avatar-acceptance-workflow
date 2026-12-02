@@ -38,6 +38,7 @@ namespace AvatarWorkbench.Authoring
             readonly Renderer moving;
             readonly Vector3 origin;
             readonly PreparedLayer[] layers;
+            FixedContacts reference;
 
             internal CountFrame(Renderer moving, params Renderer[] opponents)
             {
@@ -60,12 +61,56 @@ namespace AvatarWorkbench.Authoring
                 return new Sample(this, pairSpace?.origin ?? origin);
             }
 
+            sealed class FixedContacts
+            {
+                readonly Face[] original;
+                readonly long[][] perFace;
+                internal readonly long[] Counts;
+
+                internal FixedContacts(Face[] original, PreparedLayer[] layers)
+                {
+                    this.original = original;
+                    perFace = new long[layers.Length][];
+                    Counts = new long[layers.Length];
+                    for (int i = 0; i < layers.Length; i++)
+                        perFace[i] = layers[i].CountByMovingFace(original, out Counts[i]);
+                }
+
+                internal (int[] Indices, Face[] Faces) Changes(Face[] proposed)
+                {
+                    if (proposed.Length != original.Length) return default;
+                    var indices = new List<int>();
+                    var faces = new List<Face>();
+                    for (int i = 0; i < proposed.Length; i++)
+                    {
+                        var a = original[i];
+                        var b = proposed[i];
+                        if (a.Slot != b.Slot || a.Triangle != b.Triangle) return default;
+                        if (a.A.Equals(b.A) && a.B.Equals(b.B) && a.C.Equals(b.C)) continue;
+                        indices.Add(i);
+                        faces.Add(b);
+                    }
+                    return (indices.ToArray(), faces.ToArray());
+                }
+
+                internal long Unchanged(int layer, int[] changed)
+                {
+                    long hits = Counts[layer];
+                    var counts = perFace[layer];
+                    foreach (int i in changed) hits -= counts[i];
+                    return hits;
+                }
+            }
+
             internal sealed class Sample
             {
                 readonly CountFrame frame;
                 readonly Face[] faces;
                 readonly Vector3 pairOrigin;
                 readonly Surface pairGeometry;
+                readonly FixedContacts baseline;
+                readonly int[] edited;
+                readonly Face[] editedFaces;
                 Face[] pairFaces;
                 PreparedLayer index;
 
@@ -74,19 +119,35 @@ namespace AvatarWorkbench.Authoring
                     this.frame = frame;
                     this.pairOrigin = pairOrigin;
                     if (frame.origin.Equals(pairOrigin))
-                    {
                         faces = AtOrigin(frame.moving, frame.origin);
-                        return;
+                    else
+                    {
+                        // Keep the original local vertices from the same bake for the other origin.
+                        pairGeometry = Capture(frame.moving, -1);
+                        var local = pairGeometry.Points;
+                        pairGeometry.Points = (Vector3[])local.Clone();
+                        faces = AtOrigin(pairGeometry, frame.origin);
+                        pairGeometry.Points = local;
                     }
-                    // Keep the original local vertices from the same bake for the other origin.
-                    pairGeometry = Capture(frame.moving, -1);
-                    var local = pairGeometry.Points;
-                    pairGeometry.Points = (Vector3[])local.Clone();
-                    faces = AtOrigin(pairGeometry, frame.origin);
-                    pairGeometry.Points = local;
+                    baseline = frame.reference;
+                    if (baseline != null) (edited, editedFaces) = baseline.Changes(faces);
                 }
 
-                internal long AgainstLayer(int layer, long limit) => frame.layers[layer].Count(faces, limit);
+                internal long[] RecordFixedContacts()
+                {
+                    frame.reference = new FixedContacts(faces, frame.layers);
+                    return frame.reference.Counts;
+                }
+
+                internal long AgainstLayer(int layer, long limit)
+                {
+                    var fixedLayer = frame.layers[layer];
+                    if (edited == null) return fixedLayer.Count(faces, limit);
+                    if (limit <= 0) return 0;
+                    // Recount changed faces with the original predicate and limit.
+                    long unchanged = baseline.Unchanged(layer, edited);
+                    return unchanged >= limit ? limit : unchanged + fixedLayer.Count(editedFaces, limit - unchanged);
+                }
 
                 // The leading cloth stays at this trial geometry while the neighbor is adjusted.
                 // Keep the original scan's origin and triangle order in the crossing predicate.
@@ -317,6 +378,18 @@ namespace AvatarWorkbench.Authoring
                     if (hits >= limit) break;
                 }
                 return hits;
+            }
+
+            internal long[] CountByMovingFace(Face[] moving, out long total)
+            {
+                total = 0;
+                var counts = new long[moving.Length];
+                for (int i = 0; i < moving.Length; i++)
+                {
+                    counts[i] = Visit(tree, moving[i], faces, order, null, CancellationToken.None, long.MaxValue);
+                    total += counts[i];
+                }
+                return counts;
             }
 
             // With a limit, this is the exact count up to that limit. A rejected trial only
