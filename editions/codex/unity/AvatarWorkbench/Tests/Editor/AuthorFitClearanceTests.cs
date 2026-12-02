@@ -198,6 +198,45 @@ namespace AvatarWorkbench.Authoring.Tests
         }
 
         [Test]
+        public void CuffContactAxisFollowsSkinWeightsEvenWhenAnotherLimbIsCloser()
+        {
+            var root = new GameObject("Avatar");
+            var mesh = new Mesh();
+            try
+            {
+                Transform Joint(Transform parent, Vector3 offset)
+                {
+                    var node = new GameObject("Joint").transform;
+                    node.SetParent(parent, false);
+                    node.localPosition = offset;
+                    return node;
+                }
+                var forearm = Joint(root.transform, Vector3.zero);
+                var wrist = Joint(forearm, Vector3.right);
+                var otherForearm = Joint(root.transform, Vector3.forward);
+                var otherWrist = Joint(otherForearm, Vector3.up);
+                var bones = new[] { forearm, otherForearm, root.transform };
+                mesh.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up };
+                mesh.bindposes = Enumerable.Repeat(Matrix4x4.identity, bones.Length).ToArray();
+                mesh.boneWeights = new[] {
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 1, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 2, weight0 = 1f },
+                };
+                var limbs = new[] { (forearm, wrist), (otherForearm, otherWrist) };
+                Assert.That(AuthorFitSectionClearance.ContactAxis(limbs, mesh, bones, otherWrist.position,
+                    new[] { 0 }), Is.EqualTo(Vector3.right));
+                Assert.That(AuthorFitSectionClearance.ContactAxis(limbs, mesh, bones, otherWrist.position,
+                    new[] { 2 }), Is.EqualTo(Vector3.zero));
+            }
+            finally
+            {
+                Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
         public void TransparentColorDifferenceOnlyCountsWhereSkinIsBeforeNearbyCloth()
         {
             var body = new[] { 1f, 1f, 1f, 1f, 1f };

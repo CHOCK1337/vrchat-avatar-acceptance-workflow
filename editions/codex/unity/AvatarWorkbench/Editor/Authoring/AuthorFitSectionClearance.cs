@@ -20,6 +20,50 @@ namespace AvatarWorkbench.Authoring
             .65f, .75f, .85f, Last, 1f, 1.08f, 1f + JointOverlap };
         const int Angles = 24;
 
+        internal static Vector3 ContactAxis(Animator rig, SkinnedMeshRenderer cloth, Vector3 center, IEnumerable<int> contacts)
+        {
+            var segments = Limbs.SelectMany(limb => new[] { (limb.Upper, limb.Lower), (limb.Lower, limb.End) })
+                .Select(pair => (rig.GetBoneTransform(pair.Item1), rig.GetBoneTransform(pair.Item2)));
+            return ContactAxis(segments, cloth.sharedMesh, cloth.bones, center, contacts);
+        }
+
+        internal static Vector3 ContactAxis(IEnumerable<(Transform From, Transform To)> segments, Mesh mesh, Transform[] bones,
+            Vector3 center, IEnumerable<int> contacts)
+        {
+            var weights = mesh.GetAllBoneWeights();
+            var counts = mesh.GetBonesPerVertex();
+            var offsets = new int[counts.Length + 1];
+            for (int i = 0; i < counts.Length; i++) offsets[i + 1] = offsets[i] + counts[i];
+            var support = new float[bones.Length];
+            foreach (int vertex in contacts.Distinct())
+                for (int i = offsets[vertex]; i < offsets[vertex + 1]; i++)
+                    support[weights[i].boneIndex] += weights[i].weight;
+            float required = support.Sum() * .5f;
+            if (required <= 0f) return Vector3.zero;
+            float nearest = float.PositiveInfinity;
+            var result = Vector3.zero;
+            foreach (var (from, to) in segments)
+            {
+                if (!from || !to || !to.IsChildOf(from)) continue;
+                var span = to.position - from.position;
+                if (span.sqrMagnitude <= Mathf.Epsilon) continue;
+                float influence = 0f;
+                for (int i = 0; i < bones.Length; i++)
+                {
+                    var bone = bones[i];
+                    if (bone && (bone == from || bone == to || bone.IsChildOf(from) && !bone.IsChildOf(to)))
+                        influence += support[i];
+                }
+                if (influence < required) continue;
+                var closest = from.position + span * Mathf.Clamp01(Vector3.Dot(center - from.position, span) / span.sqrMagnitude);
+                float distance = (center - closest).sqrMagnitude;
+                if (distance >= nearest) continue;
+                nearest = distance;
+                result = span.normalized;
+            }
+            return result;
+        }
+
         // Proposals keep the original skin weights and leave the end of a sleeve/stocking in place.
         // The caller still checks the complete candidate against the other layers and poses.
         internal static Vector3[][] Propose(Animator rig, SkinnedMeshRenderer cloth, SkinnedMeshRenderer body,

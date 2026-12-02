@@ -227,11 +227,12 @@ namespace AvatarWorkbench.Authoring
                 $" 保留了 {search.PreservedCollapsedFrames} 个收起衣片的形态帧。";
             string MotionRollbackSummary => search.RestoredMotionVertices > 0
                 ? $" 按失败帧局部回退了 {search.RestoredMotionVertices} 个顶点。" : "";
+            string AxialSummary => search.UsingAxialFallback ? " 按接触处蒙皮骨段的方向避让邻层。" : "";
             internal string Status => (ended ?? (Ready
-                ? $"{comparison}交面 {string.Join(" / ", Before)} → {string.Join(" / ", After)}。{(search.UsedSectionFit ? " 已按骨段截面调整衣片。" : "")}{Coverage}{FxCoverage}{RetainedFrames}{MotionRollbackSummary} 可另存后检查原材质覆盖。{(ComparedFrames > 0 ? $" 已复核 {ComparedFrames} 帧动骨。" : "")}"
+                ? $"{comparison}交面 {string.Join(" / ", Before)} → {string.Join(" / ", After)}。{(search.UsedSectionFit ? " 已按骨段截面调整衣片。" : "")}{AxialSummary}{Coverage}{FxCoverage}{RetainedFrames}{MotionRollbackSummary} 可另存后检查原材质覆盖。{(ComparedFrames > 0 ? $" 已复核 {ComparedFrames} 帧动骨。" : "")}"
                 : motionRollbackProgress ?? fxStatus ?? (!search.Finished
                     ? (search.Retrying
-                        ? $"按 {failedFrames.Count} 个失败帧筛选其他修形 · {search.Attempt} / {search.Total}"
+                        ? $"按 {failedFrames.Count} 个失败帧{(search.UsingAxialFallback ? "试算沿骨段的局部避让" : "筛选其他修形")} · {search.Attempt} / {search.Total}"
                         : $"正在试算{(fittingForefoot ? "闭合鞋头" : "局部修形")} {search.Attempt} / {search.Total}")
                     : $"{(motionIssue == null ? "正在复测同一组动骨姿势" : "正在收集其他动作失败帧")} · {motionSample} / {MotionChecks} 次"))) +
                 (contactDriverNotes.Count == 0 ? "" : " " + contactDriverNotes[0]);
@@ -627,6 +628,7 @@ namespace AvatarWorkbench.Authoring
                 {
                     if (search.Winner == null)
                     {
+                        if (search.BeginAxialFallback()) return;
                         if (search.Retrying)
                         {
                             ended = "当前试算没有找到同时通过固定姿势和失败帧的方案。可以另存待调整候选或取消。";
@@ -935,7 +937,7 @@ namespace AvatarWorkbench.Authoring
                 string finding = $"局部修形 · {partPath} · 固定姿势{comparison}交面 {string.Join(" / ", Before)} → {string.Join(" / ", PoseCounts(after, 0))}。";
                 string note = manual
                     ? "待手动调整。" + handoffIssue + finding
-                    : finding + Coverage + FxCoverage + RetainedFrames + MotionRollbackSummary + (ComparedFrames > 0 ? $" 另测 {ComparedFrames} 帧{(fittingForefoot ? $"（{MotionChecks} 次对比）" : "")}，其他衣层及网格内部均未增加交面。" :
+                    : finding + AxialSummary + Coverage + FxCoverage + RetainedFrames + MotionRollbackSummary + (ComparedFrames > 0 ? $" 另测 {ComparedFrames} 帧{(fittingForefoot ? $"（{MotionChecks} 次对比）" : "")}，其他衣层及网格内部均未增加交面。" :
                         " 当前穿搭无启用的动骨。") + "请核对原材质覆盖。";
                 return Saved = AuthorFitVariant.SaveGeometry(source, report, manual ? "LocalPatchManual" : "LocalPatchTrial", (clone, folder, next) =>
                 {

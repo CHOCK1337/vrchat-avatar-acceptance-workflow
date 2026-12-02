@@ -35,12 +35,14 @@ namespace AvatarWorkbench.Authoring
         Vector3[] restoredMotion;
         int restoredMotionVertices;
         bool restoredSectionFit;
+        bool axialFallback;
         internal readonly int[] VisibleBefore;
         internal int[] VisibleAfter { get; private set; }
         internal bool Finished => Attempt >= Total ||
             (readAppearance != null || forefoot != null ? bestAppearance == 0 :
                 visibility != null && VisibleAfter.All(remaining => remaining <= 0));
         internal bool Retrying => protectsFailedFrames != null;
+        internal bool UsingAxialFallback => axialFallback;
         internal int ShapeStateCount => shapeStates?.Length ?? 1;
         internal int ProtectedShoeVertices => forefoot?.ProtectedVertices ?? 0;
         internal int PreservedCollapsedFrames => collapsed?.Count ?? 0;
@@ -48,6 +50,8 @@ namespace AvatarWorkbench.Authoring
         internal long AppearanceAfter => bestAppearance;
         readonly int[] islandByVertex;
         readonly List<(Vector3 Center, float Radius, Vector3 Direction, float Move, int Island)> options =
+            new List<(Vector3, float, Vector3, float, int)>();
+        readonly List<(Vector3 Center, float Radius, Vector3 Direction, float Move, int Island)> axialOptions =
             new List<(Vector3, float, Vector3, float, int)>();
         readonly Vector3[][] sectionOptions = Array.Empty<Vector3[]>();
         internal int SelectedIslands { get; }
@@ -59,8 +63,9 @@ namespace AvatarWorkbench.Authoring
         internal bool UsedSectionFit { get; private set; }
         internal int RestoredMotionVertices { get; private set; }
         internal int Attempt { get; private set; }
-        int GeometricOptions => forefoot?.Count ?? (sectionOptions.Length + options.Count);
-        internal int Total => GeometricOptions + (Retrying ? ReducedStrengths.Length : 0) + (restoredMotion != null ? 1 : 0);
+        int GeometricOptions => axialFallback ? axialOptions.Count : forefoot?.Count ?? (sectionOptions.Length + options.Count);
+        internal int Total => GeometricOptions + (axialFallback ? 0 :
+            (Retrying ? ReducedStrengths.Length : 0) + (restoredMotion != null ? 1 : 0));
 
         internal AuthorFitLocalPatch(Animator rig, SkinnedMeshRenderer renderer, Renderer[] layers,
             int selectedPose, Action<int> setPose, AuthorFitVisibleSkin[] visibility = null, Func<long> readAppearance = null,
@@ -128,6 +133,13 @@ namespace AvatarWorkbench.Authoring
                     foreach (var island in selected)
                         AddVisibleOptions(island.Value, visual.TowardCamera, rig, hips, reach, island.Key);
                 AddVisibleOptions(visual.Area, visual.TowardCamera, rig, hips, reach, -1);
+                foreach (var island in selected)
+                {
+                    var contacts = visual.ContactAreas.Where(contact => islandByVertex[contact.Vertex] == island.Key)
+                        .Select(contact => contact.Vertex);
+                    var axis = AuthorFitSectionClearance.ContactAxis(rig, cloth, island.Value.center, contacts);
+                    if (axis != Vector3.zero) AddAxialOptions(island.Value, visual.TowardCamera, axis, reach, island.Key);
+                }
             }
             else
             {
@@ -199,6 +211,19 @@ namespace AvatarWorkbench.Authoring
                 options.Add((at, width * radius, dir, width * move, island));
         }
 
+        void AddAxialOptions(Bounds area, Vector3 view, Vector3 axis, float reach, int island)
+        {
+            // Retain the camera-facing component that covers the exposed cloth, but allow the
+            // cuff to give along its weighted limb when there is little room under an outer sleeve.
+            var size = area.size;
+            float width = Mathf.Clamp(Mathf.Max(size.x, size.y, size.z), reach * .022f, reach * .10f);
+            foreach (var center in new[] { area.center, area.center + axis * width * .28f, area.center - axis * width * .28f })
+            foreach (float radius in new[] { .48f, .67f, .9f, 1.25f, 1.65f })
+            foreach (float along in new[] { 1.2f, -.65f, .65f, -1.2f, 2.8f, -2.8f })
+            foreach (float move in new[] { .055f, .12f, .20f, .32f, .50f, .70f })
+                axialOptions.Add((center, radius * width, (view + along * axis).normalized, width * move, island));
+        }
+
         // A small separated contact (e.g. a hem touching at the back) must not pull the patch across the garment.
         internal static Vector3[] Cluster(Vector3[] samples, float radius)
         {
@@ -244,7 +269,7 @@ namespace AvatarWorkbench.Authoring
                 while (batch-- > 0 && !Finished)
                 {
                     int choice = Attempt++;
-                    if (restoredMotion != null)
+                    if (!axialFallback && restoredMotion != null)
                     {
                         if (choice == 0)
                         {
@@ -260,14 +285,14 @@ namespace AvatarWorkbench.Authoring
                         }
                         choice--;
                     }
-                    bool isSection = choice < sectionOptions.Length;
+                    bool isSection = !axialFallback && choice < sectionOptions.Length;
                     if (choice < GeometricOptions)
                     {
                         if (isSection) Array.Copy(sectionOptions[choice], trial, trial.Length);
                         else if (forefoot != null) forefoot.Fill(choice, trial);
                         else
                         {
-                            var option = options[choice - sectionOptions.Length];
+                            var option = axialFallback ? axialOptions[choice] : options[choice - sectionOptions.Length];
                             float radiusSquared = option.Radius * option.Radius;
                             for (int i = 0; i < trial.Length; i++)
                             {
@@ -314,6 +339,7 @@ namespace AvatarWorkbench.Authoring
 
         internal void SearchAfterMotionFailure(Func<bool[][], bool> protects, Vector3[] restoredPoints, int restoredVertices)
         {
+            axialFallback = false;
             firstRejected ??= Winner;
             protectsFailedFrames = protects;
             restoredMotion = restoredPoints;
@@ -327,6 +353,14 @@ namespace AvatarWorkbench.Authoring
             WinningFaces = null;
             VisibleAfter = VisibleBefore;
             bestAppearance = initialAppearance;
+        }
+
+        internal bool BeginAxialFallback()
+        {
+            if (!Retrying || axialFallback || Winner != null || axialOptions.Count == 0) return false;
+            axialFallback = true;
+            Attempt = 0;
+            return true;
         }
 
         void WithProbe(Action test)
