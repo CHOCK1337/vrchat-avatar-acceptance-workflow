@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.Animations;
 using UnityEngine;
 using UnityEngine.Animations;
 using Object = UnityEngine.Object;
@@ -117,6 +119,91 @@ namespace AvatarWorkbench.Authoring.Tests
             Assert.That(physics.transform.parent, Is.SameAs(accessoryHip));
             Assert.That(tail.parent, Is.SameAs(ribbon));
             Assert.That(accessoryHip.GetComponent<ParentConstraint>(), Is.Null);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RootStretchControlFollowsItsDrivenMeshOnlyWithLocalColliderOwnership(bool sharedCollider)
+        {
+            var physics = AuthorBridge.Find("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone");
+            var collider = AuthorBridge.Find("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBoneCollider");
+            var mergeType = AuthorBridge.Ma("ModularAvatarMergeAnimator");
+            if (physics == null || collider == null || mergeType == null)
+                Assert.Ignore("本用例需要 Modular Avatar 和 VRC SDK。");
+            var source = AvatarRig("source", .24f, .25f);
+            var target = AvatarRig("target", .38f, .25f);
+            var outfit = Child(target.transform, "Outfit", Vector3.zero);
+            var elbow = Proxy(source, target, outfit, HumanBodyBones.LeftLowerArm);
+            var cloth = Skin(outfit, new[] { elbow }, new[] { Vector3.zero, Vector3.up * .04f, Vector3.forward * .04f },
+                new[] { One(0), One(0), One(0) });
+            var move = new[] { Vector3.forward * .015f, Vector3.zero, Vector3.zero };
+            cloth.sharedMesh.AddBlendShapeFrame("Lift", 100f, move, null, null);
+
+            var handle = Child(outfit, "Grab Handle", outfit.InverseTransformPoint(cloth.transform.position + Vector3.right * .02f));
+            var placeholder = handle.gameObject.AddComponent<ParentConstraint>();
+            placeholder.AddSource(new ConstraintSource { weight = 1f });
+            placeholder.translationAxis = placeholder.rotationAxis = Axis.X | Axis.Y | Axis.Z;
+            placeholder.translationAtRest = handle.localPosition;
+            placeholder.constraintActive = true;
+            var tip = Child(handle, "Local Pivot", Vector3.up * .01f);
+            var localCollider = tip.gameObject.AddComponent(collider);
+            using (var data = new SerializedObject(handle.gameObject.AddComponent(physics)))
+            {
+                data.FindProperty("parameter").stringValue = "LiftHandle";
+                data.FindProperty("radius").floatValue = .05f;
+                data.ApplyModifiedPropertiesWithoutUndo();
+            }
+            if (sharedCollider)
+                using (var data = new SerializedObject(Child(target.transform, "Other Physics", Vector3.zero).gameObject.AddComponent(physics)))
+                {
+                    var refs = data.FindProperty("colliders");
+                    refs.arraySize = 1;
+                    refs.GetArrayElementAtIndex(0).objectReferenceValue = localCollider;
+                    data.ApplyModifiedPropertiesWithoutUndo();
+                }
+
+            var clip = Own(new AnimationClip());
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(cloth.name,
+                typeof(SkinnedMeshRenderer), "blendShape.Lift"), AnimationCurve.Linear(0, 0, 1, 100));
+            var machine = Own(new AnimatorStateMachine());
+            var state = Own(machine.AddState("Drive shape"));
+            state.motion = clip;
+            state.timeParameterActive = true;
+            state.timeParameter = "LiftHandle_Stretch";
+            machine.defaultState = state;
+            var fx = Own(new AnimatorController());
+            fx.AddParameter("LiftHandle_Stretch", AnimatorControllerParameterType.Float);
+            fx.AddLayer(new AnimatorControllerLayer { name = "Lift", stateMachine = machine, defaultWeight = 1 });
+            using (var merge = new SerializedObject(outfit.gameObject.AddComponent(mergeType)))
+            {
+                var layer = merge.FindProperty("layerType");
+                layer.enumValueIndex = System.Array.IndexOf(layer.enumNames, "FX");
+                var pathMode = merge.FindProperty("pathMode");
+                pathMode.enumValueIndex = System.Array.IndexOf(pathMode.enumNames, "Relative");
+                merge.FindProperty("animator").objectReferenceValue = fx;
+                merge.ApplyModifiedPropertiesWithoutUndo();
+            }
+
+            var start = handle.position;
+            var plan = AuthorGenericFit.Prepare(source, target, outfit);
+            var fit = plan.Fit(cloth);
+            Own(fit.Mesh);
+            if (sharedCollider)
+            {
+                Assert.Throws<AuthorGenericFit.ReviewException>(() => plan.BindExtras());
+                Near(handle.position, start);
+                Assert.That(placeholder.GetSource(0).sourceTransform, Is.Null);
+                return;
+            }
+
+            var mapped = target.transform.TransformPoint(plan.Resolve(elbow).Map.MultiplyPoint3x4(target.transform.InverseTransformPoint(start)));
+            plan.BindExtras();
+            Assert.That(Vector3.Distance(start, mapped), Is.GreaterThan(.05f));
+            Near(handle.position, mapped);
+            Near(tip.localPosition, Vector3.up * .01f);
+            Assert.That(handle.parent, Is.SameAs(outfit));
+            Assert.That(placeholder.GetSource(0).sourceTransform, Is.SameAs(target.GetBoneTransform(HumanBodyBones.LeftLowerArm)));
+            Assert.That(placeholder.locked, Is.True);
         }
 
         [TearDown]

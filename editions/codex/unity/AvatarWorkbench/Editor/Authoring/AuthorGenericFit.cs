@@ -81,7 +81,7 @@ namespace AvatarWorkbench.Authoring
             private readonly Dictionary<Transform, Transform> mergeSourceBones = new Dictionary<Transform, Transform>();
             private readonly HashSet<Transform> localMergeBones = new HashSet<Transform>();
             private readonly HashSet<HumanBodyBones> independentRoles = new HashSet<HumanBodyBones>();
-            private readonly HashSet<SkinnedMeshRenderer> fittedParts = new HashSet<SkinnedMeshRenderer>();
+            private readonly Dictionary<SkinnedMeshRenderer, Part> fittedParts = new Dictionary<SkinnedMeshRenderer, Part>();
             private bool bound;
 
             internal Plan(Animator source, Animator target, Transform garment, SkinnedMeshRenderer sourceBody, SkinnedMeshRenderer targetBody)
@@ -118,7 +118,7 @@ namespace AvatarWorkbench.Authoring
                 if (bound || !sourcePart || !sourcePart.transform.IsChildOf(Garment) || !sourcePart.sharedMesh)
                     throw new ReviewException("请在绑定前选择当前衣装副本中的蒙皮衣片。");
                 var part = FitGeometry(this, sourcePart);
-                fittedParts.Add(sourcePart);
+                fittedParts[sourcePart] = part;
                 return part;
             }
 
@@ -151,7 +151,7 @@ namespace AvatarWorkbench.Authoring
                             continue;
                         }
                         if (current == bone)
-                            found = new Binding { Bone = target, Map = segment.Map };
+                            found = new Binding { Bone = target, Map = segment.Map, Role = role };
                         else
                         {
                             if (!bone.IsChildOf(Garment) || !current.IsChildOf(Garment))
@@ -160,7 +160,7 @@ namespace AvatarWorkbench.Authoring
                             for (var node = bone; node && node != current; node = node.parent)
                                 extraPoses[node] = segment.Map;
                             extraPoses[current] = segment.Map;
-                            found = new Binding { Bone = bone, Map = segment.Map };
+                            found = new Binding { Bone = bone, Map = segment.Map, Role = role };
                         }
                         bindings.Add(bone, found);
                         return found;
@@ -223,6 +223,15 @@ namespace AvatarWorkbench.Authoring
                 }
                 if (Source.Human.TryGetValue(role,out var known)) return known;
                 throw new ReviewException($"衣装骨 {node.name} 明确对应 {role}，源本体缺少该角色。");
+            }
+
+            internal HumanBodyBones? DeclaredJointRole(Transform node)
+            {
+                if (garmentRoles.TryGetValue(node, out var role))
+                    return Source.Human.ContainsKey(role) && Target.Human.ContainsKey(role) ? role : (HumanBodyBones?)null;
+                if (!mergeSourceBones.TryGetValue(node, out var source) || !source) return null;
+                role = Source.Nearest(source);
+                return Source.Human[role] == source && Target.Human.ContainsKey(role) ? role : (HumanBodyBones?)null;
             }
 
             void ReadAuthoredMergeBones()
@@ -312,14 +321,14 @@ namespace AvatarWorkbench.Authoring
             internal void BindExtras()
             {
                 if (bound) return;
-                RegisterDynamics(this);
+                var controls = RegisterDynamics(this, fittedParts);
                 foreach (var entry in anchors)
                 {
                     var anchor = entry.Key;
                     if (anchor.GetComponents<Component>().Any(c => c is IConstraint || c &&
                         (c.GetType().Namespace ?? "").StartsWith("VRC.SDK3.Dynamics.Constraint", StringComparison.Ordinal)))
                         throw new ReviewException($"衣装锚点 {anchor.name} 已有约束，请人工确认驱动来源。");
-                    var unfitted = anchor.GetComponentsInChildren<SkinnedMeshRenderer>(true).FirstOrDefault(part => !fittedParts.Contains(part));
+                    var unfitted = anchor.GetComponentsInChildren<SkinnedMeshRenderer>(true).FirstOrDefault(part => !fittedParts.ContainsKey(part));
                     if (unfitted)
                         throw new ReviewException($"活动锚点 {anchor.name} 下的衣片 {unfitted.name} 尚未适配，请先拟合该衣片。");
                 }
@@ -344,6 +353,7 @@ namespace AvatarWorkbench.Authoring
                     AuthorParentFollow.Bind(node, target);
                     Warnings.Add($"保留 {node.name} 下的衣装附加骨及原路径，锚定至目标 {target.name}。请复核动态摆动。");
                 }
+                foreach (var place in controls) place();
                 bound = true;
             }
 
@@ -394,6 +404,7 @@ namespace AvatarWorkbench.Authoring
         {
             internal Transform Bone;
             internal Matrix4x4 Map;
+            internal HumanBodyBones Role;
         }
 
         private static int Depth(Transform t)

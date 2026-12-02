@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
@@ -67,11 +69,13 @@ namespace AvatarWorkbench.Authoring
 
         // The SDK is optional. Inspect its serialized root and exclusion list on the candidate only.
         // Colliders attached to a duplicate humanoid bone also need a live target even if the mesh no longer uses that copy.
-        private static void RegisterDynamics(Plan plan)
+        private static List<Action> RegisterDynamics(Plan plan, IReadOnlyDictionary<SkinnedMeshRenderer, Part> fitted)
         {
             int colliders = 0, chains = 0;
             var pendingColliders = new List<(MonoBehaviour collider, Transform root)>();
             var driven = new HashSet<Transform>();
+            var independentControls = new HashSet<Transform>();
+            var placements = new List<Action>();
             foreach (var component in plan.Garment.GetComponentsInChildren<MonoBehaviour>(true))
             {
                 if (!component) continue;
@@ -86,6 +90,14 @@ namespace AvatarWorkbench.Authoring
                     colliders++;
                     continue;
                 }
+                if (TryFitIndependentControl(plan, fitted, component, start, serialized, out var place))
+                {
+                    independentControls.Add(start);
+                    driven.UnionWith(DrivenChain(start, serialized));
+                    if (place != null) placements.Add(place);
+                    chains++;
+                    continue;
+                }
                 foreach (var node in DrivenChain(start, serialized))
                 {
                     driven.Add(node);
@@ -95,6 +107,7 @@ namespace AvatarWorkbench.Authoring
             }
             foreach (var item in pendingColliders)
             {
+                if (independentControls.Any(root => item.root.IsChildOf(root) && item.collider.transform.IsChildOf(root))) continue;
                 if (item.collider.transform == item.root && plan.IsRigidRootHelper(item.root) &&
                     ExclusivelyLocal(plan,item.collider,item.root,driven))
                 {
@@ -105,6 +118,7 @@ namespace AvatarWorkbench.Authoring
             }
             if (chains + colliders != 0)
                 plan.Warnings.Add($"按实际根与忽略列表检查 {chains} 条 PhysBone、{colliders} 个碰撞体。请在目标姿势复核碰撞范围和摆幅。");
+            return placements;
         }
 
         private static bool ExclusivelyLocal(Plan plan,MonoBehaviour collider,Transform root,HashSet<Transform> driven)

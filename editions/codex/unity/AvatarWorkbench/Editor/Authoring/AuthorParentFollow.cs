@@ -98,6 +98,20 @@ namespace AvatarWorkbench.Authoring
         {
             var constraint = node.gameObject.AddComponent<ParentConstraint>();
             int index = constraint.AddSource(new ConstraintSource { sourceTransform = source, weight = 1f });
+            LockOffsets(constraint, index, source);
+        }
+
+        internal static void FillSource(ParentConstraint constraint, Transform source)
+        {
+            constraint.translationAtRest = constraint.transform.localPosition;
+            constraint.rotationAtRest = constraint.transform.localEulerAngles;
+            constraint.SetSource(0, new ConstraintSource { sourceTransform = source, weight = 1f });
+            LockOffsets(constraint, 0, source);
+        }
+
+        static void LockOffsets(ParentConstraint constraint, int index, Transform source)
+        {
+            var node = constraint.transform;
             var inverse = Quaternion.Inverse(source.rotation);
             // Unity measures this offset in rotated world units, without inheriting source scale.
             constraint.SetTranslationOffset(index, inverse * (node.position - source.position));
