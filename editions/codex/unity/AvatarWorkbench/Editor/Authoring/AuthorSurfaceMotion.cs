@@ -420,6 +420,10 @@ namespace AvatarWorkbench.Authoring
             return true;
         }
 
+        // A completed capture can be parked while another pose is simulated. Its
+        // parent constraints must be active when the next simulation clone is made.
+        internal void HoldReplayParents(bool hold) => heldPreviewParents?.SetNativeEnabled(!hold);
+
         internal bool Show(int frame) => ShowAtWeight(frame, OriginalWeightIndex);
 
         internal bool ShowAtWeight(int frame, int weightIndex)

@@ -99,10 +99,19 @@ namespace AvatarWorkbench.Authoring
                 internal long Peak => Before.Max();
             }
 
+            sealed class MotionSample
+            {
+                internal State State;
+                internal int Pose;
+                internal AuthorSurfaceMotion Replay;
+            }
+
             sealed class Proposal
             {
                 internal Vector3[] Points;
-                internal long Score;
+                internal long Score, MotionPeak, MotionTotal;
+                internal MotionSample WorstMotion;
+                internal int WorstFrame;
             }
 
             readonly GameObject source;
@@ -111,7 +120,7 @@ namespace AvatarWorkbench.Authoring
             readonly AuthorGarmentFitBuild.PartReport neighbor;
             readonly AuthorFootwearReview worker;
             readonly SkinnedMeshRenderer driver, moving;
-            readonly Renderer[] fixedLayers, opponents;
+            readonly Renderer[] fixedLayers;
             readonly Mesh original, mesh;
             readonly AuthorMeshFold.Snapshot basis;
             readonly float[] movingWeights;
@@ -121,10 +130,9 @@ namespace AvatarWorkbench.Authoring
             readonly IEnumerator job;
             readonly List<State> states = new List<State>();
             readonly string[] poses = AuthorFitBuiltReview.PoseNames;
-            AuthorSurfaceMotion motion;
             int checkedFrames, stateCount;
-            long beforePeak, afterPeak;
-            string worstLabel;
+            long beforePeak, afterPeak, motionBeforePeak, motionAfterPeak, motionBeforeTotal;
+            string worstLabel, motionLocation;
             internal bool Finished { get; private set; }
             internal bool Ready { get; private set; }
             internal string Status { get; private set; }
@@ -158,7 +166,6 @@ namespace AvatarWorkbench.Authoring
                         throw new InvalidOperationException("构建改变了邻层网格，无法把试修安全接回原候选。");
                     movingWeights = AuthorFitLimbClearance.ShapeWeights(moving);
                     fixedLayers = new Renderer[] { built.body }.Concat(built.owned.Where(r => r != driver && r != moving && Shown(r))).ToArray();
-                    opponents = new Renderer[] { driver }.Concat(fixedLayers).ToArray();
                     axes = FindAxes(worker, driver);
                     if (axes.Length == 0 || axes.Length > 2)
                         throw new InvalidOperationException("此入口可对照一到两个一维 FX 形态驱动。可从动态复核逐个检查其他形态。");
@@ -253,7 +260,6 @@ namespace AvatarWorkbench.Authoring
                 var neutral = axes.Select(axis => axis.Default).ToArray();
                 var grid = axes.Length == 1 ? axes[0].Stops.Select(x => new[] { x })
                     : axes[0].Stops.SelectMany(x => axes[1].Stops.Select(y => new[] { x, y }));
-                var indices = basis.Indices;
                 var contacts = new HashSet<int>();
                 int tested = 0;
                 foreach (var input in new[] { neutral }.Concat(grid))
@@ -273,9 +279,8 @@ namespace AvatarWorkbench.Authoring
                         }
                         if (next.Peak > 0)
                         {
-                            Show(next, 1, original);
-                            foreach (var hit in AuthorSurfaceIntersection.ContactCountsByFace(moving, driver).Keys)
-                                for (int i = 0; i < 3; i++) contacts.Add(indices[hit.Slot][hit.Triangle * 3 + i]);
+                            Show(next, Array.IndexOf(next.Before, next.Peak), original);
+                            CollectContacts(contacts);
                         }
                         states.Add(next);
                     }
@@ -284,23 +289,153 @@ namespace AvatarWorkbench.Authoring
                 Activate(neutral);
                 if (!unchangedOthers() || !SameWeights(states[0].Weights, AuthorFitLimbClearance.ShapeWeights(driver)))
                     throw new InvalidOperationException("驱动归零后未恢复原状态，请先核对 FX 回位。");
-                if (contacts.Count == 0)
-                {
-                    Status = $"{states.Count} 组实际形态已采样。站立姿势未定位到可测的邻层接触区。";
-                    yield break;
-                }
-
                 stateCount = states.Count;
                 var worst = states.OrderByDescending(state => state.Peak).First();
                 worstLabel = Describe(worst);
                 beforePeak = worst.Peak;
+                var replays = new List<MotionSample>();
+                try
+                {
+                    foreach (var tick in CaptureMotion(worst, replays)) yield return tick;
+                    if (contacts.Count == 0)
+                    {
+                        foreach (var sample in replays)
+                        {
+                            var replay = sample.Replay;
+                            if (replay.Worst < 0 || replay.Frames[replay.Worst].Result.CrossingPairs == 0) continue;
+                            WithinFrame(sample, replay.Worst, () => CollectContacts(contacts));
+                        }
+                    }
+                    if (contacts.Count == 0)
+                    {
+                        Status = $"{stateCount} 组实际形态各查四姿势，已采 {replays.Sum(s => s.Replay.Frames.Count)} 帧动骨。未定位到可试修的邻层接触区。";
+                        yield break;
+                    }
+                    foreach (var tick in TryOptions(contacts, replays)) yield return tick;
+                }
+                finally
+                {
+                    foreach (var sample in replays) sample.Replay.Dispose();
+                }
+            }
+
+            void CollectContacts(HashSet<int> contacts)
+            {
+                foreach (var hit in AuthorSurfaceIntersection.ContactCountsByFace(moving, driver).Keys)
+                    for (int i = 0; i < 3; i++) contacts.Add(basis.Indices[hit.Slot][hit.Triangle * 3 + i]);
+            }
+
+            IEnumerable CaptureMotion(State worst, List<MotionSample> replays)
+            {
+                var dynamics = AuthorBridge.Find("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone");
+                if (dynamics == null || !worker.copy.GetComponentsInChildren(dynamics, true).OfType<Behaviour>().Any(c => c.isActiveAndEnabled))
+                    yield break;
+                var extreme = states.OrderByDescending(state => state.Input.Select((value, axis) =>
+                    Mathf.Abs(value - axes[axis].Default)).Sum()).First();
+                var selected = new[] { states[0], worst, extreme }.Distinct().ToList();
+                for (int axis = 0; axis < axes.Length && selected.Count < 4; axis++)
+                {
+                    int index = axis;
+                    var other = states.Where(state => !selected.Contains(state) && state.Input[index] != axes[index].Default)
+                        .OrderByDescending(state => state.Peak)
+                        .ThenByDescending(state => state.Input.Where((value, i) => i != index && value == axes[i].Default).Count())
+                        .ThenByDescending(state => Mathf.Abs(state.Input[index] - axes[index].Default)).FirstOrDefault();
+                    if (other != null) selected.Add(other);
+                }
+                foreach (var state in selected)
+                {
+                    int mode = state == states[0] ? 1 : 2;
+                    Show(state, mode, original);
+                    var replay = new AuthorSurfaceMotion(worker.copy, moving, -1, driver, -1, null);
+                    replays.Add(new MotionSample { State = state, Pose = mode, Replay = replay });
+                    while (!replay.Complete)
+                    {
+                        Status = $"采集动骨 · {Describe(state)} · {replay.Frames.Count}/{AuthorSurfaceMotion.FrameCount}。";
+                        replay.Tick();
+                        yield return null;
+                    }
+                    replay.HoldReplayParents(false);
+                }
+            }
+
+            void WithinFrame(MotionSample sample, int frame, Action inspect)
+            {
+                var replay = sample.Replay;
+                replay.HoldReplayParents(true);
+                try
+                {
+                    Show(sample.State, sample.Pose, original);
+                    if (!replay.Show(frame)) throw new InvalidOperationException("试算姿势改变，无法重放动骨。");
+                    inspect();
+                }
+                finally
+                {
+                    Assign(original);
+                    replay.RestoreReplay();
+                    replay.HoldReplayParents(false);
+                }
+            }
+
+            IEnumerable RankMotion(List<Proposal> options, List<MotionSample> replays)
+            {
+                int frameCount = replays.Sum(sample => sample.Replay.Frames.Count), sampled = 0;
+                MotionSample beforeWorst = null;
+                int beforeFrame = 0;
+                foreach (var sample in replays)
+                {
+                    for (int frame = 0; frame < sample.Replay.Frames.Count; frame++)
+                    {
+                        WithinFrame(sample, frame, () =>
+                        {
+                            var pair = new AuthorSurfaceIntersection.CountFrame(moving, driver);
+                            long before = pair.CaptureMoving()(0, long.MaxValue);
+                            motionBeforeTotal += before;
+                            if (before > motionBeforePeak)
+                            {
+                                motionBeforePeak = before;
+                                beforeWorst = sample;
+                                beforeFrame = frame;
+                            }
+                            for (int i = options.Count - 1; i >= 0; i--)
+                            {
+                                var option = options[i];
+                                mesh.vertices = option.Points;
+                                Assign(mesh);
+                                long after = pair.CaptureMoving()(0, before + 1);
+                                if (after > before)
+                                {
+                                    options.RemoveAt(i);
+                                    continue;
+                                }
+                                option.MotionTotal += after;
+                                if (after > option.MotionPeak)
+                                {
+                                    option.MotionPeak = after;
+                                    option.WorstMotion = sample;
+                                    option.WorstFrame = frame;
+                                }
+                            }
+                        });
+                        Status = $"逐帧比较邻层试修 · {++sampled}/{frameCount}，待选 {options.Count} 组。";
+                        yield return null;
+                    }
+                }
+                if (beforeWorst != null) motionLocation = DescribeFrame(beforeWorst, beforeFrame);
+            }
+
+            string DescribeFrame(MotionSample sample, int frame) =>
+                $"{Describe(sample.State)} · {poses[sample.Pose]} · 第 {frame + 1} 帧";
+
+            IEnumerable TryOptions(HashSet<int> contacts, List<MotionSample> replays)
+            {
+                var indices = basis.Indices;
                 Show(states[0], 1, original);
                 var heights = AuthorFitLocalPatch.PosedVertices(moving).Select(point => Vector3.Dot(point, worker.copy.transform.up)).ToArray();
                 var inverses = AuthorFitClearance.SkinInverses(moving);
                 float low = contacts.Min(i => heights[i]), high = contacts.Max(i => heights[i]), top = heights.Max();
                 if (top - high <= .0001f)
                 {
-                    Status = $"最严重档位 {worstLabel} 有 {beforePeak} 对交面。固定上端也参与接触，请在预览中手动调整。";
+                    Status = "固定上端也参与接触，请在预览中手动调整。";
                     yield break;
                 }
                 var weld = new Dictionary<Vector3, int>();
@@ -312,10 +447,11 @@ namespace AvatarWorkbench.Authoring
                 int[] triangles = indices.SelectMany(row => row).ToArray();
                 var hot = new[] { states[0] }.Concat(states.OrderByDescending(state => state.Peak).Take(5)).Distinct().ToArray();
                 var options = new List<Proposal>();
+                long old = hot.Sum(state => state.Before[1]);
                 var up = worker.copy.transform.up;
                 var forward = worker.copy.transform.forward;
                 var scale = Mathf.Abs(worker.copy.transform.lossyScale.y);
-                foreach (float metres in new[] { .003f, .006f, .009f, .012f, .016f })
+                foreach (float metres in new[] { .003f, .006f, .009f, .012f, .014f, .016f })
                 foreach (float fade in new[] { .32f, .56f, .85f })
                 foreach (float lift in new[] { .35f, 0f })
                 {
@@ -326,7 +462,6 @@ namespace AvatarWorkbench.Authoring
                     mesh.vertices = points;
                     if (AuthorFitClearance.Safe(basis, mesh, points, triangles) && CheckFixed(points))
                     {
-                        long old = hot.Sum(state => state.Before[1]);
                         long score = 0;
                         bool valid = true;
                         foreach (var state in hot)
@@ -336,15 +471,18 @@ namespace AvatarWorkbench.Authoring
                             score += count;
                             valid &= count <= state.Before[1];
                         }
-                        if (valid && score < old) options.Add(new Proposal { Points = points, Score = score });
+                        if (valid && (score < old || replays.Count > 0))
+                            options.Add(new Proposal { Points = points, Score = score });
                     }
                     yield return null;
                 }
 
-                foreach (var option in options.OrderBy(entry => entry.Score))
+                foreach (var tick in RankMotion(options, replays)) yield return tick;
+                long staticTotal = states.Sum(state => state.Before.Sum());
+                foreach (var option in options.OrderBy(entry => entry.Score).ThenBy(entry => entry.MotionPeak).ThenBy(entry => entry.MotionTotal))
                 {
                     mesh.vertices = option.Points;
-                    long maximum = 0;
+                    long maximum = 0, total = 0;
                     bool valid = true;
                     foreach (var state in states)
                     {
@@ -354,59 +492,32 @@ namespace AvatarWorkbench.Authoring
                             Show(state, mode, mesh);
                             long count = Pair();
                             maximum = Math.Max(maximum, count);
+                            total += count;
                             if (count > state.Before[mode]) { valid = false; break; }
                         }
                         yield return null;
                         if (!valid) break;
                     }
-                    if (!valid || maximum >= beforePeak) continue;
+                    if (!valid || (total == staticTotal && option.MotionTotal >= motionBeforeTotal)) continue;
 
                     checkedFrames = 0;
                     var edited = AuthorSurfaceIntersection.EditedContactFrame.ChangedFaces(basis, option.Points);
-                    var dynamics = AuthorBridge.Find("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone");
-                    if (dynamics != null && worker.copy.GetComponentsInChildren(dynamics, true).OfType<Behaviour>().Any(chain => chain.isActiveAndEnabled))
+                    foreach (var sample in replays)
                     {
-                        var motionStates = new List<State> { states[0], worst };
-                        for (int i = 0; i < axes.Length; i++)
+                        for (int i = 0; i < sample.Replay.Frames.Count; i++)
                         {
-                            int axis = i;
-                            var mixed = states.Where(state => state.Peak > 0 && state != worst &&
-                                state.Input[axis] != axes[axis].Default).OrderByDescending(state => state.Peak)
-                                .FirstOrDefault(state => !motionStates.Contains(state));
-                            if (mixed != null) motionStates.Add(mixed);
-                        }
-                        foreach (var state in motionStates.Distinct())
-                        {
-                            int mode = state == states[0] ? 1 : 2;
-                            Show(state, mode, original);
-                            motion = new AuthorSurfaceMotion(worker.copy, moving, -1, driver, -1, null);
-                            while (!motion.Complete)
+                            WithinFrame(sample, i, () =>
                             {
-                                Status = $"采集动骨 · {Describe(state)} · {motion.Frames.Count}/{AuthorSurfaceMotion.FrameCount}。";
-                                motion.Tick();
-                                yield return null;
-                            }
-                            for (int i = 0; i < motion.Frames.Count; i++)
-                            {
-                                Show(state, mode, original);
-                                if (!motion.Show(i)) throw new InvalidOperationException("试算姿势改变，无法重放动骨。");
-                                try
-                                {
-                                    var sample = new AuthorSurfaceIntersection.EditedLayerFrame(moving, edited);
-                                    var self = new AuthorSurfaceIntersection.EditedContactFrame(moving, edited);
-                                    Assign(mesh);
-                                    valid = sample.Preserves(opponents) && self.Preserves(moving, edited);
-                                }
-                                finally { Assign(original); motion.RestoreReplay(); }
-                                if (!valid) break;
-                                checkedFrames++;
-                                Status = $"复核动骨中的身体、邻层及网格内部 · {checkedFrames} 帧。";
-                                yield return null;
-                            }
-                            motion.Dispose();
-                            motion = null;
+                                var layer = new AuthorSurfaceIntersection.EditedLayerFrame(moving, edited);
+                                var self = new AuthorSurfaceIntersection.EditedContactFrame(moving, edited);
+                                Assign(mesh);
+                                valid = layer.Preserves(fixedLayers) && self.Preserves(moving, edited);
+                            });
                             if (!valid) break;
+                            Status = $"复核动骨中的身体、邻层及网格内部 · {++checkedFrames} 帧。";
+                            yield return null;
                         }
+                        if (!valid) break;
                     }
                     if (!valid) continue;
 
@@ -414,11 +525,18 @@ namespace AvatarWorkbench.Authoring
                     AuthorFitShading.Transport(mesh, basis.Positions, option.Points, triangles);
                     mesh.RecalculateBounds();
                     afterPeak = maximum;
+                    motionAfterPeak = option.MotionPeak;
+                    if (option.WorstMotion != null) motionLocation = DescribeFrame(option.WorstMotion, option.WorstFrame);
                     Ready = true;
-                    Status = $"{stateCount} 组实际形态各查四姿势。最多交面 {beforePeak} → {afterPeak}，动骨复核 {checkedFrames} 帧。可另存后查看原材质。";
+                    var motionSummary = checkedFrames == 0 ? "" : $"动骨 {checkedFrames} 帧峰值 {motionBeforePeak} → {motionAfterPeak}。";
+                    var location = string.IsNullOrEmpty(motionLocation) ? "" :
+                        $"{(motionAfterPeak > 0 ? "剩余" : "原")}最严重动作位置 {motionLocation}。";
+                    Status = $"{stateCount} 组实际形态各查四姿势。静态峰值 {beforePeak} → {afterPeak}。{motionSummary}{location}可另存后查看原材质。";
                     yield break;
                 }
-                Status = $"最严重档位 {worstLabel} 有 {beforePeak} 对交面。试修未同时通过邻层和动作检查，可从原候选继续手动调整。";
+                var worstMotion = string.IsNullOrEmpty(motionLocation) ? "" :
+                    $"动骨峰值 {motionBeforePeak}，位置 {motionLocation}。";
+                Status = $"静态峰值 {beforePeak}。{worstMotion}试修未同时通过邻层和动作检查，可从原候选继续手动调整。";
             }
 
             bool CheckFixed(Vector3[] trial)
@@ -472,7 +590,6 @@ namespace AvatarWorkbench.Authoring
 
             public void Dispose()
             {
-                motion?.Dispose();
                 (job as IDisposable)?.Dispose();
                 if (worker) DestroyImmediate(worker);
                 if (mesh) DestroyImmediate(mesh);
