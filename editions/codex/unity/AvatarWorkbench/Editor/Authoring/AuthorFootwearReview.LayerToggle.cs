@@ -12,6 +12,8 @@ namespace AvatarWorkbench.Authoring
 
         void BeginLayerToggle()
         {
+            if (!reportOutfit)
+                throw new InvalidOperationException("衣装在构建时已被分散，需要在对应的原候选里设置原穿搭联动。");
             if (layerScan != null || reportOpponent == reportBody ||
                 !originalLayers.Any(layer => layer.Renderer == reportOpponent && layer.Crossings > 0))
                 throw new InvalidOperationException("请从有交线的原穿搭列表选择要联动的一层。");
@@ -54,7 +56,7 @@ namespace AvatarWorkbench.Authoring
         {
             if (layerToggle == null)
             {
-                if (layerScan == null && originalLayers.Any(layer => layer.Renderer == reportOpponent && layer.Crossings > 0) &&
+                if (reportOutfit && layerScan == null && originalLayers.Any(layer => layer.Renderer == reportOpponent && layer.Crossings > 0) &&
                     GUILayout.Button("试测穿衣时收起所选层"))
                     try { BeginLayerToggle(); }
                     catch (InvalidOperationException error) { ClearLayerToggle(error.Message); }

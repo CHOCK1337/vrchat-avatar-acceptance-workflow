@@ -33,8 +33,10 @@ namespace AvatarWorkbench.Authoring
         int layerChoice;
         bool showLayerErrors;
 
-        internal static Renderer[] VisibleOriginalLayers(Renderer[] renderers, Transform outfit, Renderer body) =>
-            renderers.Where(r => r != body && Shown(r) && !r.transform.IsChildOf(outfit)).ToArray();
+        internal static Renderer[] VisibleOriginalLayers(Renderer[] renderers, Transform outfit, Renderer body,
+            SkinnedMeshRenderer[] owned = null) =>
+            renderers.Where(r => r != body && Shown(r) &&
+                (outfit ? !r.transform.IsChildOf(outfit) : !owned.Contains(r))).ToArray();
 
         void BeginOriginalLayerScan()
         {
@@ -47,7 +49,7 @@ namespace AvatarWorkbench.Authoring
                 return;
             }
 
-            var layers = VisibleOriginalLayers(parts, reportOutfit, reportBody).Select(r =>
+            var layers = VisibleOriginalLayers(parts, reportOutfit, reportBody, reportOwned).Select(r =>
             {
                 int index = Array.IndexOf(parts, r);
                 return new OriginalLayer {

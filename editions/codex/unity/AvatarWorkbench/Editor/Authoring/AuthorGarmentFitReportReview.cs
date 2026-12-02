@@ -1,5 +1,6 @@
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -62,6 +63,43 @@ namespace AvatarWorkbench.Authoring
                 At(outfit, part.path) != selected || body.transform.IsChildOf(outfit))
                 throw new InvalidOperationException("衣片路径已改变或有同名部件。可打开候选手动定位。");
             return (selected, body, outfit);
+        }
+
+        internal static (Transform outfit, SkinnedMeshRenderer body, SkinnedMeshRenderer[] owned,
+            Dictionary<SkinnedMeshRenderer, SkinnedMeshRenderer> parts) ResolveBuilt(
+            Transform source, Transform sourceOutfit, SkinnedMeshRenderer sourceBody, Transform built)
+        {
+            var path = AnimationUtility.CalculateTransformPath(sourceOutfit, source);
+            var roots = AuthorReviewLocations.Find(built, path, out var match);
+            var body = At(built, AnimationUtility.CalculateTransformPath(sourceBody.transform, source));
+            if (!body || match == ReviewLocationMatch.Ambiguous)
+                throw new InvalidOperationException("构建后无法唯一定位衣装或身体，请在预览中指定实际部件。");
+
+            var originals = sourceOutfit.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            if (match == ReviewLocationMatch.Exact)
+            {
+                var root = roots[0];
+                if (body.transform.IsChildOf(root))
+                    throw new InvalidOperationException("构建后衣装和身体的归属冲突，请在预览中指定实际部件。");
+                return (root, body, root.GetComponentsInChildren<SkinnedMeshRenderer>(true),
+                    originals.ToDictionary(part => part, part => At(root, AnimationUtility.CalculateTransformPath(part.transform, sourceOutfit))));
+            }
+
+            // Some build plugins flatten the outfit. Exact mesh references must prove membership
+            // for the entire renderer set on both sides. Generated names play no part.
+            if (originals.Length == 0 || sourceOutfit.GetComponentsInChildren<Renderer>(true).Length != originals.Length)
+                throw new InvalidOperationException("衣装层级在构建后已改变，部分渲染器无法按网格确认归属。请手动复核。");
+            var originalUsers = source.GetComponentsInChildren<SkinnedMeshRenderer>(true).ToLookup(part => part.sharedMesh);
+            var builtUsers = built.GetComponentsInChildren<SkinnedMeshRenderer>(true).ToLookup(part => part.sharedMesh);
+            var parts = new Dictionary<SkinnedMeshRenderer, SkinnedMeshRenderer>();
+            foreach (var original in originals)
+            {
+                var mesh = original.sharedMesh;
+                if (!mesh || originalUsers[mesh].Count() != 1 || builtUsers[mesh].Count() != 1 || builtUsers[mesh].First() == body)
+                    throw new InvalidOperationException("衣装层级在构建后已改变，无法唯一对应网格「" + original.name + "」。请手动复核。");
+                parts.Add(original, builtUsers[mesh].First());
+            }
+            return (null, body, parts.Values.ToArray(), parts);
         }
 
         internal static int MenuIndex(string[] routes, string recorded)

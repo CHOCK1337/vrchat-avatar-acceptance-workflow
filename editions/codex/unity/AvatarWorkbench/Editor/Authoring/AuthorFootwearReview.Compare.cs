@@ -18,6 +18,7 @@ namespace AvatarWorkbench.Authoring
         public int allHiddenChanged = -1, onlyWhenHiddenTogether;
         public int bodyChanged, garmentOverlap;
         public int nearSkin = -1;
+        internal byte shoeSides;
         internal Color32[] originalRegion;
         public readonly List<FootwearDifference> rows = new List<FootwearDifference>();
     }

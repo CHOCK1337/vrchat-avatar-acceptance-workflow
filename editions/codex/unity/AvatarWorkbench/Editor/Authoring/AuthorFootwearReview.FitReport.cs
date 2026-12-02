@@ -11,6 +11,7 @@ namespace AvatarWorkbench.Authoring
         SkinnedMeshRenderer reportGarment, reportBody;
         Renderer reportOpponent;
         Transform reportOutfit;
+        SkinnedMeshRenderer[] reportOwned;
         GameObject reportCandidate;
         Hash128 reportCandidateHash;
         AuthorGarmentFitBuild.FitReport fitReport;
@@ -34,21 +35,18 @@ namespace AvatarWorkbench.Authoring
             if (!window.copy) throw new InvalidOperationException(window.error ?? "无法建立构建预览。");
             try
             {
-                string PathOf(Transform t) => AnimationUtility.CalculateTransformPath(t, candidate.transform);
-                window.reportGarment = AuthorGarmentFitReportReview.At(window.copy.transform, PathOf(binding.garment.transform));
-                window.reportBody = AuthorGarmentFitReportReview.At(window.copy.transform, PathOf(binding.body.transform));
-                var roots = AuthorReviewLocations.Find(window.copy.transform, PathOf(binding.outfit), out var match);
-                if (!window.ReviewingReport || match != ReviewLocationMatch.Exact ||
-                    !window.reportGarment.transform.IsChildOf(roots[0]) || window.reportBody.transform.IsChildOf(roots[0]))
+                var built = AuthorGarmentFitReportReview.ResolveBuilt(candidate.transform, binding.outfit, binding.body, window.copy.transform);
+                built.parts.TryGetValue(binding.garment, out window.reportGarment);
+                window.reportBody = built.body;
+                if (!window.ReviewingReport)
                     throw new InvalidOperationException("构建改变了衣片或身体的路径。可打开当前构建预览手动指定部件。");
 
                 string menu = "菜单默认";
                 if (report.builtMenuVerified)
                 {
-                    var owned = roots[0].GetComponentsInChildren<SkinnedMeshRenderer>(true);
                     int index = AuthorGarmentFitReportReview.MenuIndex(window.toggleNames ?? Array.Empty<string>(), report.menuLabel);
                     window.SampleToggle(index, 1);
-                    if (owned.Any(Shown) || !Shown(window.reportBody))
+                    if (built.owned.Any(Shown) || !Shown(window.reportBody))
                         throw new InvalidOperationException("当前开关未能收起整件衣装并保持所选身体可见。请手动核对开关。");
                     window.SampleToggle(index, 2);
                     menu = report.menuLabel + " 已开启";
@@ -62,11 +60,12 @@ namespace AvatarWorkbench.Authoring
                     throw new InvalidOperationException("当前构建缺少报告姿势需要的人形骨架。可在候选中手动复核。");
                 AuthorFitBuiltReview.SetPose(rig, authored, pose);
                 // Older candidates can still have import-pose bounds. Correct the isolated view copy.
-                foreach (var skin in roots[0].GetComponentsInChildren<SkinnedMeshRenderer>().Where(Shown))
+                foreach (var skin in built.owned.Where(Shown))
                     AuthorSkinnedBounds.ExpandPreviewPose(skin);
                 AuthorSkinnedBounds.ExpandPreviewPose(window.reportBody);
                 window.rest = window.feet.Select(f => f.rotation).ToArray();
-                window.reportOutfit = roots[0];
+                window.reportOutfit = built.outfit;
+                window.reportOwned = built.owned;
                 window.reportCandidate = candidate;
                 window.reportCandidateHash = AssetDatabase.GetAssetDependencyHash(AssetDatabase.GetAssetPath(candidate));
                 window.fitReport = report;
@@ -94,7 +93,7 @@ namespace AvatarWorkbench.Authoring
             reportInspection.ShapeLinks = shapeLinks;
             reportInspection.FrameMotionSurface = FrameMotionSurface;
             reportInspection.ShowContactArea = PreviewContactArea;
-            if (reportGrip == 0 && reportOpponent == reportBody && reportCandidate)
+            if (reportGrip == 0 && reportOpponent == reportBody && reportCandidate && reportOutfit)
                 reportInspection.BindFitCollider(reportCandidate, fitReport, reportOutfit, reportGarment, reportBody, reportCandidateHash);
             reportInspection.BeginFocused(reportGarment, reportOpponent);
         }
@@ -109,6 +108,7 @@ namespace AvatarWorkbench.Authoring
             reportGarment = reportBody = null;
             reportOpponent = null;
             reportOutfit = null;
+            reportOwned = null;
             reportCandidate = null;
             fitReport = null;
             reportPart = null;
@@ -127,7 +127,7 @@ namespace AvatarWorkbench.Authoring
             reportGrip = grip;
             reportHands.Apply(grip);
             reportHandParents.Apply();
-            foreach (var skin in reportOutfit.GetComponentsInChildren<SkinnedMeshRenderer>().Where(Shown))
+            foreach (var skin in reportOwned.Where(Shown))
                 AuthorSkinnedBounds.ExpandPreviewPose(skin);
             AuthorSkinnedBounds.ExpandPreviewPose(reportBody);
             RefreshFrame();

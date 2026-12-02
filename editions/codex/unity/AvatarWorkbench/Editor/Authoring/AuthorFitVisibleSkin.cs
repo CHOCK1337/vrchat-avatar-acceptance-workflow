@@ -64,6 +64,21 @@ namespace AvatarWorkbench.Authoring
             return mask;
         }
 
+        internal byte ShoeRegion(Animator rig, Color32[] exposed)
+        {
+            var feet = AuthorToeCoverageGeometry.PreviewFootFrames(rig);
+            if (feet == null) return 0;
+            byte sides = 0;
+            for (int i = 0; i < exposed.Length && sides != 3; i++)
+            {
+                if (exposed[i].a == 0 || !float.IsFinite(bodyDepth[i])) continue;
+                var pixel = new Vector3((region.x + i % region.width + .5f) / frame.x,
+                    (region.y + i / region.width + .5f) / frame.y, bodyDepth[i]);
+                sides |= AuthorToeCoverageGeometry.ForefootSide(camera.Unproject(pixel), feet);
+            }
+            return sides;
+        }
+
         internal (int Remaining, int NewlyExposed) Check()
         {
             var fabricDepth = Depth(cloth, triangles);

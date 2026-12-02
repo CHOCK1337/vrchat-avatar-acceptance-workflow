@@ -82,6 +82,72 @@ namespace AvatarWorkbench.Authoring.Tests
             finally { Object.DestroyImmediate(avatar); }
         }
 
+        [Test] public void ForefootPinsTheWholeWeldedLaceAndLeavesASeparateSoleEditable()
+        {
+            var mesh = new Mesh();
+            try
+            {
+                mesh.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up,
+                    Vector3.right, Vector3.up, Vector3.one,
+                    Vector3.forward, Vector3.forward + Vector3.right, Vector3.forward + Vector3.up };
+                mesh.triangles = new[] { 0, 1, 2, 3, 4, 5, 6, 7, 8 };
+                mesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity };
+                var weights = new BoneWeight[mesh.vertexCount];
+                for (int i = 0; i < weights.Length; i++) weights[i] = new BoneWeight { boneIndex0 = i == 0 ? 1 : 0, weight0 = 1 };
+                mesh.boneWeights = weights;
+
+                var pinned = AuthorFitShoeForefoot.PinIslands(mesh, mesh.vertices, mesh.triangles,
+                    new[] { 0, 1, 2, 1, 2, 5, 6, 7, 8 }, new[] { false, true });
+                Assert.That(pinned, Is.EqualTo(new[] { true, true, true, true, true, true, false, false, false }));
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
+        [Test] public void FootwearShapeChecksVisitAuthoredFramesAndRestoreOtherKeys()
+        {
+            var owner = new GameObject("Footwear");
+            var mesh = new Mesh();
+            try
+            {
+                mesh.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up };
+                var delta = new[] { Vector3.one, Vector3.zero, Vector3.zero };
+                mesh.AddBlendShapeFrame("Lining", 40, delta, null, null);
+                mesh.AddBlendShapeFrame("Lining", 100, delta, null, null);
+                mesh.AddBlendShapeFrame("Buckle", 100, delta, null, null);
+                var renderer = owner.AddComponent<SkinnedMeshRenderer>();
+                renderer.sharedMesh = mesh;
+                var initial = new[] { 40f, 0f };
+                var states = AuthorFitShoeForefoot.ShapeStates(mesh, initial);
+
+                Assert.That(states, Is.EqualTo(new[] { (-1, 0f), (0, 0f), (0, 100f), (1, 100f) }));
+                AuthorFitShoeForefoot.ApplyShapeState(renderer, initial, states[3]);
+                Assert.That(renderer.GetBlendShapeWeight(1), Is.EqualTo(100));
+                AuthorFitShoeForefoot.ApplyShapeState(renderer, initial, states[2]);
+                Assert.That(renderer.GetBlendShapeWeight(0), Is.EqualTo(100));
+                Assert.That(renderer.GetBlendShapeWeight(1), Is.Zero);
+                AuthorFitShoeForefoot.ApplyShapeState(renderer, initial, states[0]);
+                Assert.That(renderer.GetBlendShapeWeight(0), Is.EqualTo(40));
+            }
+            finally
+            {
+                Object.DestroyImmediate(owner);
+                Object.DestroyImmediate(mesh);
+            }
+        }
+
+        [Test] public void ShoeRegionDistinguishesTheToeFromTheShinAndTheGap()
+        {
+            var left = new Vector3(-.16f, .04f, 0);
+            var right = new Vector3(.16f, .04f, 0);
+            AuthorToeCoverageGeometry.Frame From(Vector3 heel) => AuthorToeCoverageGeometry.Frame.From(
+                heel, heel + Vector3.forward * .1f, heel + Vector3.up * .3f);
+            var feet = new[] { From(left), From(right) };
+            Assert.That(AuthorToeCoverageGeometry.ForefootSide(left + new Vector3(0, -.03f, .11f), feet), Is.EqualTo(1));
+            Assert.That(AuthorToeCoverageGeometry.ForefootSide(right + Vector3.forward * .1f, feet), Is.EqualTo(2));
+            Assert.That(AuthorToeCoverageGeometry.ForefootSide(left + Vector3.up * .15f, feet), Is.Zero);
+            Assert.That(AuthorToeCoverageGeometry.ForefootSide(new Vector3(0, 0, .1f), feet), Is.Zero);
+        }
+
         [Test] public void AOneSidedUpperMustBePhysicallyOverTheSameFootAsItsSkin()
         {
             var length=.2f;

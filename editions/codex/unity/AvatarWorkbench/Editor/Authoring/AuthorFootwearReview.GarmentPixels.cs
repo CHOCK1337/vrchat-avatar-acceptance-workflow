@@ -71,10 +71,17 @@ namespace AvatarWorkbench.Authoring
                 };
                 if (reportOpponent == reportBody)
                 {
+                    var rig = copy.GetComponent<Animator>();
                     var optical = new AuthorFitVisibleSkin(preview, size, region, reportBody, reportGarment, mask,
-                        AuthorFitVisibleSkin.DepthLimit(copy.GetComponent<Animator>()));
+                        AuthorFitVisibleSkin.DepthLimit(rig));
                     compared.nearSkin = optical.Initial;
                     compared.originalRegion = original;
+                    if (compared.bodyChanged > 0)
+                    {
+                        var exposed = new Color32[original.Length];
+                        CountChanged(original, noBody, exposed);
+                        compared.shoeSides = optical.ShoeRegion(rig, exposed);
+                    }
                     if (compared.nearSkin > 0) SetDifferenceOverlay(optical.Overlay(), region, 0);
                 }
                 else if (counts.garmentOverlap > 0) SetDifferenceOverlay(mask, region, 0);
@@ -114,6 +121,12 @@ namespace AvatarWorkbench.Authoring
                     localPatch == null && GUILayout.Button("试修框选露肤"))
                 {
                     try { BeginVisibleSkinPatch(); }
+                    catch (Exception failure) { StopLocalPatch(failure.GetBaseException().Message); }
+                }
+                if (mode == 0 && reportGrip == 0 && fitReport.builtMenuVerified && comparison.shoeSides != 0 &&
+                    localPatch == null && GUILayout.Button(new GUIContent("试修闭合鞋头", "将需要遮住的脚趾和鞋底一起框选。")))
+                {
+                    try { BeginForefootSkinPatch(); }
                     catch (Exception failure) { StopLocalPatch(failure.GetBaseException().Message); }
                 }
             }

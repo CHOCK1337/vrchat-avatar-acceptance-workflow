@@ -97,15 +97,15 @@ namespace AvatarWorkbench.Authoring
         {
             if (!copy) throw new InvalidOperationException(error ?? "构建副本失效。");
             string Relative(Transform child, Transform root) => UnityEditor.AnimationUtility.CalculateTransformPath(child, root);
-            var roots = AuthorReviewLocations.Find(copy.transform, Relative(outfit.transform, authoredAvatar.transform), out var match);
-            var builtOutfit = roots[0];
-            var builtBody = AuthorGarmentFitReportReview.At(copy.transform, Relative(body.transform, authoredAvatar.transform));
-            if (match != ReviewLocationMatch.Exact || !builtBody) throw new InvalidOperationException("构建改变了衣装或身体路径，请在预览中指定实际部件。");
+            var built = AuthorGarmentFitReportReview.ResolveBuilt(authoredAvatar.transform, outfit.transform, body, copy.transform);
+            var builtOutfit = built.outfit;
+            var builtBody = built.body;
             var rig = copy.GetComponent<Animator>();
             var authored = authoredAvatar.GetComponent<Animator>();
-            var ownedParts = builtOutfit.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            var ownedParts = built.owned;
             bool Visible(Renderer r) => r && r.enabled && r.gameObject.activeInHierarchy && !r.forceRenderingOff;
             if (ownedParts.Length == 0) throw new InvalidOperationException("构建后的衣装根没有独立可核对的蒙皮衣片。");
+            if (!builtOutfit) report.notes.Add("构建重排了衣装层级，已按唯一网格引用定位全部衣片并检查换装。");
             if (report.menuMode != "Manual" && graph.IsValid() && toggles != null)
             {
                 var candidates = Enumerable.Range(0, toggles.Length).Where(i =>
@@ -159,13 +159,15 @@ namespace AvatarWorkbench.Authoring
             }
 
             report.notes.Add("构建后检查 FX、站立、抬臂、屈膝。每个姿势先同步单源、全权重、全轴的 Unity 父约束，再测交面。动骨和 VRChat 约束请单独复核。");
-            var clothingLayers = AuthorFitLayerClearance.VisibleLayers(builtOutfit);
+            var clothingLayers = builtOutfit
+                ? AuthorFitLayerClearance.VisibleLayers(builtOutfit)
+                : AuthorFitLayerClearance.VisibleLayers(ownedParts);
             var authoredLayers = AuthorFitLayerClearance.VisibleLayers(outfit.transform);
             var editable = new Dictionary<string, (AuthorGarmentFitBuild.PartReport row, SkinnedMeshRenderer raw, SkinnedMeshRenderer part)>();
             foreach (var row in report.parts)
             {
                 var raw = AuthorGarmentFitReportReview.At(outfit.transform, row.path);
-                var part = AuthorGarmentFitReportReview.At(builtOutfit, row.path);
+                var part = raw && built.parts.TryGetValue(raw, out var matching) ? matching : null;
                 if (!raw || !Visible(part) || !Visible(builtBody))
                 {
                     row.needsReview = true; report.status = "NeedsReview";
@@ -194,8 +196,16 @@ namespace AvatarWorkbench.Authoring
                         Action checkpoint = () => progress?.Invoke("修正实际姿势与相邻衣层 " + part.name, .935f);
                         var repair = AuthorFitClearance.Repair(rig, part, builtBody, checkpoint, EveryPose, layers: layers);
                         if (repair.LayerConflicts != null)
-                            foreach (var peer in repair.LayerConflicts.Where(r => r.transform.IsChildOf(builtOutfit)))
-                                row.clearancePeers.Add(Relative(peer.transform, builtOutfit));
+                            foreach (var peer in repair.LayerConflicts)
+                            {
+                                if (builtOutfit && peer.transform.IsChildOf(builtOutfit))
+                                    row.clearancePeers.Add(Relative(peer.transform, builtOutfit));
+                                else if (!builtOutfit)
+                                {
+                                    var earlier = built.parts.FirstOrDefault(pair => pair.Value == peer).Key;
+                                    if (earlier) row.clearancePeers.Add(Relative(earlier.transform, outfit.transform));
+                                }
+                            }
                         if (repair.Steps == 0 && repair.LayerSummary != null) row.summary += " 构建后" + repair.LayerSummary.TrimStart();
                         var next = repair.Steps == 0 ? row.builtBefore : Counts(part);
                         var points = trial.vertices;

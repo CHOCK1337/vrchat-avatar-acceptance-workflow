@@ -38,8 +38,11 @@ namespace AvatarWorkbench.Authoring
         }
 
         internal static Renderer[] VisibleLayers(Transform root)
+            => VisibleLayers(root.GetComponentsInChildren<Renderer>(true));
+
+        internal static Renderer[] VisibleLayers(IEnumerable<Renderer> renderers)
         {
-            return root.GetComponentsInChildren<Renderer>(true).Where(r =>
+            return renderers.Where(r =>
             {
                 if (!r.enabled || !r.gameObject.activeInHierarchy || r.forceRenderingOff) return false;
                 var mesh = AuthorSurfaceIntersection.MeshOf(r);

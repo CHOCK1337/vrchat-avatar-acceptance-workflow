@@ -88,6 +88,37 @@ namespace AvatarWorkbench.Authoring.Tests
             Assert.Throws<InvalidOperationException>(() =>
                 AuthorGarmentFitReportReview.Resolve(AssetDatabase.LoadAssetAtPath<GameObject>(moved), report, row));
         }
+
+        [Test]
+        public void BuiltReportFollowsMovedMeshOnlyWhenTheWholeOutfitIsUnique()
+        {
+            var sourceOutfit = sceneAvatar.transform.Find("Actual Outfit");
+            var sourceBody = sceneAvatar.transform.Find("Actual Body").GetComponent<SkinnedMeshRenderer>();
+            var sleeve = sourceOutfit.Find("Sleeve").GetComponent<SkinnedMeshRenderer>();
+            var liningMesh = NewMesh("Lining");
+            Part(sourceOutfit, "Lining", liningMesh);
+            var builtAvatar = Object.Instantiate(sceneAvatar);
+            try
+            {
+                var flattened = builtAvatar.transform.Find("Actual Outfit");
+                var armature = new GameObject("Armature").transform;
+                armature.SetParent(builtAvatar.transform, false);
+                var moved = flattened.Find("Sleeve");
+                moved.SetParent(armature, false);
+                moved.name = "Built Sleeve";
+                flattened.Find("Lining").SetParent(armature, false);
+                Object.DestroyImmediate(flattened.gameObject);
+
+                var mapped = AuthorGarmentFitReportReview.ResolveBuilt(sceneAvatar.transform, sourceOutfit, sourceBody, builtAvatar.transform);
+                Assert.IsNull(mapped.outfit);
+                Assert.AreEqual(2, mapped.owned.Length);
+                Assert.AreEqual(moved.GetComponent<SkinnedMeshRenderer>(), mapped.parts[sleeve]);
+                Part(armature, "Duplicate", garmentMesh);
+                Assert.Throws<InvalidOperationException>(() =>
+                    AuthorGarmentFitReportReview.ResolveBuilt(sceneAvatar.transform, sourceOutfit, sourceBody, builtAvatar.transform));
+            }
+            finally { Object.DestroyImmediate(builtAvatar); }
+        }
     }
 
     public sealed class AuthorGarmentReportComparisonTests

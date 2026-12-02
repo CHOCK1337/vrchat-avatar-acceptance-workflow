@@ -52,6 +52,19 @@ namespace AvatarWorkbench.Authoring
             return driven;
         }
 
+        internal static HashSet<Transform> ActivePhysBoneNodes(Transform avatar)
+        {
+            var driven = new HashSet<Transform>();
+            foreach (var component in avatar.GetComponentsInChildren<MonoBehaviour>())
+            {
+                if (!component || !component.isActiveAndEnabled || component.GetType().FullName != PhysBoneType) continue;
+                using var serialized = new SerializedObject(component);
+                var root = DynamicRoot(component, serialized);
+                if (root.IsChildOf(avatar)) driven.UnionWith(DrivenChain(root, serialized));
+            }
+            return driven;
+        }
+
         // The SDK is optional. Inspect its serialized root and exclusion list on the candidate only.
         // Colliders attached to a duplicate humanoid bone also need a live target even if the mesh no longer uses that copy.
         private static void RegisterDynamics(Plan plan)

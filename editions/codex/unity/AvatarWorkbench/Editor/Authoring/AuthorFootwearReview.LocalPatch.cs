@@ -13,12 +13,18 @@ namespace AvatarWorkbench.Authoring
         LocalPatchTrial localPatch;
         string localPatchMessage;
 
-        void BeginVisibleSkinPatch()
+        void BeginVisibleSkinPatch() => StartVisibleSkinPatch(false);
+
+        void BeginForefootSkinPatch() => StartVisibleSkinPatch(true);
+
+        void StartVisibleSkinPatch(bool forefoot)
         {
             var viewport = new Rect(Vector2.zero, drawnViewport);
-            if (mode != 0 || reportGrip != 0 || comparison == null || comparison.nearSkin <= 0 || !preview.ReadyAt(viewport))
+            if (mode != 0 || reportGrip != 0 || comparison == null || !preview.ReadyAt(viewport) ||
+                (forefoot ? comparison.shoeSides == 0 : comparison.nearSkin <= 0))
                 throw new InvalidOperationException("请在完整穿搭中重新比较当前框选的身体遮挡。");
-            StartLocalPatch(new PatchView(viewport, comparison.region, preview, comparison.originalRegion));
+            StartLocalPatch(new PatchView(viewport, comparison.region, preview, comparison.originalRegion,
+                forefoot ? comparison.shoeSides : (byte)0));
         }
 
         sealed class PatchView
@@ -26,14 +32,16 @@ namespace AvatarWorkbench.Authoring
             internal readonly Rect Viewport;
             internal readonly RectInt Region;
             internal readonly Color32[] Expected;
+            internal readonly byte ShoeSides;
             readonly Vector3 pivot;
             readonly float yaw, pitch, distance;
 
-            internal PatchView(Rect viewport, RectInt region, AuthorFootwearCamera camera, Color32[] expected)
+            internal PatchView(Rect viewport, RectInt region, AuthorFootwearCamera camera, Color32[] expected, byte shoeSides)
             {
                 Viewport = viewport;
                 Region = region;
                 Expected = expected;
+                ShoeSides = shoeSides;
                 pivot = camera.Pivot;
                 yaw = camera.Yaw;
                 pitch = camera.Pitch;
@@ -146,6 +154,7 @@ namespace AvatarWorkbench.Authoring
             readonly Texture2D visibleBuffer;
             readonly Func<long> readAppearance;
             readonly long beforeAppearance;
+            readonly bool fittingForefoot;
             AuthorGarmentFitBuild.HandCheck[] winningGrips;
             Mesh patched;
             readonly Bounds initialBounds;
@@ -157,7 +166,7 @@ namespace AvatarWorkbench.Authoring
 
             sealed class FailedMotionFrame
             {
-                internal int Pose, Sample;
+                internal int Pose, Sample, State;
                 internal AuthorSurfaceIntersection.EditedContactFrame Self;
             }
             Vector3[] handoffVertices;
@@ -168,22 +177,26 @@ namespace AvatarWorkbench.Authoring
             internal bool Ready { get; private set; }
             internal bool Finished => Ready || ended != null;
             internal GameObject Saved { get; private set; }
-            internal long[] Before => search.Before.Select(row => row[0]).ToArray();
-            internal long[] After => search.After?.Select(row => row[0]).ToArray();
+            internal long[] Before => search.Before.Take(AuthorFitBuiltReview.PoseNames.Length).Select(row => row[0]).ToArray();
+            internal long[] After => search.After?.Take(AuthorFitBuiltReview.PoseNames.Length).Select(row => row[0]).ToArray();
             internal int ComparedFrames { get; private set; }
-            string Coverage => search.VisibleBefore > 0 ? $" 框选露肤像素 {search.VisibleBefore} → {search.VisibleAfter}。" : "";
+            int MotionChecks => motionPoses.Length * AuthorSurfaceMotion.FrameCount * search.ShapeStateCount;
+            string Coverage => fittingForefoot
+                ? $" 框选露肤像素（{search.ShapeStateCount} 种形态合计）{search.AppearanceBefore} → {search.AppearanceAfter}。保护了 {search.ProtectedShoeVertices} 个动骨或约束关联顶点。"
+                : search.VisibleBefore > 0 ? $" 框选露肤像素 {search.VisibleBefore} → {search.VisibleAfter}。" : "";
             internal string Status => ended ?? (Ready
                 ? $"身体交面 {string.Join(" / ", Before)} → {string.Join(" / ", After)}。{Coverage} 可另存后检查原材质覆盖。{(ComparedFrames > 0 ? $" 已复核 {ComparedFrames} 帧动骨。" : "")}"
                 : !search.Finished
                     ? (search.Retrying
                         ? $"按 {failedFrames.Count} 个失败帧筛选其他修形 · {search.Attempt} / {search.Total}"
-                        : $"正在试算局部修形 {search.Attempt} / {search.Total}")
-                    : $"{(motionIssue == null ? "正在复测同一组动骨姿势" : "正在收集其他动作失败帧")} · {motionSample} / {motionPoses.Length * AuthorSurfaceMotion.FrameCount} 帧");
+                        : $"正在试算{(fittingForefoot ? "闭合鞋头" : "局部修形")} {search.Attempt} / {search.Total}")
+                    : $"{(motionIssue == null ? "正在复测同一组动骨姿势" : "正在收集其他动作失败帧")} · {motionSample} / {MotionChecks} 次");
 
             internal LocalPatchTrial(GameObject candidate, Hash128 expected, AuthorGarmentFitBuild.FitReport report,
                 AuthorGarmentFitBuild.PartReport part, int anchor, PatchView view)
             {
                 this.anchor = anchor;
+                fittingForefoot = view != null && view.ShoeSides != 0;
                 source = candidate;
                 hash = expected;
                 this.report = report;
@@ -196,8 +209,9 @@ namespace AvatarWorkbench.Authoring
                 {
                     worker.Open(candidate, null, "局部修形试算");
                     if (!worker.copy) throw new InvalidOperationException(worker.error ?? "无法建立试修副本。");
-                    var body = AuthorGarmentFitReportReview.At(worker.copy.transform, report.targetBody);
-                    cloth = AuthorGarmentFitReportReview.At(worker.copy.transform, garmentPath);
+                    var built = AuthorGarmentFitReportReview.ResolveBuilt(source.transform, binding.outfit, binding.body, worker.copy.transform);
+                    var body = built.body;
+                    built.parts.TryGetValue(binding.garment, out cloth);
                     if (!cloth || !body || !AuthorMeshFold.SameGeometry(AuthorMeshFold.Capture(binding.garment.sharedMesh), cloth.sharedMesh))
                         throw new InvalidOperationException("构建改变了衣片网格，无法把试修结果唯一对应回候选。");
 
@@ -226,10 +240,13 @@ namespace AvatarWorkbench.Authoring
                     initialBounds = bounds = cloth.localBounds;
                     var physics = AuthorBridge.Find("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone");
                     bool moving = physics != null && worker.copy.GetComponentsInChildren(physics).OfType<Behaviour>().Any(p => p.isActiveAndEnabled);
-                    motionPoses = moving ? new[] { 1, anchor }.Distinct().ToArray() : Array.Empty<int>();
+                    motionPoses = moving
+                        ? (fittingForefoot ? new[] { 1, 3, anchor } : new[] { 1, anchor }).Distinct().ToArray()
+                        : Array.Empty<int>();
                     replays = new AuthorSurfaceMotion[motionPoses.Length];
                     AuthorFitVisibleSkin visual = null;
                     Func<bool> checkGrips = null;
+                    var shapeStates = fittingForefoot ? AuthorFitShoeForefoot.ShapeStates(original, weights) : null;
                     if (view != null)
                     {
                         pose(anchor);
@@ -242,32 +259,39 @@ namespace AvatarWorkbench.Authoring
                         var full = TakeFrame();
                         if (CountChanged(view.Expected, full) != 0)
                             throw new InvalidOperationException("保存候选的画面与框选时不同，请重开报告后复核该区域。");
-                        Color32[] without, neither;
-                        body.enabled = false;
-                        try
+                        if (fittingForefoot)
                         {
-                            without = TakeFrame();
-                            cloth.enabled = false;
-                            try { neither = TakeFrame(); }
-                            finally { cloth.enabled = true; }
+                            readAppearance = TrackShoeExposure(body, TakeFrame, shapeStates, out beforeAppearance);
                         }
-                        finally { body.enabled = true; }
+                        else
+                        {
+                            Color32[] without, neither;
+                            body.enabled = false;
+                            try
+                            {
+                                without = TakeFrame();
+                                cloth.enabled = false;
+                                try { neither = TakeFrame(); }
+                                finally { cloth.enabled = true; }
+                            }
+                            finally { body.enabled = true; }
+                            var mask = new Color32[full.Length];
+                            TallyGarmentOverlap(full, without, neither, mask);
+                            visual = new AuthorFitVisibleSkin(worker.preview, image, view.Region, body, cloth, mask,
+                                AuthorFitVisibleSkin.DepthLimit(builtRig));
+                            if (visual.Initial == 0)
+                                throw new InvalidOperationException("框选区域没有能够对照的近距离皮肤遮挡。");
+                            beforeAppearance = visual.MaterialDifference(full, without);
+                            readAppearance = () =>
+                            {
+                                var shown = TakeFrame();
+                                body.enabled = false;
+                                try { return visual.MaterialDifference(shown, TakeFrame()); }
+                                finally { body.enabled = true; worker.preview.Dirty = true; }
+                            };
+                        }
                         if (CountChanged(full, TakeFrame()) != 0)
                             throw new InvalidOperationException("恢复穿搭后的区域画面仍在变化，请重新取样。");
-                        var mask = new Color32[full.Length];
-                        TallyGarmentOverlap(full, without, neither, mask);
-                        visual = new AuthorFitVisibleSkin(worker.preview, image, view.Region, body, cloth, mask,
-                            AuthorFitVisibleSkin.DepthLimit(builtRig));
-                        if (visual.Initial == 0)
-                            throw new InvalidOperationException("框选区域没有能够对照的近距离皮肤遮挡。");
-                        beforeAppearance = visual.MaterialDifference(full, without);
-                        readAppearance = () =>
-                        {
-                            var shown = TakeFrame();
-                            body.enabled = false;
-                            try { return visual.MaterialDifference(shown, TakeFrame()); }
-                            finally { body.enabled = true; worker.preview.Dirty = true; }
-                        };
                         if (part.handChecks?.Length > 0)
                         {
                             AuthorFitGripReview.GripReview Inspect() =>
@@ -284,7 +308,7 @@ namespace AvatarWorkbench.Authoring
                         }
                     }
                     search = new AuthorFitLocalPatch(builtRig, cloth, layers, anchor, pose, visual,
-                        readAppearance, beforeAppearance, checkGrips);
+                        readAppearance, beforeAppearance, checkGrips, view?.ShoeSides ?? 0, parents, shapeStates);
                 }
                 catch
                 {
@@ -292,6 +316,54 @@ namespace AvatarWorkbench.Authoring
                     DestroyImmediate(worker);
                     throw;
                 }
+            }
+
+            Func<long> TrackShoeExposure(Renderer body, Func<Color32[]> render, (int Key, float Weight)[] states,
+                out long initialCount)
+            {
+                bool[] Capture()
+                {
+                    var image = render();
+                    body.enabled = false;
+                    try
+                    {
+                        var without = render();
+                        return image.Zip(without, PixelsDiffer).ToArray();
+                    }
+                    finally { body.enabled = true; worker.preview.Dirty = true; }
+                }
+
+                var initial = new bool[states.Length][];
+                try
+                {
+                    for (int i = 0; i < states.Length; i++)
+                    {
+                        AuthorFitShoeForefoot.ApplyShapeState(cloth, weights, states[i]);
+                        initial[i] = Capture();
+                    }
+                }
+                finally { AuthorFitLimbClearance.RestoreWeights(cloth, weights); }
+                initialCount = initial.Sum(pixels => (long)pixels.Count(value => value));
+                return () =>
+                {
+                    long remaining = 0;
+                    try
+                    {
+                        for (int state = 0; state < states.Length; state++)
+                        {
+                            AuthorFitShoeForefoot.ApplyShapeState(cloth, weights, states[state]);
+                            var after = Capture();
+                            for (int i = 0; i < after.Length; i++)
+                            {
+                                if (!after[i]) continue;
+                                if (!initial[state][i]) return long.MaxValue;
+                                remaining++;
+                            }
+                        }
+                        return remaining;
+                    }
+                    finally { AuthorFitLimbClearance.RestoreWeights(cloth, weights); }
+                };
             }
 
             void EnsureSource()
@@ -304,13 +376,14 @@ namespace AvatarWorkbench.Authoring
             void WithMesh(Mesh mesh, Action work)
             {
                 var previous = cloth.sharedMesh;
+                var state = fittingForefoot ? AuthorFitLimbClearance.ShapeWeights(cloth) : weights;
                 cloth.sharedMesh = mesh;
-                AuthorFitLimbClearance.RestoreWeights(cloth, weights);
+                AuthorFitLimbClearance.RestoreWeights(cloth, state);
                 try { work(); }
                 finally
                 {
                     cloth.sharedMesh = previous;
-                    AuthorFitLimbClearance.RestoreWeights(cloth, weights);
+                    AuthorFitLimbClearance.RestoreWeights(cloth, state);
                 }
             }
 
@@ -341,10 +414,11 @@ namespace AvatarWorkbench.Authoring
                     bool stable = false;
                     try
                     {
+                        search.SetShapeState(failed.State);
                         if (failed.Self != null) stable = failed.Self.Preserves(cloth, edited);
                         else WithMesh(original, () => stable = PreservesLayers(candidate, edited));
                     }
-                    finally { replay.RestoreReplay(); }
+                    finally { search.SetShapeState(0); replay.RestoreReplay(); }
                     if (stable) continue;
                     if (i != 0)
                     {
@@ -388,8 +462,13 @@ namespace AvatarWorkbench.Authoring
                         foreach (int index in Enumerable.Range(0, Before.Length))
                         {
                             pose(index);
-                            bounds.Encapsulate(AuthorSkinnedBounds.MeasurePose(cloth));
+                            for (int state = 0; state < search.ShapeStateCount; state++)
+                            {
+                                search.SetShapeState(state);
+                                bounds.Encapsulate(AuthorSkinnedBounds.MeasurePose(cloth));
+                            }
                         }
+                        search.SetShapeState(0);
                     });
                 }
                 if (motionBuilt < motionPoses.Length)
@@ -405,8 +484,7 @@ namespace AvatarWorkbench.Authoring
                     return;
                 }
 
-                int samples = motionPoses.Length * AuthorSurfaceMotion.FrameCount;
-                if (motionSample == samples)
+                if (motionSample == MotionChecks)
                 {
                     if (motionIssue == null) { Ready = true; return; }
                     if (failedFrames.Count == failuresAtStart)
@@ -423,33 +501,36 @@ namespace AvatarWorkbench.Authoring
                     return;
                 }
 
-                int motionIndex = motionSample % motionPoses.Length;
-                int frameIndex = motionSample / motionPoses.Length;
+                int stateIndex = motionSample % search.ShapeStateCount;
+                int sample = motionSample / search.ShapeStateCount;
+                int motionIndex = sample % motionPoses.Length;
+                int frameIndex = sample / motionPoses.Length;
                 var replay = ShowSample(motionIndex, frameIndex);
                 try
                 {
+                    search.SetShapeState(stateIndex);
                     var edited = search.WinningFaces;
                     var self = new AuthorSurfaceIntersection.EditedContactFrame(cloth, edited);
                     bool inside = false;
                     WithMesh(patched, () => inside = self.Preserves(cloth, edited));
                     if (!inside)
-                        RememberFailure(motionIndex, frameIndex, true);
+                        RememberFailure(motionIndex, frameIndex, stateIndex, true);
                     else if (motionIssue == null)
                     {
                         if (!PreservesLayers(patched, edited))
-                            RememberFailure(motionIndex, frameIndex, false);
+                            RememberFailure(motionIndex, frameIndex, stateIndex, false);
                         else
                         {
                             WithMesh(patched, () => bounds.Encapsulate(AuthorSkinnedBounds.MeasurePose(cloth)));
-                            ComparedFrames++;
+                            if (stateIndex == search.ShapeStateCount - 1) ComparedFrames++;
                         }
                     }
                 }
-                finally { replay.RestoreReplay(); }
+                finally { search.SetShapeState(0); replay.RestoreReplay(); }
                 motionSample++;
             }
 
-            void RememberFailure(int motion, int frame, bool inside)
+            void RememberFailure(int motion, int frame, int state, bool inside)
             {
                 string detail = inside ? "增加了同一网格内的穿插" : "增加了穿插";
                 motionIssue ??= $"{AuthorFitBuiltReview.PoseNames[motionPoses[motion]]}动作。 试修在第 {frame + 1} 帧{detail}。";
@@ -460,11 +541,12 @@ namespace AvatarWorkbench.Authoring
                     handoffBounds = bounds;
                     handoffIssue = motionIssue;
                 }
-                if (failedFrames.Any(f => f.Pose == motion && f.Sample == frame && (f.Self != null) == inside)) return;
+                if (failedFrames.Any(f => f.Pose == motion && f.Sample == frame && f.State == state && (f.Self != null) == inside)) return;
                 failedFrames.Add(new FailedMotionFrame
                 {
                     Pose = motion,
                     Sample = frame,
+                    State = state,
                     Self = inside ? new AuthorSurfaceIntersection.EditedContactFrame(cloth) : null
                 });
             }
@@ -477,7 +559,7 @@ namespace AvatarWorkbench.Authoring
                 string finding = $"局部修形 · {partPath} · 固定姿势身体交面 {string.Join(" / ", Before)} → {string.Join(" / ", after)}。";
                 string note = manual
                     ? "待手动调整。动作复核仍有穿插。" + handoffIssue + finding
-                    : finding + Coverage + (ComparedFrames > 0 ? $" 另测 {ComparedFrames} 帧，其他衣层及网格内部均未增加交面。" :
+                    : finding + Coverage + (ComparedFrames > 0 ? $" 另测 {ComparedFrames} 帧{(fittingForefoot ? $"（{MotionChecks} 次对比）" : "")}，其他衣层及网格内部均未增加交面。" :
                         " 当前穿搭无启用的动骨。") + "请核对原材质覆盖。";
                 return Saved = AuthorFitVariant.SaveGeometry(source, report, manual ? "LocalPatchManual" : "LocalPatchTrial", (clone, folder, next) =>
                 {

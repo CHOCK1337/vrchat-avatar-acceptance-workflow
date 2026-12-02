@@ -23,14 +23,21 @@ namespace AvatarWorkbench.Authoring
         readonly Func<long> readAppearance;
         readonly Func<bool> checkAdditionalEvidence;
         readonly long initialAppearance;
+        readonly AuthorFitShoeForefoot forefoot;
+        readonly (int Key, float Weight)[] shapeStates;
+        readonly int poseCount;
         static readonly float[] ReducedStrengths = { .8f, .6f, .4f, .2f };
         long bestAppearance;
         Vector3[] firstRejected;
         Func<bool[][], bool> protectsFailedFrames;
         internal readonly int VisibleBefore;
         internal int VisibleAfter { get; private set; }
-        internal bool Finished => Attempt >= Total || (visual != null && VisibleAfter == 0);
+        internal bool Finished => Attempt >= Total || (forefoot != null ? bestAppearance == 0 : visual != null && VisibleAfter == 0);
         internal bool Retrying => protectsFailedFrames != null;
+        internal int ShapeStateCount => shapeStates?.Length ?? 1;
+        internal int ProtectedShoeVertices => forefoot?.ProtectedVertices ?? 0;
+        internal long AppearanceBefore => initialAppearance;
+        internal long AppearanceAfter => bestAppearance;
         readonly List<(Vector3 Center, float Radius, Vector3 Direction, float Move)> options =
             new List<(Vector3, float, Vector3, float)>();
         internal readonly long[][] Before;
@@ -39,11 +46,13 @@ namespace AvatarWorkbench.Authoring
         internal bool[][] WinningFaces { get; private set; }
         internal bool SawSelfContactRegression { get; private set; }
         internal int Attempt { get; private set; }
-        internal int Total => options.Count + (Retrying ? ReducedStrengths.Length : 0);
+        int GeometricOptions => forefoot?.Count ?? options.Count;
+        internal int Total => GeometricOptions + (Retrying ? ReducedStrengths.Length : 0);
 
         internal AuthorFitLocalPatch(Animator rig, SkinnedMeshRenderer renderer, Renderer[] layers,
             int selectedPose, Action<int> setPose, AuthorFitVisibleSkin visual = null, Func<long> readAppearance = null,
-            long initialAppearance = 0, Func<bool> checkAdditionalEvidence = null)
+            long initialAppearance = 0, Func<bool> checkAdditionalEvidence = null,
+            byte shoeSides = 0, AuthorParentFollow parents = null, (int Key, float Weight)[] shapeStates = null)
         {
             this.visual = visual;
             this.readAppearance = readAppearance;
@@ -53,6 +62,7 @@ namespace AvatarWorkbench.Authoring
             cloth = renderer;
             pose = setPose;
             anchor = selectedPose;
+            this.shapeStates = shapeStates;
             original = cloth.sharedMesh;
             weights = AuthorFitLimbClearance.ShapeWeights(cloth);
             snapshot = AuthorMeshFold.Capture(original);
@@ -66,19 +76,29 @@ namespace AvatarWorkbench.Authoring
                 seam[i] = first;
             }
 
-            int count = AuthorFitBuiltReview.PoseNames.Length;
+            poseCount = AuthorFitBuiltReview.PoseNames.Length;
+            int count = poseCount * ShapeStateCount;
             frames = new AuthorSurfaceIntersection.CountFrame[count];
             selfFrames = new AuthorSurfaceIntersection.EditedContactFrame[count];
             Before = new long[count][];
             for (int i = 0; i < count; i++)
             {
-                pose(i);
+                CheckPose(i);
                 var f = frames[i] = new AuthorSurfaceIntersection.CountFrame(cloth, layers);
                 Before[i] = Read(f.CaptureMoving(), layers.Length);
                 selfFrames[i] = new AuthorSurfaceIntersection.EditedContactFrame(cloth);
             }
 
-            pose(anchor);
+            if (shoeSides != 0)
+            {
+                CheckPose(1);
+                forefoot = new AuthorFitShoeForefoot(rig, cloth, parents, shoeSides, vertices, faces, seam);
+                CheckPose(anchor);
+                probe = Object.Instantiate(original);
+                return;
+            }
+
+            CheckPose(anchor);
             var hips = rig.GetBoneTransform(HumanBodyBones.Hips).position;
             var head = rig.GetBoneTransform(HumanBodyBones.Head).position;
             float reach = Vector3.Distance(hips, head);
@@ -155,6 +175,18 @@ namespace AvatarWorkbench.Authoring
         internal static bool LayersPreserved(long[] original, long[] candidate) =>
             candidate.Length == original.Length && !candidate.Where((value, i) => value > original[i]).Any();
 
+        internal void SetShapeState(int state)
+        {
+            if (shapeStates != null)
+                AuthorFitShoeForefoot.ApplyShapeState(cloth, weights, shapeStates[state]);
+        }
+
+        void CheckPose(int index)
+        {
+            pose(index % poseCount);
+            SetShapeState(index / poseCount);
+        }
+
         internal void Tick(int batch)
         {
             var trial = new Vector3[vertices.Length];
@@ -163,20 +195,24 @@ namespace AvatarWorkbench.Authoring
                 while (batch-- > 0 && !Finished)
                 {
                     int choice = Attempt++;
-                    if (choice < options.Count)
+                    if (choice < GeometricOptions)
                     {
-                        var option = options[choice];
-                        float radiusSquared = option.Radius * option.Radius;
-                        for (int i = 0; i < trial.Length; i++)
+                        if (forefoot != null) forefoot.Fill(choice, trial);
+                        else
                         {
-                            int j = seam[i];
-                            float blend = Mathf.Clamp01(1 - (world[j] - option.Center).sqrMagnitude / radiusSquared);
-                            trial[i] = vertices[i] + inverses[j].MultiplyVector(option.Direction * (option.Move * blend * blend));
+                            var option = options[choice];
+                            float radiusSquared = option.Radius * option.Radius;
+                            for (int i = 0; i < trial.Length; i++)
+                            {
+                                int j = seam[i];
+                                float blend = Mathf.Clamp01(1 - (world[j] - option.Center).sqrMagnitude / radiusSquared);
+                                trial[i] = vertices[i] + inverses[j].MultiplyVector(option.Direction * (option.Move * blend * blend));
+                            }
                         }
                     }
                     else
                     {
-                        float strength = ReducedStrengths[choice - options.Count];
+                        float strength = ReducedStrengths[choice - GeometricOptions];
                         for (int i = 0; i < trial.Length; i++)
                             trial[i] = Vector3.LerpUnclamped(vertices[i], firstRejected[i], strength);
                     }
@@ -214,9 +250,16 @@ namespace AvatarWorkbench.Authoring
         {
             var current = After ?? Before;
             int remaining = 0;
+            long appearance = long.MaxValue;
+            if (forefoot != null)
+            {
+                CheckPose(anchor);
+                appearance = readAppearance();
+                if (appearance >= bestAppearance) return;
+            }
             if (visual != null)
             {
-                pose(anchor);
+                CheckPose(anchor);
                 var screened = visual.Check();
                 remaining = screened.Remaining;
                 if (remaining >= VisibleBefore || remaining > VisibleAfter || screened.NewlyExposed > 0) return;
@@ -225,14 +268,14 @@ namespace AvatarWorkbench.Authoring
             long[] skin = new long[frames.Length];
             bool Body(int i)
             {
-                pose(i);
+                CheckPose(i);
                 measured[i] = frames[i].CaptureMoving();
                 skin[i] = measured[i](0, Before[i][0] + 1);
                 return skin[i] <= Before[i][0];
             }
 
             if (!Body(anchor)) return;
-            if (visual == null && (skin[anchor] >= Before[anchor][0] || skin[anchor] > current[anchor][0])) return;
+            if (readAppearance == null && (skin[anchor] >= Before[anchor][0] || skin[anchor] > current[anchor][0])) return;
             bool[][] edited = null;
             if (Retrying)
             {
@@ -240,7 +283,7 @@ namespace AvatarWorkbench.Authoring
                 if (!protectsFailedFrames(edited)) return;
             }
             for (int i = 0; i < frames.Length; i++) if (i != anchor && !Body(i)) return;
-            if (visual == null && skin.Sum() >= current.Sum(row => row[0])) return;
+            if (readAppearance == null && skin.Sum() >= current.Sum(row => row[0])) return;
             if (!AuthorFitClearance.Safe(snapshot, probe, trial, faces)) return;
             var upgrade = new long[frames.Length][];
             for (int i = 0; i < frames.Length; i++)
@@ -256,15 +299,15 @@ namespace AvatarWorkbench.Authoring
             edited ??= AuthorSurfaceIntersection.EditedContactFrame.ChangedFaces(snapshot, trial);
             for (int i = 0; i < selfFrames.Length; i++)
             {
-                pose(i);
+                CheckPose(i);
                 if (selfFrames[i].Preserves(cloth, edited)) continue;
                 SawSelfContactRegression = true;
                 return;
             }
-            if (visual != null)
+            if (readAppearance != null)
             {
-                pose(anchor);
-                long appearance = readAppearance();
+                CheckPose(anchor);
+                if (forefoot == null) appearance = readAppearance();
                 if (appearance >= bestAppearance ||
                     (checkAdditionalEvidence != null && !checkAdditionalEvidence())) return;
                 VisibleAfter = remaining;

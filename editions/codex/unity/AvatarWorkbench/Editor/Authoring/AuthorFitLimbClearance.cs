@@ -437,7 +437,7 @@ namespace AvatarWorkbench.Authoring
             return result;
         }
 
-        static int[][] WeldedIslands(Vector3[] vertices, int[] faces)
+        internal static int[][] WeldedIslands(Vector3[] vertices, int[] faces)
         {
             var shared = new Dictionary<Vector3, int>();
             var parents = new int[vertices.Length];

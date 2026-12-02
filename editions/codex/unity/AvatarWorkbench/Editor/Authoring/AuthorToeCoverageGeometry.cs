@@ -92,12 +92,32 @@ namespace AvatarWorkbench.Authoring
         // Check the actual forefoot surface of each side. A rig label alone can point to the
         // wrong foot after retargeting, and one far-away face is insufficient evidence of a shoe.
         internal static byte ShoeSides(Animator rig, Renderer shoe)
+            => SampleShoe(rig, shoe).Covered;
+
+        internal static (Frame[] Frames, Transform[] Calves, Vector3[] Points, byte[] Sides, byte Covered)
+            SampleShoe(Animator rig, Renderer shoe, AuthorParentFollow follow = null)
         {
             if (!rig || !rig.avatar || !rig.avatar.isValid || !rig.isHuman || !shoe || !shoe.transform.IsChildOf(rig.transform))
                 throw new InvalidOperationException("无法确认完整人形角色和所选鞋面的左右归属。");
             var frames=FootFrames(rig,out _,out var calves);
-            var mesh=Read(shoe,calves,frames,true,new AuthorParentFollow(rig.transform));
-            return ShoeSides(frames,mesh.Points,mesh.Faces,mesh.Sides);
+            var mesh=Read(shoe,calves,frames,true,follow ?? new AuthorParentFollow(rig.transform));
+            return (frames, calves, mesh.Points, mesh.Sides, ShoeSides(frames,mesh.Points,mesh.Faces,mesh.Sides));
+        }
+
+        internal static Frame[] PreviewFootFrames(Animator rig)
+        {
+            if (!rig || !rig.avatar || !rig.avatar.isValid || !rig.isHuman) return null;
+            try { return FootFrames(rig, out _, out _); }
+            catch (InvalidOperationException) { return null; }
+        }
+
+        internal static byte ForefootSide(Vector3 point, Frame[] frames)
+        {
+            byte side = GeometricSide(point, frames);
+            if (side == 0) return 0;
+            var frame = frames[side - 1];
+            var p = frame.Local(point) / frame.Length;
+            return p.z >= .45f && p.z <= 1.9f && Mathf.Abs(p.x) < .9f && p.y >= -1.2f && p.y <= .45f ? side : (byte)0;
         }
 
         internal static byte ShoeSides(Frame[] frames,Vector3[] world,int[] faces,byte[] skinSides)
