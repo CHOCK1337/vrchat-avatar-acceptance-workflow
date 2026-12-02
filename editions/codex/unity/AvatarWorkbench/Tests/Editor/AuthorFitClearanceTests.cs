@@ -169,6 +169,25 @@ namespace AvatarWorkbench.Authoring.Tests
         }
 
         [Test]
+        public void VisibleContactRegionsFollowWeldedLegPiecesIndependently()
+        {
+            Vector3[] vertices = {
+                Vector3.zero, Vector3.up, Vector3.right, Vector3.zero, Vector3.left,
+                Vector3.right * 3, Vector3.right * 4, Vector3.right * 3 + Vector3.up
+            };
+            int[] faces = { 0, 1, 2, 3, 4, 1, 5, 6, 7 };
+            var left = new Bounds(Vector3.zero, Vector3.one);
+            var right = new Bounds(Vector3.right * 3, Vector3.one);
+            var owner = AuthorFitLocalPatch.AreasByIsland(vertices, faces,
+                new[] { (0, left), (3, new Bounds(Vector3.up, Vector3.one)), (6, right) }, out var regions);
+            Assert.That(regions.Count, Is.EqualTo(2));
+            Assert.That(owner[3], Is.EqualTo(owner[0]));
+            Assert.That(owner[6], Is.Not.EqualTo(owner[0]));
+            Assert.That(regions[owner[0]].max.y, Is.EqualTo(1.5f));
+            Assert.That(regions[owner[6]], Is.EqualTo(right));
+        }
+
+        [Test]
         public void TransparentColorDifferenceOnlyCountsWhereSkinIsBeforeNearbyCloth()
         {
             var body = new[] { 1f, 1f, 1f, 1f, 1f };

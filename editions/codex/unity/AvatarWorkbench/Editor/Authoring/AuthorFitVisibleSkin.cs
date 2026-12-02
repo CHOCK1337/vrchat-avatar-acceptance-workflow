@@ -20,6 +20,7 @@ namespace AvatarWorkbench.Authoring
         internal readonly Bounds Area;
         internal readonly Vector3 TowardCamera;
         internal readonly int Initial;
+        internal readonly (int Vertex, Bounds Area)[] ContactAreas;
 
         internal AuthorFitVisibleSkin(AuthorFootwearCamera camera, Vector2Int frame, RectInt region,
             SkinnedMeshRenderer body, SkinnedMeshRenderer cloth, Color32[] renderedOverlap, float maxDepth,
@@ -36,17 +37,21 @@ namespace AvatarWorkbench.Authoring
             visible = ConfirmNearSkin(bodyDepth, fabricDepth, renderedOverlap, maxDepth);
             covered = bodyDepth.Select((b, i) => float.IsFinite(b) && fabricDepth[i] + DepthMargin < b).ToArray();
 
-            var selected = trackSelection ? new HashSet<int>() : null;
+            var contactFaces = trackSelection ? new Dictionary<int, Bounds>() : null;
             Bounds box = default;
             Vector3 direction = Vector3.zero;
             int count = 0;
             for (int i = 0; i < visible.Length; i++)
             {
                 if (!visible[i]) continue;
-                if (selected != null)
-                    for (int corner = 0; corner < 3; corner++)
-                        selected.Add(triangles[selectedFace[i] + corner]);
                 var clothPoint = WorldAt(i, fabricDepth[i]);
+                if (contactFaces != null)
+                {
+                    int face = selectedFace[i];
+                    if (contactFaces.TryGetValue(face, out var area)) area.Encapsulate(clothPoint);
+                    else area = new Bounds(clothPoint, Vector3.zero);
+                    contactFaces[face] = area;
+                }
                 if (count++ == 0) box = new Bounds(clothPoint, Vector3.zero);
                 else box.Encapsulate(clothPoint);
                 direction += camera.ViewOrigin - clothPoint;
@@ -54,11 +59,15 @@ namespace AvatarWorkbench.Authoring
             Area = box;
             TowardCamera = direction.normalized;
             Initial = count;
-            if (selected != null)
+            if (contactFaces != null)
             {
                 var pixels = ProjectedVertices(cloth);
-                tracked = selected.Select(vertex => (vertex, (Vector2)pixels[vertex])).ToArray();
+                ContactAreas = contactFaces.Select(face => (triangles[face.Key], face.Value)).ToArray();
+                tracked = contactFaces.Keys.SelectMany(face => new[]
+                    { triangles[face], triangles[face + 1], triangles[face + 2] }).Distinct()
+                    .Select(vertex => (vertex, (Vector2)pixels[vertex])).ToArray();
             }
+            else ContactAreas = Array.Empty<(int, Bounds)>();
         }
 
         internal RectInt FollowSelection()

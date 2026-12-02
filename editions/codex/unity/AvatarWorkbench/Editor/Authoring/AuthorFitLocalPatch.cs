@@ -33,14 +33,17 @@ namespace AvatarWorkbench.Authoring
         internal readonly int[] VisibleBefore;
         internal int[] VisibleAfter { get; private set; }
         internal bool Finished => Attempt >= Total || (forefoot != null ? bestAppearance == 0 :
-            visibility != null && VisibleAfter.All(remaining => remaining <= 0));
+            visibility != null && (VisibleAfter.All(remaining => remaining <= 0) ||
+                (readAppearance != null && Winner != null && bestAppearance == 0)));
         internal bool Retrying => protectsFailedFrames != null;
         internal int ShapeStateCount => shapeStates?.Length ?? 1;
         internal int ProtectedShoeVertices => forefoot?.ProtectedVertices ?? 0;
         internal long AppearanceBefore => initialAppearance;
         internal long AppearanceAfter => bestAppearance;
-        readonly List<(Vector3 Center, float Radius, Vector3 Direction, float Move)> options =
-            new List<(Vector3, float, Vector3, float)>();
+        readonly int[] islandByVertex;
+        readonly List<(Vector3 Center, float Radius, Vector3 Direction, float Move, int Island)> options =
+            new List<(Vector3, float, Vector3, float, int)>();
+        internal int SelectedIslands { get; }
         internal readonly long[][] Before;
         internal long[][] After { get; private set; }
         internal Vector3[] Winner { get; private set; }
@@ -105,7 +108,16 @@ namespace AvatarWorkbench.Authoring
             var head = rig.GetBoneTransform(HumanBodyBones.Head).position;
             float reach = Vector3.Distance(hips, head);
             if (!(reach > 0) || !float.IsFinite(reach)) throw new InvalidOperationException("本体比例无法用于局部修形。");
-            if (visibility != null) AddVisibleOptions(visibility[anchor], rig, hips, reach);
+            if (visibility != null)
+            {
+                var visual = visibility[anchor];
+                islandByVertex = AreasByIsland(vertices, faces, visual.ContactAreas, out var selected);
+                SelectedIslands = selected.Count;
+                if (SelectedIslands > 1)
+                    foreach (var island in selected)
+                        AddVisibleOptions(island.Value, visual.TowardCamera, rig, hips, reach, island.Key);
+                AddVisibleOptions(visual.Area, visual.TowardCamera, rig, hips, reach, -1);
+            }
             else
             {
                 var hits = AuthorSurfaceIntersection.Check(cloth, -1, layers[0], -1);
@@ -126,7 +138,7 @@ namespace AvatarWorkbench.Authoring
                 foreach (float distance in new[] { .14f, .255f, .42f, .64f })
                 {
                     var direction = (Quaternion.AngleAxis(turn, up) * outward + up * lift).normalized;
-                    options.Add((pivot, radius * width, direction, distance * width));
+                    options.Add((pivot, radius * width, direction, distance * width, -1));
                 }
             }
             world = PosedVertices(cloth);
@@ -134,12 +146,34 @@ namespace AvatarWorkbench.Authoring
             probe = Object.Instantiate(original);
         }
 
-        void AddVisibleOptions(AuthorFitVisibleSkin visual, Animator rig, Vector3 hips, float reach)
+        internal static int[] AreasByIsland(Vector3[] vertices, int[] faces,
+            (int Vertex, Bounds Area)[] contacts, out Dictionary<int, Bounds> selected)
         {
-            var center = visual.Area.center;
-            var size = visual.Area.size;
+            var islands = AuthorFitLimbClearance.WeldedIslands(vertices, faces);
+            var owner = Enumerable.Repeat(-1, vertices.Length).ToArray();
+            for (int index = 0; index < islands.Length; index++)
+                foreach (int vertex in islands[index]) owner[vertex] = index;
+
+            selected = new Dictionary<int, Bounds>();
+            foreach (var contact in contacts)
+            {
+                int island = owner[contact.Vertex];
+                if (island < 0) continue;
+                if (selected.TryGetValue(island, out var bounds))
+                {
+                    bounds.Encapsulate(contact.Area);
+                    selected[island] = bounds;
+                }
+                else selected.Add(island, contact.Area);
+            }
+            return owner;
+        }
+
+        void AddVisibleOptions(Bounds area, Vector3 view, Animator rig, Vector3 hips, float reach, int island)
+        {
+            var center = area.center;
+            var size = area.size;
             float width = Mathf.Clamp(Mathf.Max(size.x, size.y, size.z), reach * .032f, reach * .13f);
-            var view = visual.TowardCamera;
             var up = rig.transform.up;
             var outward = Vector3.ProjectOnPlane(center - hips, up).normalized;
             var directions = new[] { view, outward, (outward + view).normalized,
@@ -149,7 +183,7 @@ namespace AvatarWorkbench.Authoring
             foreach (float radius in new[] { .69f, 1f, 1.4f, 1.9f, 2.55f })
             foreach (var dir in directions.Where(d => d != Vector3.zero).Distinct())
             foreach (float move in new[] { .09f, .17f, .26f, .42f, .60f })
-                options.Add((at, width * radius, dir, width * move));
+                options.Add((at, width * radius, dir, width * move, island));
         }
 
         // A small separated contact (e.g. a hem touching at the back) must not pull the patch across the garment.
@@ -207,6 +241,11 @@ namespace AvatarWorkbench.Authoring
                             for (int i = 0; i < trial.Length; i++)
                             {
                                 int j = seam[i];
+                                if (option.Island >= 0 && islandByVertex[i] != option.Island)
+                                {
+                                    trial[i] = Winner?[i] ?? vertices[i];
+                                    continue;
+                                }
                                 float blend = Mathf.Clamp01(1 - (world[j] - option.Center).sqrMagnitude / radiusSquared);
                                 trial[i] = vertices[i] + inverses[j].MultiplyVector(option.Direction * (option.Move * blend * blend));
                             }
