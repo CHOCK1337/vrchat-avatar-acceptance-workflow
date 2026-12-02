@@ -1,6 +1,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -9,6 +10,108 @@ namespace AvatarWorkbench.Authoring
 {
     internal static class AuthorGarmentFitReportReview
     {
+        internal static AuthorGarmentFitBuild.FitReport Load(GameObject candidate, out string message)
+        {
+            message = null;
+            try { return Load(candidate, new HashSet<GameObject>()); }
+            catch (InvalidOperationException error) { message = error.Message; }
+            catch (ArgumentException) { message = "无法读取这份适配或鞋头记录，可直接手动打开候选。"; }
+            return null;
+        }
+
+        static AuthorGarmentFitBuild.FitReport Load(GameObject candidate, HashSet<GameObject> visited)
+        {
+            if (!candidate || !EditorUtility.IsPersistent(candidate)) return null;
+            var path = AssetDatabase.GetAssetPath(candidate);
+            if (AssetDatabase.LoadMainAssetAtPath(path) != candidate) return null;
+            if (!visited.Add(candidate))
+                throw new InvalidOperationException("鞋头记录的源候选形成循环，可直接手动打开候选。");
+
+            var folder = Path.GetDirectoryName(path).Replace('\\', '/');
+            var text = AssetDatabase.LoadAssetAtPath<TextAsset>(folder + "/" + AuthorGarmentFitBuild.ReportName);
+            if (text)
+            {
+                var report = JsonUtility.FromJson<AuthorGarmentFitBuild.FitReport>(text.text);
+                if (Matches(candidate, report) && report.parts != null && report.parts.All(part => part != null) && report.notes != null)
+                    return report;
+                throw new InvalidOperationException("当前报告与候选身份不匹配。请选择报告对应的 Prefab，或手动打开候选。");
+            }
+
+            var receipt = AssetDatabase.LoadAssetAtPath<TextAsset>(folder + "/" + AuthorToeCoverageVariant.Receipt);
+            if (!receipt) return null;
+            var coverage = JsonUtility.FromJson<AuthorToeCoverageVariant.Record>(receipt.text);
+            if (coverage == null) throw new ArgumentException("Missing footwear record.");
+            if (!coverage.verified) return null;
+            if (string.IsNullOrEmpty(coverage.previewId) ? coverage.preview != path : coverage.previewId != AuthorAssets.ObjectId(candidate))
+                throw new InvalidOperationException("鞋头记录与所选 Prefab 不匹配，可直接手动打开候选。");
+
+            var source = string.IsNullOrEmpty(coverage.sourceId)
+                ? AssetDatabase.LoadAssetAtPath<GameObject>(coverage.source)
+                : AuthorAssets.Resolve(coverage.sourceId) as GameObject;
+            if (!source) throw new InvalidOperationException("找不到鞋头记录对应的源候选，可直接手动打开当前候选。");
+            var original = Load(source, visited);
+            return original == null || original.status == "Manual" ? null : CarryFitBindings(candidate, source, original, coverage);
+        }
+
+        static AuthorGarmentFitBuild.FitReport CarryFitBindings(GameObject candidate, GameObject source,
+            AuthorGarmentFitBuild.FitReport report, AuthorToeCoverageVariant.Record coverage)
+        {
+            InvalidOperationException Unverified(string path) =>
+                new InvalidOperationException("无法确认鞋头修正前后的网格绑定「" + path + "」。请在当前候选手动定位。");
+            if (coverage.layers == null || coverage.layers.Count == 0) throw Unverified(report.targetBody);
+            var replacements = new Dictionary<string, Mesh>(StringComparer.Ordinal);
+            foreach (var layer in coverage.layers)
+            {
+                if (layer?.path == null || replacements.ContainsKey(layer.path)) throw Unverified(layer?.path);
+                var original = At(source.transform, layer.path);
+                var current = At(candidate.transform, layer.path);
+                if (!original || !current || AuthorAssets.ObjectId(original.sharedMesh) != layer.sourceMesh)
+                    throw Unverified(layer.path);
+                var expected = layer.unchanged ? original.sharedMesh : string.IsNullOrEmpty(layer.markedMeshId)
+                    ? AssetDatabase.LoadAssetAtPath<Mesh>(layer.markedMesh) : AuthorAssets.Resolve(layer.markedMeshId) as Mesh;
+                if (!expected || current.sharedMesh != expected) throw Unverified(layer.path);
+                replacements.Add(layer.path, expected);
+            }
+
+            Mesh Expected(string path, Mesh original) => replacements.TryGetValue(path, out var replacement) ? replacement : original;
+            var originalBody = At(source.transform, report.targetBody);
+            var body = At(candidate.transform, report.targetBody);
+            if (!originalBody || !body || body.sharedMesh != Expected(report.targetBody, originalBody.sharedMesh) ||
+                (string.IsNullOrEmpty(report.targetBodyMeshId) ? !replacements.ContainsKey(report.targetBody)
+                    : report.targetBodyMeshId != AuthorAssets.ObjectId(originalBody.sharedMesh)))
+                throw Unverified(report.targetBody);
+
+            var inspectable = report.parts.Where(part => CanOpen(report, part)).ToArray();
+            if (inspectable.Length == 0) return null;
+            foreach (var part in inspectable)
+            {
+                var binding = Resolve(source, report, part);
+                var path = AnimationUtility.CalculateTransformPath(binding.garment.transform, source.transform);
+                var current = At(candidate.transform, path);
+                if (!current || current.sharedMesh != Expected(path, binding.garment.sharedMesh)) throw Unverified(path);
+                part.meshAsset = AssetDatabase.GetAssetPath(current.sharedMesh);
+                part.candidateMeshId = AuthorAssets.ObjectId(current.sharedMesh);
+                part.recheckPose = true;
+                part.needsReview = true;
+                part.before = part.after = -1;
+                part.builtBefore = part.builtAfter = null;
+                part.originalLayerContacts = null;
+                part.handChecks = null;
+                part.handRestoredVertices = 0;
+                part.summary = "沿用已核对的衣片绑定。打开当前候选的姿势以重新测量。";
+            }
+
+            report.preview = AssetDatabase.GetAssetPath(candidate);
+            report.previewId = AuthorAssets.ObjectId(candidate);
+            report.targetBodyMeshId = AuthorAssets.ObjectId(body.sharedMesh);
+            report.status = "NeedsReview";
+            foreach (var part in inspectable) Resolve(candidate, report, part);
+            if (!report.notes.Contains(PriorFitNotes)) report.notes.Insert(0, PriorFitNotes);
+            return report;
+        }
+
+        const string PriorFitNotes = "以下装配说明保留自鞋头修正前的记录。当前候选的交面和手势需重新测量。";
+
         internal static bool Matches(GameObject candidate, AuthorGarmentFitBuild.FitReport report)
         {
             if (!candidate || report == null || !EditorUtility.IsPersistent(candidate)) return false;
@@ -27,8 +130,11 @@ namespace AvatarWorkbench.Authoring
             return parts.Length == 1 && parts[0].sharedMesh ? parts[0] : null;
         }
 
+        internal static bool HasPoseCounts(AuthorGarmentFitBuild.PartReport part)
+            => part?.builtAfter?.Length == AuthorFitBuiltReview.PoseNames.Length;
+
         internal static bool CanOpen(AuthorGarmentFitBuild.FitReport report, AuthorGarmentFitBuild.PartReport part)
-            => report.status != "Manual" && part?.builtAfter?.Length == AuthorFitBuiltReview.PoseNames.Length;
+            => report.status != "Manual" && (part?.recheckPose == true || HasPoseCounts(part));
 
         internal static AuthorGarmentFitBuild.OriginalLayerContact DescribeOriginalLayer(
             Transform root, Renderer renderer, long[] crossings = null)

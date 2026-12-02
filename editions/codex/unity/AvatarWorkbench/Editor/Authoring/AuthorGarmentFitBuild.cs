@@ -44,7 +44,7 @@ namespace AvatarWorkbench.Authoring
             [NonSerialized] internal AuthorMeshFold.Snapshot correctionBaseline;
             [NonSerialized] internal readonly HashSet<string> clearancePeers = new HashSet<string>();
             public int turned, collapsed, shapeCount, targetBoneSlots, garmentBoneSlots;
-            public bool needsReview;
+            public bool needsReview, recheckPose;
         }
 
         [Serializable] internal sealed class OriginalLayerContact

@@ -117,7 +117,8 @@ namespace AvatarWorkbench.Authoring
             if (localPatch == null)
             {
                 bool body = reportOpponent == reportBody;
-                if (fitReport.builtMenuVerified && (body ? reportPart.builtAfter[reportPose] > 0 : Shown(reportOpponent)) &&
+                bool canSample = !body || !AuthorGarmentFitReportReview.HasPoseCounts(reportPart) || reportPart.builtAfter[reportPose] > 0;
+                if (fitReport.builtMenuVerified && Shown(reportOpponent) && canSample &&
                     GUILayout.Button(body ? "试算这处穿模的局部修形" : "试算这两层的局部修形"))
                 {
                     try { BeginLocalPatch(); }
@@ -878,13 +879,14 @@ namespace AvatarWorkbench.Authoring
                     var record = next.parts.Single(p => p.path == partPath);
                     record.meshAsset = meshPath;
                     record.candidateMeshId = AuthorAssets.ObjectId(mesh);
+                    record.summary = record.recheckPose ? note : record.summary + " " + note;
+                    record.recheckPose = false;
                     record.builtBefore = PoseCounts(search.Before, bodyLayer);
                     record.builtAfter = PoseCounts(after, bodyLayer);
                     record.originalLayerContacts = OriginalContacts(after);
                     record.builtCorrection = !manual;
                     if (manual) record.needsReview = true;
                     else if (winningGrips != null) record.handChecks = winningGrips;
-                    record.summary += " " + note;
                     next.status = "NeedsReview";
                 }, note);
             }

@@ -1,6 +1,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -88,6 +89,96 @@ namespace AvatarWorkbench.Authoring.Tests
             PrefabUtility.SaveAsPrefabAsset(sceneAvatar, moved);
             Assert.Throws<InvalidOperationException>(() =>
                 AuthorGarmentFitReportReview.Resolve(AssetDatabase.LoadAssetAtPath<GameObject>(moved), report, row));
+        }
+
+        [Test]
+        public void LegacyFootwearReceiptRebindsBodyAndSocksButRequiresFreshPoseChecks()
+        {
+            var sock = NewMesh("Socks");
+            var body = sceneAvatar.transform.Find("Actual Body").GetComponent<SkinnedMeshRenderer>();
+            var outfit = sceneAvatar.transform.Find("Actual Outfit");
+            Part(outfit, "Socks", sock);
+            var socks = outfit.Find("Socks").GetComponent<SkinnedMeshRenderer>();
+            report.parts.Add(row);
+            row.originalLayerContacts = new[] { new AuthorGarmentFitBuild.OriginalLayerContact {
+                path = "Tail", crossings = new long[] { 0, 0, 1, 0 }
+            }};
+            row.handChecks = new[] { new AuthorGarmentFitBuild.HandCheck { before = 2, after = 1 } };
+            report.parts.Add(new AuthorGarmentFitBuild.PartReport {
+                path = "Socks", candidateMeshId = AuthorAssets.ObjectId(sock), builtAfter = new long[4]
+            });
+            var fittedBody = NewMesh("CoveredBody");
+            var fittedSock = NewMesh("CoveredSock");
+            var preview = FootwearCandidate(body, fittedBody, socks, fittedSock);
+            var originalReport = folder + "/" + AuthorGarmentFitBuild.ReportName;
+            var originalText = File.ReadAllText(originalReport);
+
+            var current = AuthorGarmentFitReportReview.Load(preview, out var message);
+            Assert.IsNull(message);
+            Assert.IsNotNull(current);
+            Assert.AreEqual("NeedsReview", current.status);
+            Assert.AreEqual(AuthorAssets.ObjectId(preview), current.previewId);
+            Assert.AreEqual(2, current.parts.Count);
+            Assert.IsTrue(current.parts.TrueForAll(part => part.recheckPose && !AuthorGarmentFitReportReview.HasPoseCounts(part)));
+            Assert.IsNull(current.parts[0].originalLayerContacts);
+            Assert.IsNull(current.parts[0].handChecks);
+            Assert.AreEqual(garmentMesh, AuthorGarmentFitReportReview.Resolve(preview, current, current.parts[0]).garment.sharedMesh);
+            var binding = AuthorGarmentFitReportReview.Resolve(preview, current, current.parts[1]);
+            Assert.AreEqual(fittedBody, binding.body.sharedMesh);
+            Assert.AreEqual(fittedSock, binding.garment.sharedMesh);
+            Assert.AreEqual(originalText, File.ReadAllText(originalReport));
+        }
+
+        [Test]
+        public void FootwearReceiptRefusesChangedGarmentOrMismatchedDirectReport()
+        {
+            report.parts.Add(row);
+            var body = sceneAvatar.transform.Find("Actual Body").GetComponent<SkinnedMeshRenderer>();
+            var preview = FootwearCandidate(body, NewMesh("CoveredBody"));
+            var path = AssetDatabase.GetAssetPath(preview);
+            var garment = sceneAvatar.transform.Find("Actual Outfit/Sleeve").GetComponent<SkinnedMeshRenderer>();
+            garment.sharedMesh = NewMesh("UnexpectedSleeve");
+            preview = PrefabUtility.SaveAsPrefabAsset(sceneAvatar, path);
+            Assert.IsNull(AuthorGarmentFitReportReview.Load(preview, out var message));
+            StringAssert.Contains("Actual Outfit/Sleeve", message);
+
+            garment.sharedMesh = garmentMesh;
+            preview = PrefabUtility.SaveAsPrefabAsset(sceneAvatar, path);
+            Assert.IsNotNull(AuthorGarmentFitReportReview.Load(preview, out _));
+            WriteJson(folder + "/Footwear/" + AuthorGarmentFitBuild.ReportName, report);
+            Assert.IsNull(AuthorGarmentFitReportReview.Load(preview, out message));
+            StringAssert.Contains("身份不匹配", message);
+        }
+
+        GameObject FootwearCandidate(SkinnedMeshRenderer body, Mesh fittedBody, SkinnedMeshRenderer socks = null, Mesh fittedSock = null)
+        {
+            var source = PrefabUtility.SaveAsPrefabAsset(sceneAvatar, report.preview);
+            report.previewId = AuthorAssets.ObjectId(source);
+            report.targetBodyMeshId = AuthorAssets.ObjectId(body.sharedMesh);
+            report.outfitPath = "Actual Outfit";
+            WriteJson(folder + "/" + AuthorGarmentFitBuild.ReportName, report);
+            AuthorAssets.Folder(folder + "/Footwear");
+            var preview = folder + "/Footwear/Preview.prefab";
+            var receipt = new AuthorToeCoverageVariant.Record { source = report.preview, preview = preview, verified = true };
+            void Cover(SkinnedMeshRenderer skin, Mesh replacement)
+            {
+                receipt.layers.Add(new AuthorToeCoverageVariant.LayerRecord {
+                    path = AnimationUtility.CalculateTransformPath(skin.transform, sceneAvatar.transform),
+                    sourceMesh = AuthorAssets.ObjectId(skin.sharedMesh), markedMesh = AssetDatabase.GetAssetPath(replacement)
+                });
+                skin.sharedMesh = replacement;
+            }
+            Cover(body, fittedBody);
+            if (socks) Cover(socks, fittedSock);
+            var candidate = PrefabUtility.SaveAsPrefabAsset(sceneAvatar, preview);
+            WriteJson(folder + "/Footwear/" + AuthorToeCoverageVariant.Receipt, receipt);
+            return candidate;
+        }
+
+        static void WriteJson(string path, object data)
+        {
+            File.WriteAllText(path, JsonUtility.ToJson(data, true));
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
         }
 
         [Test]

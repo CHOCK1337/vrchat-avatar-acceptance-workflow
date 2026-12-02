@@ -55,7 +55,7 @@ namespace AvatarWorkbench.Authoring
         void DrawDrivenNeighbor()
         {
             if (!fitReport.builtMenuVerified) return;
-            var choices = fitReport.parts.Where(part => part != reportPart && part.builtAfter != null).ToArray();
+            var choices = fitReport.parts.Where(part => part != reportPart && AuthorGarmentFitReportReview.CanOpen(fitReport, part)).ToArray();
             if (choices.Length == 0) return;
             showDrivenTool = EditorGUILayout.Foldout(showDrivenTool, "驱动档位与邻层穿插", true);
             if (!showDrivenTool) return;

@@ -29,7 +29,7 @@ namespace AvatarWorkbench.Authoring
         }
         [Serializable] internal sealed class Record
         {
-            public string source, preview, shoePath, builtShoePath, switchPath, menu, verification;
+            public string source, sourceId, preview, previewId, shoePath, builtShoePath, switchPath, menu, verification;
             public string appearanceStatus = "NeedsVisualReview";
             public string operation = "ShapeChanger.Set";
             public bool closedToe, verified;
@@ -38,7 +38,7 @@ namespace AvatarWorkbench.Authoring
         }
         [Serializable] internal sealed class LayerRecord
         {
-            public string path, sourceMesh, markedMesh, summary, quality, shape;
+            public string path, sourceMesh, markedMesh, markedMeshId, summary, quality, shape;
             public int markedVertices, triangles, originalTriangles;
             public float maxDisplacement, originalWeight, wornWeight;
             public bool needsReview, unchanged;
@@ -295,11 +295,21 @@ namespace AvatarWorkbench.Authoring
 
         static void WriteRecord(string folder, Record record)
         {
+            var candidate = AssetDatabase.LoadAssetAtPath<GameObject>(record.preview);
+            if (!candidate) throw new IOException("鞋头候选未能重新载入。");
+            record.previewId = AuthorAssets.ObjectId(candidate);
             string log = folder + "/" + Receipt;
             File.WriteAllText(log, JsonUtility.ToJson(record, true));
             AssetDatabase.ImportAsset(log, ImportAssetOptions.ForceSynchronousImport);
-            if (!AssetDatabase.LoadAssetAtPath<GameObject>(record.preview) || !AssetDatabase.LoadAssetAtPath<TextAsset>(log))
-                throw new IOException("鞋头候选或脚型记录未能重新载入。");
+            if (!AssetDatabase.LoadAssetAtPath<TextAsset>(log)) throw new IOException("脚型记录未能重新载入。");
+
+            if (!record.verified) return;
+            var fit = AuthorGarmentFitReportReview.Load(candidate, out _);
+            if (fit == null) return;
+            string report = folder + "/" + AuthorGarmentFitBuild.ReportName;
+            File.WriteAllText(report, JsonUtility.ToJson(fit, true));
+            AssetDatabase.ImportAsset(report, ImportAssetOptions.ForceSynchronousImport);
+            if (!AssetDatabase.LoadAssetAtPath<TextAsset>(report)) throw new IOException("衣片复核记录未能重新载入。");
         }
 
         internal static Overview Preview(GameObject previewPrefab, SkinnedMeshRenderer body, Renderer shoe,
@@ -343,7 +353,7 @@ namespace AvatarWorkbench.Authoring
                     string label = WorkbenchGesturePreview.Member(menu, "label") as string;
                     menuLabel = string.IsNullOrEmpty(label) ? menu.name : label;
                 }
-                var record = new Record { source = AssetDatabase.GetAssetPath(asset), shoePath = PathOf(foot, copy),
+                var record = new Record { source = AssetDatabase.GetAssetPath(asset), sourceId = AuthorAssets.ObjectId(asset), shoePath = PathOf(foot, copy),
                     switchPath = control, closedToe = closed, openingBias = bias };
                 if (nativeShape != null) record.operation = "NativeShape.Set";
                 if (overview != null) overview.Layers.Add(Surface(foot, copy, null));
@@ -418,6 +428,7 @@ namespace AvatarWorkbench.Authoring
                     AssetDatabase.CreateAsset(owned[i], path);
                     if (AssetDatabase.LoadAssetAtPath<Mesh>(path) != owned[i]) throw new IOException("无法保存候选脚型网格：" + path);
                     fittedLayers[i].markedMesh = path;
+                    fittedLayers[i].markedMeshId = AuthorAssets.ObjectId(owned[i]);
                 }
                 record.preview = folder + "/Preview.prefab";
                 AuthorBridge.Save(copy, record.preview);

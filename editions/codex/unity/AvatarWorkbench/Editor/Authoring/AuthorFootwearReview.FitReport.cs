@@ -84,7 +84,9 @@ namespace AvatarWorkbench.Authoring
                 window.roles[Array.IndexOf(window.parts, window.reportGarment)] = 2;
                 var counts = contact?.crossings ?? part.builtAfter;
                 var recordedLayer = contact == null ? "身体" : contact.path;
-                window.reportPoseLabel = $"{AuthorFitBuiltReview.PoseNames[pose]} · {menu} · 报告记录与 {recordedLayer} 有 {counts[pose]} 对交面";
+                string measure = counts?.Length == AuthorFitBuiltReview.PoseNames.Length
+                    ? $"报告记录与 {recordedLayer} 有 {counts[pose]} 对交面" : "交面以当前候选的测量为准";
+                window.reportPoseLabel = $"{AuthorFitBuiltReview.PoseNames[pose]} · {menu} · {measure}";
                 window.reportHands = AuthorHandPoses.Capture(rig, window.reportGarment);
                 if (window.reportHands != null) window.reportHandParents = new AuthorParentFollow(rig.transform);
                 window.FrameMotionSurface(window.reportGarment.bounds);

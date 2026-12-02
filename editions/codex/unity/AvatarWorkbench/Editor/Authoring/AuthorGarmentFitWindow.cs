@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -54,7 +53,7 @@ namespace AvatarWorkbench.Authoring
             {
                 if (report == null)
                 {
-                    EditorGUILayout.HelpBox(reportMessage ?? "所选预览同目录须有生成时的 FitReport.json。", MessageType.Warning);
+                    EditorGUILayout.HelpBox(reportMessage ?? "这份预览没有可复用的衣片绑定。可直接打开 Prefab 手动定位。", MessageType.Warning);
                     if (GUILayout.Button("手动打开所选 Prefab")) PrefabStageUtility.OpenPrefab(AssetDatabase.GetAssetPath(saved));
                 }
                 else ShowReport();
@@ -100,27 +99,7 @@ namespace AvatarWorkbench.Authoring
             finally { if (!manual) EditorUtility.ClearProgressBar(); }
         }
 
-        void LoadReport()
-        {
-            report = null;
-            reportMessage = null;
-            if (!saved) return;
-            string path = AssetDatabase.GetAssetPath(saved);
-            if (string.IsNullOrEmpty(path)) return;
-            var text = AssetDatabase.LoadAssetAtPath<TextAsset>(Path.GetDirectoryName(path).Replace('\\', '/') + "/" + AuthorGarmentFitBuild.ReportName);
-            if (!text) return;
-            try
-            {
-                var parsed = JsonUtility.FromJson<AuthorGarmentFitBuild.FitReport>(text.text);
-                if (AuthorGarmentFitReportReview.Matches(saved, parsed) && parsed.parts != null && parsed.parts.All(p => p != null) && parsed.notes != null)
-                    report = parsed;
-                else reportMessage = "当前报告与候选身份不匹配。请选择报告对应的 Prefab，或手动打开候选。";
-            }
-            catch (ArgumentException)
-            {
-                reportMessage = "无法读取这份适配报告，可直接手动打开候选。";
-            }
-        }
+        void LoadReport() => report = AuthorGarmentFitReportReview.Load(saved, out reportMessage);
 
         internal AuthorFootwearReview OpenReportPose(int partIndex, int pose)
         {
@@ -157,7 +136,8 @@ namespace AvatarWorkbench.Authoring
                 GetWindow<AuthorFootwearReview>("衣装复核").Open(saved, null, saved.name);
             if (GUILayout.Button("调整闭合鞋头")) AuthorToeCoverageVariantWindow.Open(saved);
             if (!string.IsNullOrWhiteSpace(report.menuLabel)) EditorGUILayout.LabelField("整衣开关",
-                report.menuLabel + (report.builtMenuVerified ? "（构建后已验证）" : "（待验证）"));
+                report.menuLabel + (report.parts.Any(part => part.recheckPose) ? "（打开当前姿势时复核）" :
+                    report.builtMenuVerified ? "（构建后已验证）" : "（待验证）"));
             int touchingOriginals = report.parts.Count(part => part.originalLayerContacts?.Length > 0);
             if (touchingOriginals > 0)
                 EditorGUILayout.HelpBox($"{touchingOriginals} 个衣片与当前穿搭中的原有部件有交线。展开逐衣片结果可定位具体部件。", MessageType.Warning);
@@ -205,7 +185,8 @@ namespace AvatarWorkbench.Authoring
                     }
                 using (new EditorGUILayout.HorizontalScope())
                     for (int pose = 0; pose < AuthorFitBuiltReview.PoseNames.Length; pose++)
-                        if (GUILayout.Button($"{AuthorFitBuiltReview.PoseNames[pose]} · {part.builtAfter[pose]}"))
+                        if (GUILayout.Button(AuthorFitBuiltReview.PoseNames[pose] + (AuthorGarmentFitReportReview.HasPoseCounts(part)
+                            ? $" · {part.builtAfter[pose]}" : " · 重测")))
                         {
                             try { OpenReportPose(index, pose); }
                             catch (InvalidOperationException ex) { reportMessage = ex.GetBaseException().Message; }
