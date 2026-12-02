@@ -162,6 +162,16 @@ namespace AvatarWorkbench.Authoring
             Rasterize(ProjectedVertices(skin), indices, region, selectedFace);
 
         Vector3[] ProjectedVertices(SkinnedMeshRenderer skin)
+            => ProjectedVertices(skin, camera, frame);
+
+        internal static bool[] BodyPixels(AuthorFootwearCamera camera, Vector2Int frame, RectInt region,
+            SkinnedMeshRenderer body)
+        {
+            return Rasterize(ProjectedVertices(body, camera, frame), Triangles(body), region)
+                .Select(float.IsFinite).ToArray();
+        }
+
+        static Vector3[] ProjectedVertices(SkinnedMeshRenderer skin, AuthorFootwearCamera camera, Vector2Int frame)
         {
             var pixels = AuthorFitLocalPatch.PosedVertices(skin).Select(camera.Project).ToArray();
             for (int i = 0; i < pixels.Length; i++)

@@ -9,6 +9,14 @@ namespace AvatarWorkbench.Authoring
     {
         bool CanCompareGarment => ReviewingReport && (mode == 0 || mode == 3);
 
+        internal static bool[] VisibleBodyPixels(Color32[] wearing, Color32[] withoutBody, bool[] bodyFootprint)
+        {
+            var exposed = new bool[bodyFootprint.Length];
+            for (int i = 0; i < exposed.Length; i++)
+                exposed[i] = bodyFootprint[i] && PixelsDiffer(wearing[i], withoutBody[i]);
+            return exposed;
+        }
+
         internal static (int bodyChanged, int garmentOverlap) TallyGarmentOverlap(
             Color32[] original, Color32[] noBody, Color32[] neither, Color32[] mask)
             => (CountChanged(original, noBody), AddGarmentOverlap(original, noBody, noBody, neither, mask));

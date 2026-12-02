@@ -315,7 +315,8 @@ namespace AvatarWorkbench.Authoring
                             throw new InvalidOperationException("保存候选的画面与框选时不同，请重开报告后复核该区域。");
                         if (fittingForefoot)
                         {
-                            readAppearance = TrackShoeExposure(body, TakeFrame, shapeStates, out beforeAppearance);
+                            readAppearance = TrackShoeExposure(body, builtRig, view, image, TakeRegion,
+                                shapeStates, out beforeAppearance);
                         }
                         else
                         {
@@ -409,41 +410,85 @@ namespace AvatarWorkbench.Authoring
                 }
             }
 
-            Func<long> TrackShoeExposure(Renderer body, Func<Color32[]> render, (int Key, float Weight)[] states,
-                out long initialCount)
+            Func<long> TrackShoeExposure(SkinnedMeshRenderer body, Animator rig, PatchView view, Vector2Int image,
+                Func<RectInt, Color32[]> render, (int Key, float Weight)[] states, out long initialCount)
             {
-                bool[] Capture()
+                var camera = worker.preview;
+                bool[] Capture(RectInt region, bool[] footprint)
                 {
-                    var image = render();
+                    var wearing = render(region);
                     body.enabled = false;
                     try
                     {
-                        var without = render();
-                        return image.Zip(without, PixelsDiffer).ToArray();
+                        return VisibleBodyPixels(wearing, render(region), footprint);
                     }
-                    finally { body.enabled = true; worker.preview.Dirty = true; }
+                    finally { body.enabled = true; camera.Dirty = true; }
                 }
 
+                var front = AuthorFitVisibleSkin.BodyPixels(camera, image, view.Region, body);
                 var initial = new bool[states.Length][];
+                var soles = new List<(int Pose, Action Aim, RectInt Region, bool[] Footprint, int[] Before)>();
                 try
                 {
                     for (int i = 0; i < states.Length; i++)
                     {
                         AuthorFitShoeForefoot.ApplyShapeState(cloth, weights, states[i]);
-                        initial[i] = Capture();
+                        initial[i] = Capture(view.Region, front);
+                    }
+
+                    // Sample each selected foot independently so new exposure on one sole cannot be offset by the other.
+                    foreach (int index in new[] { 1, 3 })
+                    {
+                        pose(index);
+                        var feet = AuthorToeCoverageGeometry.PreviewFootFrames(rig);
+                        if (feet == null) throw new InvalidOperationException("当前姿势无法确认脚部方向。可取消试算并手动接手。");
+                        for (int side = 0; side < feet.Length; side++)
+                        {
+                            if ((view.ShoeSides & (side + 1)) == 0) continue;
+                            var foot = feet[side];
+                            var angles = Quaternion.LookRotation(foot.Forward * .54f - foot.Up * .82f, Vector3.up).eulerAngles;
+                            void Aim()
+                            {
+                                camera.Pivot = foot.Ankle + foot.Length * (1.13f * foot.Forward - .20f * foot.Up);
+                                camera.Distance = 5.2f * foot.Length;
+                                camera.Yaw = angles.y; camera.Pitch = angles.x;
+                                camera.Dirty = true;
+                            }
+
+                            Aim();
+                            camera.Render(view.Viewport);
+                            var region = SoleRegion(camera, image, foot);
+                            if (region.width <= 0 || region.height <= 0)
+                                throw new InvalidOperationException("鞋底离开了复核画面。可取消试算并手动接手。");
+                            var footprint = AuthorFitVisibleSkin.BodyPixels(camera, image, region, body);
+                            var before = new int[states.Length];
+                            for (int state = 0; state < states.Length; state++)
+                            {
+                                AuthorFitShoeForefoot.ApplyShapeState(cloth, weights, states[state]);
+                                before[state] = Capture(region, footprint).Count(value => value);
+                            }
+                            soles.Add((index, Aim, region, footprint, before));
+                        }
                     }
                 }
-                finally { AuthorFitLimbClearance.RestoreWeights(cloth, weights); }
+                finally
+                {
+                    pose(anchor);
+                    view.SetCamera(camera);
+                    AuthorFitLimbClearance.RestoreWeights(cloth, weights);
+                }
                 initialCount = initial.Sum(pixels => (long)pixels.Count(value => value));
+                long baseline = initialCount;
                 return () =>
                 {
                     long remaining = 0;
                     try
                     {
+                        view.SetCamera(camera);
                         for (int state = 0; state < states.Length; state++)
                         {
                             AuthorFitShoeForefoot.ApplyShapeState(cloth, weights, states[state]);
-                            var after = Capture();
+                            var after = Capture(view.Region, front);
                             for (int i = 0; i < after.Length; i++)
                             {
                                 if (!after[i]) continue;
@@ -451,10 +496,39 @@ namespace AvatarWorkbench.Authoring
                                 remaining++;
                             }
                         }
+                        if (remaining >= baseline) return long.MaxValue;
+                        foreach (var sole in soles)
+                        {
+                            pose(sole.Pose);
+                            sole.Aim();
+                            for (int state = 0; state < states.Length; state++)
+                            {
+                                AuthorFitShoeForefoot.ApplyShapeState(cloth, weights, states[state]);
+                                if (Capture(sole.Region, sole.Footprint).Count(value => value) > sole.Before[state])
+                                    return long.MaxValue;
+                            }
+                        }
                         return remaining;
                     }
-                    finally { AuthorFitLimbClearance.RestoreWeights(cloth, weights); }
+                    finally
+                    {
+                        pose(anchor);
+                        view.SetCamera(camera);
+                        AuthorFitLimbClearance.RestoreWeights(cloth, weights);
+                    }
                 };
+            }
+
+            static RectInt SoleRegion(AuthorFootwearCamera camera, Vector2Int image, AuthorToeCoverageGeometry.Frame foot)
+            {
+                var view = new List<Vector3>(8);
+                foreach (float x in new[] { -.66f, .66f })
+                foreach (float y in new[] { -.95f, .28f })
+                foreach (float z in new[] { .67f, 1.95f })
+                    view.Add(camera.Project(foot.Ankle + foot.Length * (x * foot.Right + y * foot.Up + z * foot.Forward)));
+                float left = view.Min(p => p.x), right = view.Max(p => p.x);
+                float bottom = view.Min(p => p.y), top = view.Max(p => p.y);
+                return ToReadback(new Rect(left, 1 - top, right - left, top - bottom), image.x, image.y);
             }
 
             void EnsureSource()

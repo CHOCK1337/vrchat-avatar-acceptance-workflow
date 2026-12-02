@@ -289,7 +289,7 @@ namespace AvatarWorkbench.Authoring
                     if (choice < GeometricOptions)
                     {
                         if (isSection) Array.Copy(sectionOptions[choice], trial, trial.Length);
-                        else if (forefoot != null) forefoot.Fill(choice, trial);
+                        else if (forefoot != null) forefoot.Fill(choice, trial, Winner);
                         else
                         {
                             var option = axialFallback ? axialOptions[choice] : options[choice - sectionOptions.Length];

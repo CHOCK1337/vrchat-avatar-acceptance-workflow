@@ -18,6 +18,15 @@ namespace AvatarWorkbench.Authoring.Tests
         }
         [TearDown] public void Clear() => Object.DestroyImmediate(mesh);
 
+        [Test] public void ForefootExposureIgnoresDifferencesOutsideBodyTriangles()
+        {
+            var wearing = new[] { new Color32(200, 160, 140, 255), new Color32(100, 90, 80, 255), new Color32(32, 16, 0, 255) };
+            var hidden = new[] { new Color32(0, 0, 0, 255), new Color32(0, 0, 0, 255), wearing[2] };
+            var footprint = new[] { true, false, true };
+            Assert.That(AuthorFootwearReview.VisibleBodyPixels(wearing, hidden, footprint),
+                Is.EqualTo(new[] { true, false, false }));
+        }
+
         [Test] public void ForefootRefinementRetainsAnkleAndContinuousToeOrder()
         {
             const float length = .10f;

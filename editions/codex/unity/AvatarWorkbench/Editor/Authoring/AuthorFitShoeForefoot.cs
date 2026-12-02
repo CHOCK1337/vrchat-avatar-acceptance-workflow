@@ -26,6 +26,12 @@ namespace AvatarWorkbench.Authoring
             (30f, .16f, .06f), (12f, .15f, .15f), (0f, .33f, .115f), (6f, .25f, .18f), (25f, .18f, .155f)
         };
         static readonly float[] ContactFades = { .32f, .18f };
+        static readonly (float Forward, float Rise, float Width)[] RaisedShellOffsets =
+        {
+            (.08f, .22f, 0), (.12f, .22f, 0), (.08f, .28f, 0), (.12f, .28f, 0), (.08f, .32f, 0), (.12f, .32f, 0),
+            (.08f, .22f, .18f), (.12f, .22f, .18f), (.08f, .28f, .18f), (.12f, .28f, .18f), (.08f, .32f, .18f), (.12f, .32f, .18f),
+            (.08f, .22f, .24f), (.12f, .22f, .24f), (.08f, .28f, .24f), (.12f, .28f, .24f), (.08f, .32f, .24f), (.12f, .32f, .24f)
+        };
 
         readonly AuthorToeCoverageGeometry.Frame[] frames;
         readonly Vector3[] source, local;
@@ -34,11 +40,13 @@ namespace AvatarWorkbench.Authoring
         readonly byte[] sides;
         readonly bool[] pinned;
         readonly byte selectedSides;
+        readonly byte[] raisedShellSides;
         readonly Vector3[] posed;
         readonly float[] contactDistances;
 
         static int FreeOptions => Offsets.Length * Tapers.Length;
-        internal int Count => FreeOptions + (contactDistances == null ? 0 : ContactOffsets.Length * ContactFades.Length);
+        int ContactOptions => contactDistances == null ? 0 : ContactOffsets.Length * ContactFades.Length;
+        internal int Count => FreeOptions + ContactOptions + RaisedShellOffsets.Length * raisedShellSides.Length;
         internal int ProtectedVertices => pinned.Count(value => value);
 
         internal AuthorFitShoeForefoot(Animator rig, SkinnedMeshRenderer shoe, AuthorParentFollow follow, byte selectedSides,
@@ -48,6 +56,7 @@ namespace AvatarWorkbench.Authoring
             if ((selectedSides & sample.Covered) != selectedSides)
                 throw new InvalidOperationException("框选的露肤不在已确认的鞋面一侧，请缩小选区。");
             this.selectedSides = selectedSides;
+            raisedShellSides = new byte[] { 1, 2 }.Where(side => (selectedSides & side) != 0).ToArray();
             this.seams = seams;
             source = positions;
             frames = sample.Frames;
@@ -84,8 +93,13 @@ namespace AvatarWorkbench.Authoring
             }
         }
 
-        internal void Fill(int choice, Vector3[] result)
+        internal void Fill(int choice, Vector3[] result, Vector3[] accepted)
         {
+            if (choice >= FreeOptions + ContactOptions)
+            {
+                FillRaisedShell(choice - FreeOptions - ContactOptions, result, accepted);
+                return;
+            }
             if (choice >= FreeOptions)
             {
                 FillWithSourceContacts(choice - FreeOptions, result);
@@ -107,6 +121,30 @@ namespace AvatarWorkbench.Authoring
                 var step = f.Forward * offset.Forward + f.Up * offset.Up + f.Right * (p.x * offset.Width);
                 result[i] += inverse[j].MultiplyVector(step * (f.Length * front * below));
             }
+        }
+
+        void FillRaisedShell(int choice, Vector3[] result, Vector3[] accepted)
+        {
+            var option = RaisedShellOffsets[choice % RaisedShellOffsets.Length];
+            byte adjustedSide = raisedShellSides[choice / RaisedShellOffsets.Length];
+            var frame = frames[adjustedSide - 1];
+            Array.Copy(accepted ?? source, result, result.Length);
+            for (int i = 0; i < result.Length; i++)
+            {
+                int j = seams[i];
+                if (pinned[i] || sides[j] != adjustedSide) continue;
+                var localOffset = RaisedShellOffset(local[j], option.Forward, option.Rise, option.Width);
+                var worldOffset = frame.Right * localOffset.x + frame.Up * localOffset.y + frame.Forward * localOffset.z;
+                result[i] = source[i] + inverse[j].MultiplyVector(worldOffset * frame.Length);
+            }
+        }
+
+        // Raise the toe shell in foot coordinates while keeping the ankle fixed and the local sole height.
+        internal static Vector3 RaisedShellOffset(Vector3 point, float forward, float rise, float width)
+        {
+            float front = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.75f, 1.12f, point.z));
+            float aboveSole = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(-.65f, -.16f, point.y));
+            return front * new Vector3(width * point.x, rise * aboveSole, forward);
         }
 
         void FillWithSourceContacts(int choice, Vector3[] result)
