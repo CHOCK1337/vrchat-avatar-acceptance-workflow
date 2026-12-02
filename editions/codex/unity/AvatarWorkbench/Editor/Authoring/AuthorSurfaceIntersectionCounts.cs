@@ -28,13 +28,55 @@ namespace AvatarWorkbench.Authoring
                 }
             }
 
-            // Bake the changing garment once, then compare that same trial to each fixed layer.
-            internal Func<int, long, long> CaptureMoving()
+            internal Func<int, long, long> CaptureMoving() => CaptureSample().AgainstLayer;
+
+            internal Sample CaptureSample(CountFrame pairSpace = null)
             {
                 if (!origin.Equals(moving.localToWorldMatrix.MultiplyPoint3x4(Vector3.zero)))
                     throw new InvalidOperationException("衣片的取样位置已改变，请重新取样。");
-                var faces = AtOrigin(moving, origin);
-                return (layer, limit) => layers[layer].Count(faces, limit);
+                return new Sample(this, pairSpace?.origin ?? origin);
+            }
+
+            internal sealed class Sample
+            {
+                readonly CountFrame frame;
+                readonly Face[] faces;
+                readonly Vector3 pairOrigin;
+                readonly Surface pairGeometry;
+                Face[] pairFaces;
+                PreparedLayer index;
+
+                internal Sample(CountFrame frame, Vector3 pairOrigin)
+                {
+                    this.frame = frame;
+                    this.pairOrigin = pairOrigin;
+                    if (frame.origin.Equals(pairOrigin))
+                    {
+                        faces = AtOrigin(frame.moving, frame.origin);
+                        return;
+                    }
+                    // Keep the original local vertices from the same bake for the other origin.
+                    pairGeometry = Capture(frame.moving, -1);
+                    var local = pairGeometry.Points;
+                    pairGeometry.Points = (Vector3[])local.Clone();
+                    faces = AtOrigin(pairGeometry, frame.origin);
+                    pairGeometry.Points = local;
+                }
+
+                internal long AgainstLayer(int layer, long limit) => frame.layers[layer].Count(faces, limit);
+
+                // The leading cloth stays at this trial geometry while the neighbor is adjusted.
+                // Keep the original scan's origin and triangle order in the crossing predicate.
+                internal long AgainstMoving(Sample other, long limit)
+                {
+                    Validate(frame.moving, -1, other.frame.moving, -1);
+                    if (!frame.origin.Equals(other.pairOrigin))
+                        throw new InvalidOperationException("两件衣片的交面取样坐标不一致，请重新取样。");
+                    var opposing = other.pairGeometry == null ? other.faces :
+                        (other.pairFaces ??= AtOrigin(other.pairGeometry, other.pairOrigin));
+                    index ??= new PreparedLayer(faces);
+                    return index.Count(opposing, limit, reverse: true);
+                }
             }
         }
 
@@ -207,8 +249,10 @@ namespace AvatarWorkbench.Authoring
         }
 
         static Face[] AtOrigin(Renderer renderer, Vector3 origin, bool[][] edited = null)
+            => AtOrigin(Capture(renderer, -1), origin, edited);
+
+        static Face[] AtOrigin(Surface captured, Vector3 origin, bool[][] edited = null)
         {
-            var captured = Capture(renderer, -1);
             TransformPoints(captured, origin, CancellationToken.None);
             var faces = Faces(captured, CancellationToken.None, out _, edited);
             if (faces.Length == 0 && edited == null)
@@ -252,13 +296,13 @@ namespace AvatarWorkbench.Authoring
 
             // With a limit, this is the exact count up to that limit. A rejected trial only
             // needs enough crossings to prove it exceeded an allowed pose or layer budget.
-            internal long Count(Face[] moving, long limit)
+            internal long Count(Face[] moving, long limit, bool reverse = false)
             {
                 if (limit <= 0) return 0;
                 long hits = 0;
                 foreach (var face in moving)
                 {
-                    hits += Visit(tree, face, faces, order, null, CancellationToken.None, limit - hits);
+                    hits += Visit(tree, face, faces, order, null, CancellationToken.None, limit - hits, reverse: reverse);
                     if (hits >= limit) break;
                 }
                 return hits;

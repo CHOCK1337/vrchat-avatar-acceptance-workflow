@@ -111,39 +111,56 @@ namespace AvatarWorkbench.Authoring
 
         internal sealed class Frame
         {
-            readonly Renderer first, second;
             readonly AuthorSurfaceIntersection.CountFrame one, two;
             internal readonly long[] First, Second;
             internal readonly long Pair;
 
             internal Frame(Renderer first, Renderer second, Renderer[] fixedSurfaces)
             {
-                this.first = first;
-                this.second = second;
                 one = new AuthorSurfaceIntersection.CountFrame(first, fixedSurfaces);
                 two = new AuthorSurfaceIntersection.CountFrame(second, fixedSurfaces);
-                First = AuthorFitLocalPatch.Read(one.CaptureMoving(), fixedSurfaces.Length);
-                Second = AuthorFitLocalPatch.Read(two.CaptureMoving(), fixedSurfaces.Length);
-                Pair = AuthorSurfaceIntersection.Check(first, -1, second, -1).CrossingPairs;
+                var leading = one.CaptureSample();
+                var neighbor = two.CaptureSample(one);
+                First = AuthorFitLocalPatch.Read(leading.AgainstLayer, fixedSurfaces.Length);
+                Second = AuthorFitLocalPatch.Read(neighbor.AgainstLayer, fixedSurfaces.Length);
+                Pair = leading.AgainstMoving(neighbor, long.MaxValue);
             }
 
-            internal long FirstBody(long limit) => one.CaptureMoving()(0, limit);
+            internal sealed class Leading
+            {
+                internal readonly AuthorSurfaceIntersection.CountFrame.Sample Surface;
+                internal readonly long Body;
+                internal readonly bool Preserved;
+
+                internal Leading(AuthorSurfaceIntersection.CountFrame.Sample surface, long[] baseline, bool improveBody)
+                {
+                    Surface = surface;
+                    Preserved = Read(surface, baseline, out Body, improveBody);
+                }
+            }
+
+            internal Leading CaptureFirst(bool improveBody = false) => new Leading(one.CaptureSample(), First, improveBody);
 
             internal bool Review(out long firstBody, out long secondBody, out long pair)
+                => Review(CaptureFirst(), out firstBody, out secondBody, out pair);
+
+            internal bool Review(Leading leading, out long firstBody, out long secondBody, out long pair)
             {
-                firstBody = secondBody = pair = 0;
-                if (!Read(one, First, out firstBody) || !Read(two, Second, out secondBody)) return false;
-                pair = AuthorSurfaceIntersection.Check(first, -1, second, -1).CrossingPairs;
+                firstBody = leading.Body;
+                secondBody = pair = 0;
+                if (!leading.Preserved) return false;
+                var neighbor = two.CaptureSample(one);
+                if (!Read(neighbor, Second, out secondBody)) return false;
+                pair = leading.Surface.AgainstMoving(neighbor, Pair + 1);
                 return pair <= Pair;
             }
 
-            static bool Read(AuthorSurfaceIntersection.CountFrame frame, long[] baseline, out long skin)
+            static bool Read(AuthorSurfaceIntersection.CountFrame.Sample sample, long[] baseline, out long skin, bool improveBody = false)
             {
-                var measure = frame.CaptureMoving();
-                skin = measure(0, baseline[0] + 1);
-                if (skin > baseline[0]) return false;
+                skin = sample.AgainstLayer(0, improveBody ? baseline[0] : baseline[0] + 1);
+                if (improveBody ? skin >= baseline[0] : skin > baseline[0]) return false;
                 for (int i = 1; i < baseline.Length; i++)
-                    if (measure(i, baseline[i] + 1) > baseline[i]) return false;
+                    if (sample.AgainstLayer(i, baseline[i] + 1) > baseline[i]) return false;
                 return true;
             }
         }
@@ -174,7 +191,11 @@ namespace AvatarWorkbench.Authoring
             }
             var rawPoses = AuthorFitClearance.AuthoredPoses(authored);
             var rawFrames = new List<Frame>();
-            rawPoses(() => rawFrames.Add(new Frame(first.Raw, second.Raw, rawOpponents)));
+            rawPoses(() =>
+            {
+                checkpoint?.Invoke();
+                rawFrames.Add(new Frame(first.Raw, second.Raw, rawOpponents));
+            });
 
             AuthorFitGripReview.GripReview InspectGrips(Part part) => part.ChecksGrip
                 ? AuthorFitGripReview.CheckCurrent(rig, part.Built, body,
@@ -218,10 +239,13 @@ namespace AvatarWorkbench.Authoring
                                 var a = Offset(first.Basis, ad, strength);
                                 first.SetBuilt(a);
                                 pose(anchor);
-                                if (frames[anchor].FirstBody(frames[anchor].First[0]) >= frames[anchor].First[0] ||
-                                    !first.CheckBuilt(a)) continue;
+                                var lead = frames[anchor].CaptureFirst(improveBody: true);
+                                if (!lead.Preserved || !first.CheckBuilt(a)) continue;
+                                var leading = new Frame.Leading[frames.Length];
+                                leading[anchor] = lead;
                                 foreach (float share in new[] { 1f, .65f, 1.35f })
                                 {
+                                    checkpoint?.Invoke();
                                     var b = Offset(second.Basis, bd, strength * share);
                                     if (!second.CheckBuilt(b)) continue;
                                     var step = new Result
@@ -233,8 +257,10 @@ namespace AvatarWorkbench.Authoring
                                     bool valid = true;
                                     foreach (int i in order)
                                     {
+                                        checkpoint?.Invoke();
                                         pose(i);
-                                        if (frames[i].Review(out step.FirstCounts[i], out step.SecondCounts[i], out step.PairCounts[i])) continue;
+                                        var trial = leading[i] ??= frames[i].CaptureFirst();
+                                        if (frames[i].Review(trial, out step.FirstCounts[i], out step.SecondCounts[i], out step.PairCounts[i])) continue;
                                         valid = false;
                                         break;
                                     }

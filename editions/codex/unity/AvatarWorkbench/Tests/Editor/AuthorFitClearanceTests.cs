@@ -99,8 +99,9 @@ namespace AvatarWorkbench.Authoring.Tests
             }
         }
 
-        [Test]
-        public void PairedClearanceRejectsContactTransferredToEitherClothingLayer()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void PairedClearanceRejectsContactTransferredToEitherClothingLayer(bool differentOrigins)
         {
             var root = new GameObject("Review");
             var meshes = new List<Mesh>();
@@ -120,6 +121,13 @@ namespace AvatarWorkbench.Authoring.Tests
                 var outer = Layer("Outer", At(.35f, .13f, -.2f), At(.35f, .63f, -.2f), At(.35f, .48f, .85f));
                 var body = Layer("Body", At(.4f, -.25f, -.2f), At(.4f, .25f, -.2f), At(.4f, .1f, .85f));
                 var fastener = Layer("Fastener", At(0, 1.04f, 0), At(1, 1.04f, 0), At(0, 1.04f, 1));
+                if (differentOrigins)
+                {
+                    var offset = new Vector3(.125f, -.0625f, .25f);
+                    root.transform.position = new Vector3(118.5f, 5f, -220f);
+                    outer.transform.localPosition = offset;
+                    meshes[1].vertices = meshes[1].vertices.Select(p => p - offset).ToArray();
+                }
                 var a = meshes[0].vertices;
                 var b = meshes[1].vertices;
                 var frame = new AuthorFitPairPatch.Frame(inner, outer, new Renderer[] { body, fastener });
@@ -127,13 +135,15 @@ namespace AvatarWorkbench.Authoring.Tests
                 Assert.That(frame.Pair, Is.Zero);
 
                 meshes[0].vertices = a.Select(p => p + Vector3.up * .38f).ToArray();
-                Assert.That(frame.Review(out _, out _, out _), Is.False, "Moving only the inner layer creates a new crossing.");
+                var leading = frame.CaptureFirst(improveBody: true);
+                Assert.That(frame.Review(leading, out _, out _, out long rejectedPair), Is.False, "Moving only the inner layer creates a new crossing.");
+                Assert.That(rejectedPair, Is.EqualTo(1));
                 meshes[1].vertices = b.Select(p => p + Vector3.up * .38f).ToArray();
-                Assert.That(frame.Review(out long innerBody, out long outerBody, out long pair), Is.True);
+                Assert.That(frame.Review(leading, out long innerBody, out long outerBody, out long pair), Is.True);
                 Assert.That(new[] { innerBody, outerBody, pair }, Is.EqualTo(new long[] { 0, 0, 0 }));
 
                 meshes[1].vertices = b.Select(p => p + Vector3.up * .7f).ToArray();
-                Assert.That(frame.Review(out _, out _, out _), Is.False, "The follower may not push into the fastener.");
+                Assert.That(frame.Review(leading, out _, out _, out _), Is.False, "The follower may not push into the fastener.");
             }
             finally
             {
