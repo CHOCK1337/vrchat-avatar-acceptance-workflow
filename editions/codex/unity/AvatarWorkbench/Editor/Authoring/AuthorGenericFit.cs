@@ -92,6 +92,7 @@ namespace AvatarWorkbench.Authoring
                         garmentRoles[node] = role;
                     }
                 }
+                ResolveAccessoryFaceRoles();
                 segments = MakeSegments(Source, Target);
                 if (sourceBody)
                 {
@@ -154,6 +155,48 @@ namespace AvatarWorkbench.Authoring
                     current = current.parent;
                 }
                 throw new ReviewException($"骨骼 {bone.name} 的链条没有唯一的人形锚点，请检查源衣装与源本体。");
+            }
+
+            void ResolveAccessoryFaceRoles()
+            {
+                var face = garmentRoles.Where(entry => IsFaceRole(entry.Value)).ToArray();
+                if (!face.Any(x => x.Value == HumanBodyBones.LeftEye) || !face.Any(x => x.Value == HumanBodyBones.RightEye)) return;
+                var driven = LocalPhysBoneNodes(Garment);
+                foreach (var head in garmentRoles.Where(entry => entry.Value == HumanBodyBones.Head).Select(entry => entry.Key).ToArray())
+                {
+                    if (Source.TryFindBoneName(head.name, out _) || !IsChestAttachmentBelowNeck(head)) continue;
+                    var aliases = face.Where(entry => entry.Key.IsChildOf(head) && driven.Contains(entry.Key) &&
+                        !Source.TryFindBoneName(entry.Key.name, out _)).ToArray();
+                    if (!aliases.Any(x => x.Value == HumanBodyBones.LeftEye) || !aliases.Any(x => x.Value == HumanBodyBones.RightEye)) continue;
+                    // Both purported eyes are driven by the outfit. Their head proxy occupies
+                    // the chest branch below the real source neck. Keep this authored chain local.
+                    garmentRoles.Remove(head);
+                    foreach (var alias in aliases) garmentRoles.Remove(alias.Key);
+                    Warnings.Add($"衣装附加链 {head.name} 位于源颈部下方，面部角色对应衣装动骨。保留原链和权重，按实际胸部锚点跟随。");
+                }
+            }
+
+            static bool IsFaceRole(HumanBodyBones role) =>
+                role == HumanBodyBones.LeftEye || role == HumanBodyBones.RightEye || role == HumanBodyBones.Jaw;
+
+            bool IsChestAttachmentBelowNeck(Transform node)
+            {
+                if (!Source.Human.ContainsKey(HumanBodyBones.Neck)) return false;
+                var neck = Source.Point(HumanBodyBones.Neck);
+                var above = Source.Point(HumanBodyBones.Head) - neck;
+                if (above.sqrMagnitude <= 1e-8f) return false;
+                for (var parent = node.parent; parent && parent != Garment; parent = parent.parent)
+                {
+                    if (!Source.TryFindBoneName(parent.name, out var match)) continue;
+                    if (!match) return false;
+                    var role = Source.Nearest(match);
+                    if ((role != HumanBodyBones.Chest && role != HumanBodyBones.UpperChest) ||
+                        match != Source.Human[role] || !Target.Human.ContainsKey(role)) return false;
+                    var estimate = Source.Point(role) + Target.Transform.InverseTransformVector(node.position - parent.position);
+                    // Require a clear separation from the neck rather than a small rest-pose discrepancy.
+                    return Vector3.Dot(estimate - neck, above) < -.1f * above.sqrMagnitude;
+                }
+                return false;
             }
 
             private Transform SourceBone(Transform node)
@@ -333,6 +376,13 @@ namespace AvatarWorkbench.Authoring
 
             internal bool CanKeepIndependent(HumanBodyBones role) => weightedHuman.Contains(role) && !weightedExtras.Contains(role);
             internal bool HasDirectWeight(HumanBodyBones role) => weightedHuman.Contains(role);
+
+            internal bool TryFindBoneName(string name, out Transform unique)
+            {
+                bool known = named.TryGetValue(name, out var candidates);
+                unique = known && candidates.Count == 1 ? candidates[0] : null;
+                return known;
+            }
 
             internal Transform Match(Transform input, Transform stop, Rig inputRig)
             {

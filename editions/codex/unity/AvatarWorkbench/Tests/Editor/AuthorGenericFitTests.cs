@@ -363,6 +363,78 @@ namespace AvatarWorkbench.Authoring.Tests
             Assert.That(skin.bones[0],Is.EqualTo(dst.GetBoneTransform(HumanBodyBones.RightUpperArm)));
         }
 
+        [TestCase(true, true)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public void FaceRolesOnAChestDecorationFollowTheChestOnlyWhenTheOutfitOwnsThem(bool belowNeck, bool ownedByDynamics)
+        {
+            var source = AvatarRig("source", .25f, .25f);
+            var target = AvatarRig("target", .3f, .3f);
+            var garment = AvatarRig("garment", .25f, .25f);
+            var head = garment.GetBoneTransform(HumanBodyBones.Head);
+            var chest = garment.GetBoneTransform(HumanBodyBones.Chest);
+            var originalChest = chest.name;
+            chest.name = source.GetBoneTransform(HumanBodyBones.Chest).name;
+            if (belowNeck)
+            {
+                head.SetParent(chest, false);
+                head.localPosition = Vector3.up * .12f;
+            }
+            var left = Child(head, "veiled-left-decoration", new Vector3(-.025f, .035f, .02f));
+            var right = Child(head, "veiled-right-decoration", new Vector3(.025f, .035f, .02f));
+            var jaw = Child(left, "end-decoration", new Vector3(-.02f, -.02f, .025f));
+            var description = garment.avatar.humanDescription;
+            var human = description.human.Where(b => !belowNeck || b.humanName != HumanTrait.BoneName[(int)HumanBodyBones.Neck]).ToList();
+            for (int i = 0; i < human.Count; i++)
+            {
+                if (human[i].boneName != originalChest) continue;
+                var entry = human[i];
+                entry.boneName = chest.name;
+                human[i] = entry;
+            }
+            HumanBone Map(HumanBodyBones role, Transform bone) =>
+                new HumanBone { humanName = HumanTrait.BoneName[(int)role], boneName = bone.name,
+                    limit = new HumanLimit { useDefaultValues = true } };
+            human.Add(Map(HumanBodyBones.LeftEye, left));
+            human.Add(Map(HumanBodyBones.RightEye, right));
+            human.Add(Map(HumanBodyBones.Jaw, jaw));
+            description.human = human.ToArray();
+            description.skeleton = garment.GetComponentsInChildren<Transform>().Select(t =>
+                new SkeletonBone { name = t.name, position = t.localPosition, rotation = t.localRotation, scale = t.localScale }).ToArray();
+            var rig = Own(AvatarBuilder.BuildHumanAvatar(garment.gameObject, description));
+            Assert.That(rig.isValid && rig.isHuman, Is.True);
+            garment.avatar = rig;
+            Assert.That(garment.GetBoneTransform(HumanBodyBones.Jaw), Is.SameAs(jaw));
+            garment.transform.SetParent(target.transform, false);
+            if (ownedByDynamics)
+            {
+                var type = AuthorBridge.Find("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone");
+                if (type == null) Assert.Ignore("This case needs the optional VRChat SDK.");
+                left.gameObject.AddComponent(type);
+                right.gameObject.AddComponent(type);
+            }
+
+            var garmentSkin = Skin(garment.transform, new[] { head, left, right, jaw },
+                new[] { Vector3.zero, Vector3.up, Vector3.forward }, new[] { One(1), One(2), One(3) });
+            var plan = AuthorGenericFit.Prepare(source, target, garment.transform);
+            if (!belowNeck || !ownedByDynamics)
+            {
+                var error = Assert.Throws<AuthorGenericFit.ReviewException>(() => plan.Resolve(jaw));
+                Assert.That(error.Message, Does.Contain("Jaw"));
+                Assert.That(chest.GetComponent<ParentConstraint>(), Is.Null);
+                return;
+            }
+            var part = plan.Fit(garmentSkin);
+            Own(part.Mesh);
+            plan.BindExtras();
+            part.Bind(garmentSkin);
+            Assert.That(garmentSkin.bones, Is.EqualTo(new[] { head, left, right, jaw }));
+            Assert.That(part.RootBone, Is.SameAs(head));
+            Assert.That(chest.GetComponent<ParentConstraint>().GetSource(0).sourceTransform,
+                Is.SameAs(target.GetBoneTransform(HumanBodyBones.Chest)));
+            Assert.That(head.GetComponent<ParentConstraint>(), Is.Null);
+        }
+
         [TestCase(false,true)]
         [TestCase(true,true)]
         [TestCase(false,false)]

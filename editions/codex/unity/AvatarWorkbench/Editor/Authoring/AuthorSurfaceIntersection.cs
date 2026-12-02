@@ -306,7 +306,7 @@ namespace AvatarWorkbench.Authoring
                 : Capture(second, secondSlot);
 
             SelectBoneVertices(skin, firstChain, split, accessoryRoot, out a.VertexMask, out b.VertexMask, out b.AccessoryVertices);
-            return Task.Run(() => Scan(a, b, token), token);
+            return Task.Run(() => Scan(a, b, token, captureFirstFaces: !sameMesh), token);
         }
 
         static void SelectBoneVertices(SkinnedMeshRenderer skin, Transform firstChain, bool split, Transform accessoryRoot,

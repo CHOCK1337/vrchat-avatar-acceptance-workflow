@@ -92,6 +92,35 @@ namespace AvatarWorkbench.Authoring.Tests
             CollectionAssert.AreEquivalent(new[] { skin.bones[0] }, right);
         }
 
+        [Test] public void ScopedChainAgainstAnotherRendererMarksOnlyItsCrossingFaces()
+        {
+            var opponent = new GameObject("Opposing surface");
+            opponent.transform.SetParent(root.transform, false);
+            var points = mesh.vertices;
+            var otherMesh = new Mesh
+            {
+                vertices = new[] { points[3], points[4], points[5], points[6] + Vector3.forward * .3f,
+                    points[7] + Vector3.forward * .3f, points[8] + Vector3.forward * .3f },
+                triangles = new[] { 0, 1, 2, 3, 4, 5 }
+            };
+            try
+            {
+                opponent.AddComponent<MeshFilter>().sharedMesh = otherMesh;
+                var renderer = opponent.AddComponent<MeshRenderer>();
+                var frame = AuthorSurfaceIntersection.CheckMotionAsync(skin, -1, renderer, -1, chain, CancellationToken.None)
+                    .GetAwaiter().GetResult();
+                Assert.That(frame.CrossingPairs, Is.EqualTo(1));
+                CollectionAssert.AreEqual(new[] { (0, 2) }, frame.FirstContacts);
+                var faces = AuthorSurfaceIntersection.ContactArea(new[] { frame, frame });
+                CollectionAssert.AreEqual(new[] { (0, 2) }, faces);
+            }
+            finally
+            {
+                Object.DestroyImmediate(opponent);
+                Object.DestroyImmediate(otherMesh);
+            }
+        }
+
         [Test] public void ZeroCrossingsStillFrameTheSelectedGeometry()
         {
             // Select only the detached triangle at x=6 and compare it with an unrelated material slot at x=0.
