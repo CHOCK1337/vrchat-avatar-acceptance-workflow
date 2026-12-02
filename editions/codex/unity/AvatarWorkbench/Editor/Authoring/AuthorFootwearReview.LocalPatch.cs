@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
@@ -162,7 +163,14 @@ namespace AvatarWorkbench.Authoring
             readonly AuthorSurfaceMotion[] replays;
             readonly List<FailedMotionFrame> failedFrames = new List<FailedMotionFrame>();
             int motionBuilt, motionSample, failuresAtStart;
-            string motionIssue;
+            string motionIssue, fxStatus;
+            IEnumerator fxReview;
+            int checkedFxStates, checkedFxMotion;
+
+            sealed class FxShape
+            {
+                internal float[] Input, Weights;
+            }
 
             sealed class FailedMotionFrame
             {
@@ -184,13 +192,15 @@ namespace AvatarWorkbench.Authoring
             string Coverage => fittingForefoot
                 ? $" 框选露肤像素（{search.ShapeStateCount} 种形态合计）{search.AppearanceBefore} → {search.AppearanceAfter}。保护了 {search.ProtectedShoeVertices} 个动骨或约束关联顶点。"
                 : search.VisibleBefore > 0 ? $" 框选露肤像素 {search.VisibleBefore} → {search.VisibleAfter}。" : "";
+            string FxCoverage => checkedFxStates == 0 ? "" :
+                $" 构建后 {checkedFxStates} 组实际形态各核对四姿势，另作 {checkedFxMotion} 次形态与动作逐帧对照。";
             internal string Status => ended ?? (Ready
-                ? $"身体交面 {string.Join(" / ", Before)} → {string.Join(" / ", After)}。{Coverage} 可另存后检查原材质覆盖。{(ComparedFrames > 0 ? $" 已复核 {ComparedFrames} 帧动骨。" : "")}"
-                : !search.Finished
+                ? $"身体交面 {string.Join(" / ", Before)} → {string.Join(" / ", After)}。{Coverage}{FxCoverage} 可另存后检查原材质覆盖。{(ComparedFrames > 0 ? $" 已复核 {ComparedFrames} 帧动骨。" : "")}"
+                : fxStatus ?? (!search.Finished
                     ? (search.Retrying
                         ? $"按 {failedFrames.Count} 个失败帧筛选其他修形 · {search.Attempt} / {search.Total}"
                         : $"正在试算{(fittingForefoot ? "闭合鞋头" : "局部修形")} {search.Attempt} / {search.Total}")
-                    : $"{(motionIssue == null ? "正在复测同一组动骨姿势" : "正在收集其他动作失败帧")} · {motionSample} / {MotionChecks} 次");
+                    : $"{(motionIssue == null ? "正在复测同一组动骨姿势" : "正在收集其他动作失败帧")} · {motionSample} / {MotionChecks} 次"));
 
             internal LocalPatchTrial(GameObject candidate, Hash128 expected, AuthorGarmentFitBuild.FitReport report,
                 AuthorGarmentFitBuild.PartReport part, int anchor, PatchView view)
@@ -407,11 +417,26 @@ namespace AvatarWorkbench.Authoring
 
             AuthorSurfaceMotion ShowSample(int motion, int frame)
             {
-                pose(motionPoses[motion]);
                 var replay = replays[motion];
-                if (!replay.Show(frame))
-                    throw new InvalidOperationException("无法重放原动作，试修结果保留为未验证。");
-                return replay;
+                replay.HoldReplayParents(true);
+                try
+                {
+                    pose(motionPoses[motion]);
+                    if (!replay.Show(frame))
+                        throw new InvalidOperationException("无法重放原动作，试修结果保留为未验证。");
+                    return replay;
+                }
+                catch
+                {
+                    replay.HoldReplayParents(false);
+                    throw;
+                }
+            }
+
+            static void ReleaseSample(AuthorSurfaceMotion replay)
+            {
+                try { replay.RestoreReplay(); }
+                finally { replay.HoldReplayParents(false); }
             }
 
             bool ProtectsFailedFrames(bool[][] edited)
@@ -428,7 +453,7 @@ namespace AvatarWorkbench.Authoring
                         if (failed.Self != null) stable = failed.Self.Preserves(cloth, edited);
                         else WithMesh(original, () => stable = PreservesLayers(candidate, edited));
                     }
-                    finally { search.SetShapeState(0); replay.RestoreReplay(); }
+                    finally { search.SetShapeState(0); ReleaseSample(replay); }
                     if (stable) continue;
                     if (i != 0)
                     {
@@ -490,13 +515,22 @@ namespace AvatarWorkbench.Authoring
                     }
                     var building = replays[motionBuilt];
                     building.Tick();
-                    if (building.Complete) motionBuilt++;
+                    if (building.Complete)
+                    {
+                        building.HoldReplayParents(false);
+                        motionBuilt++;
+                    }
                     return;
                 }
 
                 if (motionSample == MotionChecks)
                 {
-                    if (motionIssue == null) { Ready = true; return; }
+                    if (motionIssue == null)
+                    {
+                        if (fxReview == null) fxReview = ReviewFxShapes().GetEnumerator();
+                        if (!fxReview.MoveNext() && ended == null) Ready = true;
+                        return;
+                    }
                     if (failedFrames.Count == failuresAtStart)
                     {
                         ended = motionIssue + "可以另存待调整候选或取消。";
@@ -536,8 +570,143 @@ namespace AvatarWorkbench.Authoring
                         }
                     }
                 }
-                finally { search.SetShapeState(0); replay.RestoreReplay(); }
+                finally { search.SetShapeState(0); ReleaseSample(replay); }
                 motionSample++;
+            }
+
+            // Check the authored graph on the same built copy. The local solver can keep its
+            // compact reference poses instead of storing a count frame for every FX combination.
+            IEnumerable ReviewFxShapes()
+            {
+                if (fittingForefoot) yield break;
+                var axes = DrivenNeighborTrial.FindAxes(worker, cloth);
+                if (axes.Length == 0) yield break;
+                if (axes.Length > 2)
+                {
+                    LeaveFxForReview("衣片由两条以上的一维形态驱动控制。请在构建预览中按实际档位继续核对。");
+                    yield break;
+                }
+                var neutral = axes.Select(a => a.Default).ToArray();
+                var inputs = axes.Length == 1 ? axes[0].Stops.Select(x => new[] { x }) :
+                    axes[0].Stops.SelectMany(x => axes[1].Stops.Select(y => new[] { x, y }));
+                var observed = new List<FxShape>();
+                var edited = search.WinningFaces;
+                pose(0);
+                var joints = worker.copy.GetComponentsInChildren<Transform>(true).Select(t =>
+                    (Node: t, Position: t.localPosition, Rotation: t.localRotation, Scale: t.localScale)).ToArray();
+                var others = worker.parts.Where(r => r != cloth).Select(r =>
+                    (Part: r, Visible: Shown(r), Weights: r is SkinnedMeshRenderer sk && sk.sharedMesh
+                        ? AuthorFitLimbClearance.ShapeWeights(sk) : null)).ToArray();
+                string Describe(float[] input) => string.Join(" / ", axes.Select((axis, i) => $"{axis.Name} {input[i]:g3}"));
+
+                bool PreservesCurrent()
+                {
+                    var self = new AuthorSurfaceIntersection.EditedContactFrame(cloth, edited);
+                    var adjacent = new AuthorSurfaceIntersection.EditedLayerFrame(cloth, edited);
+                    bool safe = false;
+                    WithMesh(patched, () => safe = adjacent.Preserves(layers) && self.Preserves(cloth, edited));
+                    return safe;
+                }
+
+                void SetInput(float[] input)
+                {
+                    pose(0);
+                    for (int i = 0; i < axes.Length; i++) worker.WriteParameter(axes[i].Name, input[i]);
+                    for (int i = 0; i < 45; i++) worker.graph.Evaluate(1f / 30f);
+                }
+
+                try
+                {
+                    foreach (var input in new[] { neutral }.Concat(inputs))
+                    {
+                        fxStatus = $"检查构建后的实际形态 · {Describe(input)}。";
+                        SetInput(input);
+                        if (!Shown(cloth) || joints.Any(j =>
+                            !AuthorSurfaceMotion.SamePosition(j.Node.localPosition, j.Position) ||
+                            !AuthorSurfaceMotion.SamePoseRotation(j.Node.localRotation, j.Rotation) ||
+                            !AuthorSurfaceMotion.SameScale(j.Node.localScale, j.Scale)) ||
+                            others.Any(o => Shown(o.Part) != o.Visible || (o.Weights != null &&
+                                !DrivenNeighborTrial.SameWeights(o.Weights, AuthorFitLimbClearance.ShapeWeights((SkinnedMeshRenderer)o.Part)))))
+                        {
+                            LeaveFxForReview($"{Describe(input)} 同时改变骨骼、其他形态或可见性。请在构建预览中核对。");
+                            yield break;
+                        }
+                        var state = AuthorFitLimbClearance.ShapeWeights(cloth);
+                        if (!observed.Any(s => DrivenNeighborTrial.SameWeights(s.Weights, state)))
+                        {
+                            for (int p = 0; p < AuthorFitBuiltReview.PoseNames.Length; p++)
+                            {
+                                pose(p);
+                                if (PreservesCurrent()) continue;
+                                LeaveFxForReview($"{Describe(input)} · {AuthorFitBuiltReview.PoseNames[p]}。修形增加了衣片穿插。");
+                                yield break;
+                            }
+                            observed.Add(new FxShape { Input = input, Weights = state });
+                            checkedFxStates++;
+                        }
+                        yield return null;
+                    }
+                    SetInput(neutral);
+                    if (!DrivenNeighborTrial.SameWeights(weights, AuthorFitLimbClearance.ShapeWeights(cloth)))
+                    {
+                        LeaveFxForReview("FX 参数回到默认后未恢复原衣型。请先核对形态回位。");
+                        yield break;
+                    }
+
+                    if (motionPoses.Length == 0 || observed.Count < 2) yield break;
+                    float Distance(FxShape sample) => sample.Input.Select((value, i) => Mathf.Abs(value - neutral[i])).Sum();
+                    var extreme = observed.OrderByDescending(Distance).First();
+                    var witnesses = new List<FxShape> { extreme };
+                    for (int axis = 0; axis < axes.Length; axis++)
+                    {
+                        int index = axis;
+                        var mixed = observed.Skip(1).Where(s => s.Input[index] != extreme.Input[index] && !witnesses.Contains(s))
+                            .OrderByDescending(Distance).FirstOrDefault();
+                        if (mixed != null) witnesses.Add(mixed);
+                    }
+                    foreach (var sample in witnesses.Where(s => s != observed[0]))
+                    for (int m = 0; m < motionPoses.Length; m++)
+                    {
+                        var playback = replays[m];
+                        for (int frame = 0; frame < playback.Frames.Count; frame++)
+                        {
+                            var replay = ShowSample(m, frame);
+                            bool safe;
+                            try
+                            {
+                                AuthorFitLimbClearance.RestoreWeights(cloth, sample.Weights);
+                                safe = PreservesCurrent();
+                            }
+                            finally
+                            {
+                                AuthorFitLimbClearance.RestoreWeights(cloth, weights);
+                                ReleaseSample(replay);
+                            }
+                            if (!safe)
+                            {
+                                LeaveFxForReview($"{Describe(sample.Input)} · {AuthorFitBuiltReview.PoseNames[motionPoses[m]]} · 第 {frame + 1} 帧。修形增加了衣片穿插。");
+                                yield break;
+                            }
+                            fxStatus = $"按实际形态复核动骨 · {Describe(sample.Input)} · 已核对 {++checkedFxMotion} 帧。";
+                            yield return null;
+                        }
+                    }
+                }
+                finally
+                {
+                    SetInput(neutral);
+                    AuthorFitLimbClearance.RestoreWeights(cloth, weights);
+                    pose(anchor);
+                }
+            }
+
+            void LeaveFxForReview(string finding)
+            {
+                handoffVertices = search.Winner;
+                handoffCounts = After;
+                handoffBounds = bounds;
+                handoffIssue = finding;
+                ended = finding + "可另存待调整候选或取消。";
             }
 
             void RememberFailure(int motion, int frame, int state, bool inside)
@@ -568,8 +737,8 @@ namespace AvatarWorkbench.Authoring
                 var after = manual ? handoffCounts : After;
                 string finding = $"局部修形 · {partPath} · 固定姿势身体交面 {string.Join(" / ", Before)} → {string.Join(" / ", after)}。";
                 string note = manual
-                    ? "待手动调整。动作复核仍有穿插。" + handoffIssue + finding
-                    : finding + Coverage + (ComparedFrames > 0 ? $" 另测 {ComparedFrames} 帧{(fittingForefoot ? $"（{MotionChecks} 次对比）" : "")}，其他衣层及网格内部均未增加交面。" :
+                    ? "待手动调整。" + handoffIssue + finding
+                    : finding + Coverage + FxCoverage + (ComparedFrames > 0 ? $" 另测 {ComparedFrames} 帧{(fittingForefoot ? $"（{MotionChecks} 次对比）" : "")}，其他衣层及网格内部均未增加交面。" :
                         " 当前穿搭无启用的动骨。") + "请核对原材质覆盖。";
                 return Saved = AuthorFitVariant.SaveGeometry(source, report, manual ? "LocalPatchManual" : "LocalPatchTrial", (clone, folder, next) =>
                 {
@@ -600,6 +769,7 @@ namespace AvatarWorkbench.Authoring
 
             public void Dispose()
             {
+                (fxReview as IDisposable)?.Dispose();
                 foreach (var replay in replays) replay?.Dispose();
                 search.Dispose();
                 if (patched) DestroyImmediate(patched);

@@ -85,7 +85,7 @@ namespace AvatarWorkbench.Authoring
 
         sealed class DrivenNeighborTrial : IDisposable
         {
-            sealed class Axis
+            internal sealed class Axis
             {
                 internal string Name;
                 internal float Default;
@@ -202,7 +202,7 @@ namespace AvatarWorkbench.Authoring
                 }
             }
 
-            static Axis[] FindAxes(AuthorFootwearReview view, SkinnedMeshRenderer garment)
+            internal static Axis[] FindAxes(AuthorFootwearReview view, SkinnedMeshRenderer garment)
             {
                 var descriptor = view.copy.GetComponents<Component>().First(c => c && c.GetType().Name == "VRCAvatarDescriptor");
                 var layers = WorkbenchGesturePreview.Member(descriptor, "baseAnimationLayers") as IEnumerable;
@@ -222,7 +222,7 @@ namespace AvatarWorkbench.Authoring
                     }).ToArray();
             }
 
-            static bool SameWeights(float[] first, float[] second) => first.Length == second.Length &&
+            internal static bool SameWeights(float[] first, float[] second) => first.Length == second.Length &&
                 first.Select((weight, index) => Mathf.Abs(weight - second[index]) <= .001f).All(equal => equal);
 
             void CheckSource()
