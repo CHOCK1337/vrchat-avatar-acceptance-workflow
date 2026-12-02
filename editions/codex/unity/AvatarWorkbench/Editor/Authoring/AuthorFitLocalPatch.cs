@@ -18,6 +18,13 @@ namespace AvatarWorkbench.Authoring
         readonly AuthorSurfaceIntersection.CountFrame[] frames;
         readonly Action<int> pose;
         readonly int anchor;
+        readonly AuthorFitVisibleSkin visual;
+        readonly Func<long> readAppearance;
+        readonly Func<bool> checkAdditionalEvidence;
+        long bestAppearance;
+        internal readonly int VisibleBefore;
+        internal int VisibleAfter { get; private set; }
+        internal bool Finished => Attempt >= Total || (visual != null && VisibleAfter == 0);
         readonly List<(Vector3 Center, float Radius, Vector3 Direction, float Move)> options =
             new List<(Vector3, float, Vector3, float)>();
         internal readonly long[][] Before;
@@ -27,8 +34,14 @@ namespace AvatarWorkbench.Authoring
         internal int Total => options.Count;
 
         internal AuthorFitLocalPatch(Animator rig, SkinnedMeshRenderer renderer, Renderer[] layers,
-            int selectedPose, Action<int> setPose)
+            int selectedPose, Action<int> setPose, AuthorFitVisibleSkin visual = null, Func<long> readAppearance = null,
+            long initialAppearance = 0, Func<bool> checkAdditionalEvidence = null)
         {
+            this.visual = visual;
+            this.readAppearance = readAppearance;
+            this.checkAdditionalEvidence = checkAdditionalEvidence;
+            VisibleBefore = VisibleAfter = visual?.Initial ?? 0;
+            bestAppearance = initialAppearance;
             cloth = renderer;
             pose = setPose;
             anchor = selectedPose;
@@ -56,34 +69,55 @@ namespace AvatarWorkbench.Authoring
             }
 
             pose(anchor);
-            var hits = AuthorSurfaceIntersection.Check(cloth, -1, layers[0], -1);
-            if (hits.Samples.Count == 0)
-                throw new InvalidOperationException("当前姿势没有可试修的衣片交线。");
-
             var hips = rig.GetBoneTransform(HumanBodyBones.Hips).position;
             var head = rig.GetBoneTransform(HumanBodyBones.Head).position;
             float reach = Vector3.Distance(hips, head);
             if (!(reach > 0) || !float.IsFinite(reach)) throw new InvalidOperationException("本体比例无法用于局部修形。");
-            var group = Cluster(hits.Samples.Select(hit => hit.WorldPoint).ToArray(), reach * .18f);
-            var center = group.Aggregate(Vector3.zero, (a, b) => a + b) / group.Length;
-            var extent = new Bounds(center, Vector3.zero);
-            foreach (var p in group) extent.Encapsulate(p);
-            float width = Mathf.Clamp(Mathf.Max(extent.size.x, extent.size.y, extent.size.z), reach * .06f, reach * .27f);
-            Vector3 up = rig.transform.up;
-            var outward = Vector3.ProjectOnPlane(center - hips, up).normalized;
-            if (outward == Vector3.zero) outward = rig.transform.forward;
-            foreach (var pivot in new[] { center, center + up * width * .21f, center + outward * width * .17f })
-            foreach (float radius in new[] { .70f, 1.04f, 1.45f })
-            foreach (float turn in new[] { 0, -36, 36, -72, 72 })
-            foreach (float lift in new[] { 0f, .45f })
-            foreach (float distance in new[] { .14f, .255f, .42f, .64f })
+            if (visual != null) AddVisibleOptions(rig, hips, reach);
+            else
             {
-                var direction = (Quaternion.AngleAxis(turn, up) * outward + up * lift).normalized;
-                options.Add((pivot, radius * width, direction, distance * width));
+                var hits = AuthorSurfaceIntersection.Check(cloth, -1, layers[0], -1);
+                if (hits.Samples.Count == 0)
+                    throw new InvalidOperationException("当前姿势没有可试修的衣片交线。");
+                var group = Cluster(hits.Samples.Select(hit => hit.WorldPoint).ToArray(), reach * .18f);
+                var center = group.Aggregate(Vector3.zero, (a, b) => a + b) / group.Length;
+                var extent = new Bounds(center, Vector3.zero);
+                foreach (var p in group) extent.Encapsulate(p);
+                float width = Mathf.Clamp(Mathf.Max(extent.size.x, extent.size.y, extent.size.z), reach * .06f, reach * .27f);
+                Vector3 up = rig.transform.up;
+                var outward = Vector3.ProjectOnPlane(center - hips, up).normalized;
+                if (outward == Vector3.zero) outward = rig.transform.forward;
+                foreach (var pivot in new[] { center, center + up * width * .21f, center + outward * width * .17f })
+                foreach (float radius in new[] { .70f, 1.04f, 1.45f })
+                foreach (float turn in new[] { 0, -36, 36, -72, 72 })
+                foreach (float lift in new[] { 0f, .45f })
+                foreach (float distance in new[] { .14f, .255f, .42f, .64f })
+                {
+                    var direction = (Quaternion.AngleAxis(turn, up) * outward + up * lift).normalized;
+                    options.Add((pivot, radius * width, direction, distance * width));
+                }
             }
             world = PosedVertices(cloth);
             inverses = AuthorFitClearance.SkinInverses(cloth);
             probe = Object.Instantiate(original);
+        }
+
+        void AddVisibleOptions(Animator rig, Vector3 hips, float reach)
+        {
+            var center = visual.Area.center;
+            var size = visual.Area.size;
+            float width = Mathf.Clamp(Mathf.Max(size.x, size.y, size.z), reach * .032f, reach * .13f);
+            var view = visual.TowardCamera;
+            var up = rig.transform.up;
+            var outward = Vector3.ProjectOnPlane(center - hips, up).normalized;
+            var directions = new[] { view, outward, (outward + view).normalized,
+                Quaternion.AngleAxis(25, up) * view, Quaternion.AngleAxis(-25, up) * view,
+                (view + up * .3f).normalized, (view - up * .3f).normalized };
+            foreach (var at in new[] { center, center + view * width * .22f, center - view * width * .18f })
+            foreach (float radius in new[] { .69f, 1f, 1.4f, 1.9f, 2.55f })
+            foreach (var dir in directions.Where(d => d != Vector3.zero).Distinct())
+            foreach (float move in new[] { .09f, .17f, .26f, .42f, .60f })
+                options.Add((at, width * radius, dir, width * move));
         }
 
         // A small separated contact (e.g. a hem touching at the back) must not pull the patch across the garment.
@@ -118,7 +152,7 @@ namespace AvatarWorkbench.Authoring
             AuthorFitLimbClearance.RestoreWeights(cloth, weights);
             try
             {
-                while (batch-- > 0 && Attempt < Total)
+                while (batch-- > 0 && !Finished)
                 {
                     var option = options[Attempt++];
                     float radiusSquared = option.Radius * option.Radius;
@@ -142,6 +176,14 @@ namespace AvatarWorkbench.Authoring
         void Consider(Vector3[] trial)
         {
             var current = After ?? Before;
+            int remaining = 0;
+            if (visual != null)
+            {
+                pose(anchor);
+                var screened = visual.Check();
+                remaining = screened.Remaining;
+                if (remaining >= VisibleBefore || remaining > VisibleAfter || screened.NewlyExposed > 0) return;
+            }
             var measured = new Func<int, long, long>[frames.Length];
             long[] skin = new long[frames.Length];
             bool Body(int i)
@@ -152,9 +194,10 @@ namespace AvatarWorkbench.Authoring
                 return skin[i] <= Before[i][0];
             }
 
-            if (!Body(anchor) || skin[anchor] >= Before[anchor][0] || skin[anchor] > current[anchor][0]) return;
+            if (!Body(anchor)) return;
+            if (visual == null && (skin[anchor] >= Before[anchor][0] || skin[anchor] > current[anchor][0])) return;
             for (int i = 0; i < frames.Length; i++) if (i != anchor && !Body(i)) return;
-            if (skin.Sum() >= current.Sum(row => row[0])) return;
+            if (visual == null && skin.Sum() >= current.Sum(row => row[0])) return;
             if (!AuthorFitClearance.Safe(snapshot, probe, trial, faces)) return;
             var upgrade = new long[frames.Length][];
             for (int i = 0; i < frames.Length; i++)
@@ -166,6 +209,14 @@ namespace AvatarWorkbench.Authoring
                     counts[j] = measured[i](j, Before[i][j] + 1);
                     if (counts[j] > Before[i][j]) return;
                 }
+            }
+            if (visual != null)
+            {
+                pose(anchor);
+                long appearance = readAppearance();
+                if (appearance >= bestAppearance || (checkAdditionalEvidence != null && !checkAdditionalEvidence())) return;
+                VisibleAfter = remaining;
+                bestAppearance = appearance;
             }
             After = upgrade;
             Winner = (Vector3[])trial.Clone();

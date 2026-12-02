@@ -66,10 +66,19 @@ namespace AvatarWorkbench.Authoring
                     throw new InvalidOperationException("恢复显示后画面仍在变化，请重新检查该姿势。");
                 var mask = new Color32[original.Length];
                 var counts = TallyGarmentOverlap(original, noBody, neither, mask);
-                if (counts.garmentOverlap > 0) SetDifferenceOverlay(mask, region, 0);
-                return comparison = new FootwearComparison {
+                var compared = new FootwearComparison {
                     region = region, bodyChanged = counts.bodyChanged, garmentOverlap = counts.garmentOverlap
                 };
+                if (reportOpponent == reportBody)
+                {
+                    var optical = new AuthorFitVisibleSkin(preview, size, region, reportBody, reportGarment, mask,
+                        AuthorFitVisibleSkin.DepthLimit(copy.GetComponent<Animator>()));
+                    compared.nearSkin = optical.Initial;
+                    compared.originalRegion = original;
+                    if (compared.nearSkin > 0) SetDifferenceOverlay(optical.Overlay(), region, 0);
+                }
+                else if (counts.garmentOverlap > 0) SetDifferenceOverlay(mask, region, 0);
+                return comparison = compared;
             }
             catch (Exception ex)
             {
@@ -97,7 +106,18 @@ namespace AvatarWorkbench.Authoring
             if (comparison == null) return;
             EditorGUILayout.LabelField($"选区 {comparison.region.width} × {comparison.region.height} 像素 · 隐藏{layer}后出现衣片 {comparison.garmentOverlap} 像素",
                 EditorStyles.wordWrappedMiniLabel);
-            EditorGUILayout.LabelField("橙色标出隐藏" + layer + "后才看到的衣片。结合交线、侧面与原衣装外观判断。",
+            if (comparison.nearSkin >= 0)
+            {
+                EditorGUILayout.LabelField($"橙色标出皮肤挡在邻近布料前的 {comparison.nearSkin} 个像素。确认这处需要覆盖后再试修。",
+                    EditorStyles.wordWrappedMiniLabel);
+                if (mode == 0 && reportGrip == 0 && fitReport.builtMenuVerified && comparison.nearSkin > 0 &&
+                    localPatch == null && GUILayout.Button("试修框选露肤"))
+                {
+                    try { BeginVisibleSkinPatch(); }
+                    catch (Exception failure) { StopLocalPatch(failure.GetBaseException().Message); }
+                }
+            }
+            else EditorGUILayout.LabelField("橙色标出隐藏" + layer + "后才看到的衣片。结合交线、侧面与原衣装外观判断。",
                 EditorStyles.wordWrappedMiniLabel);
         }
     }

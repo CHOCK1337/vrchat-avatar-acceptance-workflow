@@ -1,0 +1,152 @@
+using System;
+using System.Linq;
+using UnityEngine;
+
+namespace AvatarWorkbench.Authoring
+{
+    internal sealed class AuthorFitVisibleSkin
+    {
+        const float DepthMargin = .0002f;
+        readonly AuthorFootwearCamera camera;
+        readonly Vector2Int frame;
+        readonly RectInt region;
+        readonly float[] bodyDepth;
+        readonly bool[] visible, covered;
+        readonly SkinnedMeshRenderer cloth;
+        readonly int[] triangles;
+        internal readonly Bounds Area;
+        internal readonly Vector3 TowardCamera;
+        internal readonly int Initial;
+
+        internal AuthorFitVisibleSkin(AuthorFootwearCamera camera, Vector2Int frame, RectInt region,
+            SkinnedMeshRenderer body, SkinnedMeshRenderer cloth, Color32[] renderedOverlap, float maxDepth)
+        {
+            this.camera = camera;
+            this.frame = frame;
+            this.region = region;
+            this.cloth = cloth;
+            triangles = Triangles(cloth);
+            bodyDepth = Depth(body, Triangles(body));
+            var fabricDepth = Depth(cloth, triangles);
+            visible = ConfirmNearSkin(bodyDepth, fabricDepth, renderedOverlap, maxDepth);
+            covered = bodyDepth.Select((b, i) => float.IsFinite(b) && fabricDepth[i] + DepthMargin < b).ToArray();
+
+            Bounds box = default;
+            Vector3 direction = Vector3.zero;
+            int count = 0;
+            for (int i = 0; i < visible.Length; i++)
+            {
+                if (!visible[i]) continue;
+                var pixel = new Vector3((region.x + i % region.width + .5f) / frame.x,
+                    (region.y + i / region.width + .5f) / frame.y, fabricDepth[i]);
+                var clothPoint = camera.Unproject(pixel);
+                if (count++ == 0) box = new Bounds(clothPoint, Vector3.zero);
+                else box.Encapsulate(clothPoint);
+                direction += camera.ViewOrigin - clothPoint;
+            }
+            Area = box;
+            TowardCamera = direction.normalized;
+            Initial = count;
+        }
+
+        internal static float DepthLimit(Animator rig)
+        {
+            var head = rig.GetBoneTransform(HumanBodyBones.Head);
+            var hips = rig.GetBoneTransform(HumanBodyBones.Hips);
+            return Vector3.Distance(head.position, hips.position) * .04f;
+        }
+
+        internal Color32[] Overlay()
+        {
+            var mask = new Color32[visible.Length];
+            for (int i = 0; i < mask.Length; i++)
+                if (visible[i]) mask[i] = new Color32(255, 76, 31, 210);
+            return mask;
+        }
+
+        internal (int Remaining, int NewlyExposed) Check()
+        {
+            var fabricDepth = Depth(cloth, triangles);
+            int remaining = 0, newExposure = 0;
+            for (int i = 0; i < fabricDepth.Length; i++)
+            {
+                // A triangle that moved away from a target pixel did not cover it.
+                if (visible[i] && !(fabricDepth[i] + DepthMargin < bodyDepth[i])) remaining++;
+                if (covered[i] && fabricDepth[i] > bodyDepth[i] + DepthMargin) newExposure++;
+            }
+            return (remaining, newExposure);
+        }
+
+        internal long MaterialDifference(Color32[] wearing, Color32[] withoutBody)
+        {
+            long sum = 0;
+            for (int i = 0; i < visible.Length; i++)
+            {
+                if (!visible[i]) continue;
+                sum += Math.Abs(wearing[i].r - withoutBody[i].r) + Math.Abs(wearing[i].g - withoutBody[i].g) +
+                    Math.Abs(wearing[i].b - withoutBody[i].b);
+            }
+            return sum;
+        }
+
+        float[] Depth(SkinnedMeshRenderer skin, int[] indices)
+        {
+            var pixels = AuthorFitLocalPatch.PosedVertices(skin).Select(camera.Project).ToArray();
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                pixels[i].x *= frame.x;
+                pixels[i].y *= frame.y;
+            }
+            return Rasterize(pixels, indices, region);
+        }
+
+        static int[] Triangles(SkinnedMeshRenderer skin) => Enumerable.Range(0, skin.sharedMesh.subMeshCount)
+            .SelectMany(slot => skin.sharedMesh.GetTriangles(slot)).ToArray();
+
+        internal static bool[] ConfirmNearSkin(float[] body, float[] fabric, Color32[] renderedOverlap, float limit)
+        {
+            var mask = new bool[renderedOverlap.Length];
+            for (int i = 0; i < mask.Length; i++)
+            {
+                float gap = fabric[i] - body[i];
+                mask[i] = renderedOverlap[i].a != 0 && gap > DepthMargin && gap <= limit;
+            }
+            return mask;
+        }
+
+        internal static float[] Rasterize(Vector3[] points, int[] triangles, RectInt region)
+        {
+            var result = Enumerable.Repeat(float.PositiveInfinity, region.width * region.height).ToArray();
+            for (int k = 0; k < triangles.Length; k += 3)
+            {
+                var a = points[triangles[k]];
+                var b = points[triangles[k + 1]];
+                var c = points[triangles[k + 2]];
+                if (!(a.z > 0 && b.z > 0 && c.z > 0) || !float.IsFinite(a.sqrMagnitude + b.sqrMagnitude + c.sqrMagnitude))
+                    continue;
+                int x0 = Mathf.Max(region.x, Mathf.FloorToInt(Mathf.Min(a.x, Mathf.Min(b.x, c.x))));
+                int y0 = Mathf.Max(region.y, Mathf.FloorToInt(Mathf.Min(a.y, Mathf.Min(b.y, c.y))));
+                int x1 = Mathf.Min(region.xMax, Mathf.CeilToInt(Mathf.Max(a.x, Mathf.Max(b.x, c.x))));
+                int y1 = Mathf.Min(region.yMax, Mathf.CeilToInt(Mathf.Max(a.y, Mathf.Max(b.y, c.y))));
+                if (x0 >= x1 || y0 >= y1) continue;
+                float denom = Edge(a, b, c.x, c.y);
+                if (Mathf.Abs(denom) <= 1e-8f) continue;
+                for (int y = y0; y < y1; y++)
+                for (int x = x0; x < x1; x++)
+                {
+                    float u = Edge(b, c, x + .5f, y + .5f) / denom;
+                    float v = Edge(c, a, x + .5f, y + .5f) / denom;
+                    float w = 1 - u - v;
+                    if (u < 0 || v < 0 || w < 0) continue;
+                    float depth = 1f / (u / a.z + v / b.z + w / c.z);
+                    int index = (y - region.y) * region.width + x - region.x;
+                    if (depth < result[index]) result[index] = depth;
+                }
+            }
+            return result;
+        }
+
+        static float Edge(Vector3 a, Vector3 b, float x, float y) =>
+            (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+    }
+}

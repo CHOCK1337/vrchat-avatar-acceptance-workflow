@@ -143,6 +143,30 @@ namespace AvatarWorkbench.Authoring.Tests
         }
 
         [Test]
+        public void PerspectiveDepthIsInterpolatedAndNearestTriangleWins()
+        {
+            var points = new[]
+            {
+                new Vector3(0, 0, 1), new Vector3(2, 0, 2), new Vector3(0, 2, 2),
+                new Vector3(0, 0, 3), new Vector3(2, 0, 3), new Vector3(0, 2, 3)
+            };
+            var depth = AuthorFitVisibleSkin.Rasterize(points, new[] { 0, 1, 2, 3, 5, 4 }, new RectInt(0, 0, 2, 2));
+            Assert.That(depth[0], Is.EqualTo(4f / 3).Within(1e-5f));
+            Assert.That(depth[3], Is.EqualTo(float.PositiveInfinity));
+        }
+
+        [Test]
+        public void TransparentColorDifferenceOnlyCountsWhereSkinIsBeforeNearbyCloth()
+        {
+            var body = new[] { 1f, 1f, 1f, 1f, 1f };
+            var cloth = new[] { 1.004f, .998f, 1.05f, 1.002f, float.PositiveInfinity };
+            var visiblyChanged = new Color32(255, 76, 31, 210);
+            var mask = new[] { visiblyChanged, visiblyChanged, visiblyChanged, default, visiblyChanged };
+            Assert.That(AuthorFitVisibleSkin.ConfirmNearSkin(body, cloth, mask, .012f),
+                Is.EqualTo(new[] { true, false, false, false, false }));
+        }
+
+        [Test]
         public void LocalCorrectionTransportsShadingAndKeepsAuthoredShapeFrames()
         {
             var mesh = new Mesh();
