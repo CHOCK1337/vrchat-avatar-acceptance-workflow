@@ -520,19 +520,22 @@ namespace AvatarWorkbench.Authoring
         }
 
         static long Visit(Node node, Face a, Face[] faces, int[] order, SampleGrid samples, CancellationToken token,
-            long limit = long.MaxValue)
+            long limit = long.MaxValue, bool[][] edited = null)
         {
             token.ThrowIfCancellationRequested();
             if (!Overlap(a.Low, a.High, node.Low, node.High)) return 0;
             if (node.Left != null)
             {
-                long left = Visit(node.Left, a, faces, order, samples, token, limit);
-                return left >= limit ? left : left + Visit(node.Right, a, faces, order, samples, token, limit - left);
+                long left = Visit(node.Left, a, faces, order, samples, token, limit, edited);
+                return left >= limit ? left : left + Visit(node.Right, a, faces, order, samples, token, limit - left, edited);
             }
             long hits = 0;
             for (int i = node.Start; i < node.Start + node.Count; i++)
             {
                 var b = faces[order[i]];
+                // An edited pair is visited from both sides. Count it only from the first face.
+                if (edited != null && edited[b.Slot][b.Triangle] &&
+                    (b.Slot < a.Slot || (b.Slot == a.Slot && b.Triangle <= a.Triangle))) continue;
                 if (!Overlap(a.Low, a.High, b.Low, b.High) || !Crossing(a, b, out var start, out var end)) continue;
                 samples?.Record(a, b, start, end);
                 if (++hits == limit) break;

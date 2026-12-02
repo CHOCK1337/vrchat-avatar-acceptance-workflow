@@ -16,20 +16,28 @@ namespace AvatarWorkbench.Authoring
         readonly int[] faces, seam;
         readonly AuthorMeshFold.Snapshot snapshot;
         readonly AuthorSurfaceIntersection.CountFrame[] frames;
+        readonly AuthorSurfaceIntersection.EditedContactFrame[] selfFrames;
         readonly Action<int> pose;
         readonly int anchor;
         readonly AuthorFitVisibleSkin visual;
         readonly Func<long> readAppearance;
         readonly Func<bool> checkAdditionalEvidence;
+        readonly long initialAppearance;
+        static readonly float[] ReducedStrengths = { .8f, .6f, .4f, .2f };
         long bestAppearance;
+        Vector3[] retryOrigin;
+        int retryIndex;
         internal readonly int VisibleBefore;
         internal int VisibleAfter { get; private set; }
-        internal bool Finished => Attempt >= Total || (visual != null && VisibleAfter == 0);
+        internal bool Finished => Retrying || Attempt >= Total || (visual != null && VisibleAfter == 0);
+        internal bool Retrying => retryOrigin != null;
         readonly List<(Vector3 Center, float Radius, Vector3 Direction, float Move)> options =
             new List<(Vector3, float, Vector3, float)>();
         internal readonly long[][] Before;
         internal long[][] After { get; private set; }
         internal Vector3[] Winner { get; private set; }
+        internal bool[][] WinningFaces { get; private set; }
+        internal bool SawSelfContactRegression { get; private set; }
         internal int Attempt { get; private set; }
         internal int Total => options.Count;
 
@@ -41,7 +49,7 @@ namespace AvatarWorkbench.Authoring
             this.readAppearance = readAppearance;
             this.checkAdditionalEvidence = checkAdditionalEvidence;
             VisibleBefore = VisibleAfter = visual?.Initial ?? 0;
-            bestAppearance = initialAppearance;
+            this.initialAppearance = bestAppearance = initialAppearance;
             cloth = renderer;
             pose = setPose;
             anchor = selectedPose;
@@ -60,12 +68,14 @@ namespace AvatarWorkbench.Authoring
 
             int count = AuthorFitBuiltReview.PoseNames.Length;
             frames = new AuthorSurfaceIntersection.CountFrame[count];
+            selfFrames = new AuthorSurfaceIntersection.EditedContactFrame[count];
             Before = new long[count][];
             for (int i = 0; i < count; i++)
             {
                 pose(i);
                 var f = frames[i] = new AuthorSurfaceIntersection.CountFrame(cloth, layers);
                 Before[i] = Read(f.CaptureMoving(), layers.Length);
+                selfFrames[i] = new AuthorSurfaceIntersection.EditedContactFrame(cloth);
             }
 
             pose(anchor);
@@ -148,9 +158,7 @@ namespace AvatarWorkbench.Authoring
         internal void Tick(int batch)
         {
             var trial = new Vector3[vertices.Length];
-            cloth.sharedMesh = probe;
-            AuthorFitLimbClearance.RestoreWeights(cloth, weights);
-            try
+            WithProbe(() =>
             {
                 while (batch-- > 0 && !Finished)
                 {
@@ -163,9 +171,37 @@ namespace AvatarWorkbench.Authoring
                         trial[i] = vertices[i] + inverses[j].MultiplyVector(option.Direction * (option.Move * blend * blend));
                     }
                     probe.vertices = trial;
-                    Consider(trial);
+                    Consider(trial, true);
                 }
-            }
+            });
+        }
+
+        // The strongest static proposal can fail once the character moves. Try the same
+        // deformation at smaller magnitudes, with the original poses and layers as reference.
+        internal bool TryReduced()
+        {
+            retryOrigin ??= Winner;
+            var previous = Winner;
+            var trial = new Vector3[vertices.Length];
+            WithProbe(() =>
+            {
+                while (retryIndex < ReducedStrengths.Length && Winner == previous)
+                {
+                    float strength = ReducedStrengths[retryIndex++];
+                    for (int i = 0; i < trial.Length; i++)
+                        trial[i] = Vector3.LerpUnclamped(vertices[i], retryOrigin[i], strength);
+                    probe.vertices = trial;
+                    Consider(trial, false);
+                }
+            });
+            return Winner != previous;
+        }
+
+        void WithProbe(Action test)
+        {
+            cloth.sharedMesh = probe;
+            AuthorFitLimbClearance.RestoreWeights(cloth, weights);
+            try { test(); }
             finally
             {
                 cloth.sharedMesh = original;
@@ -173,16 +209,16 @@ namespace AvatarWorkbench.Authoring
             }
         }
 
-        void Consider(Vector3[] trial)
+        void Consider(Vector3[] trial, bool preferBest)
         {
-            var current = After ?? Before;
+            var current = preferBest ? After ?? Before : Before;
             int remaining = 0;
             if (visual != null)
             {
                 pose(anchor);
                 var screened = visual.Check();
                 remaining = screened.Remaining;
-                if (remaining >= VisibleBefore || remaining > VisibleAfter || screened.NewlyExposed > 0) return;
+                if (remaining >= VisibleBefore || (preferBest && remaining > VisibleAfter) || screened.NewlyExposed > 0) return;
             }
             var measured = new Func<int, long, long>[frames.Length];
             long[] skin = new long[frames.Length];
@@ -210,27 +246,38 @@ namespace AvatarWorkbench.Authoring
                     if (counts[j] > Before[i][j]) return;
                 }
             }
+            var edited = AuthorSurfaceIntersection.EditedContactFrame.ChangedFaces(snapshot, trial);
+            for (int i = 0; i < selfFrames.Length; i++)
+            {
+                pose(i);
+                if (selfFrames[i].Preserves(cloth, edited)) continue;
+                SawSelfContactRegression = true;
+                return;
+            }
             if (visual != null)
             {
                 pose(anchor);
                 long appearance = readAppearance();
-                if (appearance >= bestAppearance || (checkAdditionalEvidence != null && !checkAdditionalEvidence())) return;
+                if (appearance >= (preferBest ? bestAppearance : initialAppearance) ||
+                    (checkAdditionalEvidence != null && !checkAdditionalEvidence())) return;
                 VisibleAfter = remaining;
                 bestAppearance = appearance;
             }
             After = upgrade;
             Winner = (Vector3[])trial.Clone();
+            WinningFaces = edited;
         }
 
-        internal Mesh MakeMesh(Mesh basis)
+        internal Mesh MakeMesh(Mesh basis, Vector3[] proposal = null)
         {
-            if (Winner == null || !AuthorMeshFold.SameGeometry(snapshot, basis))
+            proposal ??= Winner;
+            if (proposal == null || !AuthorMeshFold.SameGeometry(snapshot, basis))
                 throw new InvalidOperationException("试修网格无法安全对应原衣片。");
             var result = Object.Instantiate(basis);
             try
             {
-                result.vertices = Winner;
-                AuthorFitShading.Transport(result, snapshot.Positions, Winner, faces);
+                result.vertices = proposal;
+                AuthorFitShading.Transport(result, snapshot.Positions, proposal, faces);
                 result.RecalculateBounds();
                 result.name = basis.name + " · 局部修形";
                 return result;

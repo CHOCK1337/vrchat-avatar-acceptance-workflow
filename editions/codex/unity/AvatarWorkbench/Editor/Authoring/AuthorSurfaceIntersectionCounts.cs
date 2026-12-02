@@ -38,6 +38,64 @@ namespace AvatarWorkbench.Authoring
             }
         }
 
+        // Use the same triangle identities for the original and proposed geometry.
+        internal sealed class EditedContactFrame
+        {
+            readonly PreparedLayer layer;
+
+            internal EditedContactFrame(Renderer renderer) : this(renderer, null) { }
+
+            internal EditedContactFrame(Renderer renderer, bool[][] edited)
+            {
+                var origin = renderer.localToWorldMatrix.MultiplyPoint3x4(Vector3.zero);
+                var faces = AtOrigin(renderer, origin);
+                if (edited != null) faces = AroundEdit(faces, edited);
+                if (faces.Length > 0) layer = new PreparedLayer(faces);
+            }
+
+            static Face[] AroundEdit(Face[] faces, bool[][] edited)
+            {
+                var low = Vector3.one * float.PositiveInfinity;
+                var high = Vector3.one * float.NegativeInfinity;
+                foreach (var face in faces)
+                {
+                    if (!edited[face.Slot][face.Triangle]) continue;
+                    low = Vector3.Min(low, face.Low);
+                    high = Vector3.Max(high, face.High);
+                }
+
+                // Faces outside this bound cannot cross any part of the edit.
+                int kept = 0;
+                foreach (var face in faces)
+                    if (Overlap(low, high, face.Low, face.High)) faces[kept++] = face;
+                if (kept != faces.Length) Array.Resize(ref faces, kept);
+                return faces;
+            }
+
+            internal static bool[][] ChangedFaces(AuthorMeshFold.Snapshot original, Vector3[] proposed)
+            {
+                var edited = new bool[proposed.Length];
+                for (int i = 0; i < edited.Length; i++) edited[i] = !original.Positions[i].Equals(proposed[i]);
+                var result = new bool[original.Indices.Length][];
+                for (int slot = 0; slot < result.Length; slot++)
+                {
+                    var indices = original.Indices[slot];
+                    var faces = result[slot] = new bool[indices.Length / 3];
+                    for (int f = 0, j = 0; f < faces.Length; f++, j += 3)
+                        faces[f] = edited[indices[j]] || edited[indices[j + 1]] || edited[indices[j + 2]];
+                }
+                return result;
+            }
+
+            internal long Count(bool[][] edited, long limit = long.MaxValue) => layer?.CountSelf(edited, limit) ?? 0;
+
+            internal bool Preserves(Renderer proposed, bool[][] edited)
+            {
+                long before = Count(edited);
+                return new EditedContactFrame(proposed, edited).Count(edited, before + 1) <= before;
+            }
+        }
+
         // The two surfaces of one renderer move together. Reuse the baked faces but compare
         // each affected welded island with the remaining ones at the same sampled pose.
         internal sealed class IslandContacts
@@ -126,6 +184,19 @@ namespace AvatarWorkbench.Authoring
             {
                 this.faces = faces;
                 tree = IndexFaces(faces, CancellationToken.None, out order);
+            }
+
+            internal long CountSelf(bool[][] edited, long limit)
+            {
+                if (limit <= 0) return 0;
+                long hits = 0;
+                foreach (var face in faces)
+                {
+                    if (!edited[face.Slot][face.Triangle]) continue;
+                    hits += Visit(tree, face, faces, order, null, CancellationToken.None, limit - hits, edited);
+                    if (hits >= limit) break;
+                }
+                return hits;
             }
 
             // With a limit, this is the exact count up to that limit. A rejected trial only

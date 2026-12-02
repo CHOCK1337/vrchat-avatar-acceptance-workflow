@@ -191,6 +191,34 @@ namespace AvatarWorkbench.Authoring.Tests
             Assert.Throws<InvalidOperationException>(() => second.CaptureMoving());
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void LocalEditsCompareSelfContactEvenForTrianglesInTheSameSlot(bool moveBoth)
+        {
+            var garment = Part(Flat);
+            var mesh = garment.GetComponent<MeshFilter>().sharedMesh;
+            mesh.vertices = Flat.Concat(Cross.Select(p => p + Vector3.right))
+                .Concat(Flat.Select(p => p + Vector3.up * 3))
+                .Concat(Cross.Select(p => p + Vector3.up * 3)).ToArray();
+            mesh.triangles = Enumerable.Range(0, 12).ToArray();
+            var before = AuthorMeshFold.Capture(mesh);
+            var frame = new AuthorSurfaceIntersection.EditedContactFrame(garment);
+            var moved = mesh.vertices;
+            if (moveBoth)
+                for (int i = 0; i < 3; i++) moved[i] += Vector3.up * .0001f;
+            for (int i = 0; i < 3; i++) moved[i + 3] = Cross[i];
+
+            var changed = AuthorSurfaceIntersection.EditedContactFrame.ChangedFaces(before, moved);
+            Assert.That(frame.Count(changed), Is.Zero, "Existing intersections elsewhere are outside the edit");
+            mesh.vertices = moved;
+            Assert.That(new AuthorSurfaceIntersection.EditedContactFrame(garment).Count(changed), Is.EqualTo(1));
+            Assert.That(new AuthorSurfaceIntersection.EditedContactFrame(garment, changed).Count(changed), Is.EqualTo(1));
+            Assert.That(frame.Preserves(garment, changed), Is.False, "A new crossing would be saved with only external checks");
+
+            mesh.vertices = before.Positions;
+            Assert.That(frame.Preserves(garment, changed), Is.True);
+        }
+
         [Test] public void AtSampleLimitEveryCrossingKeepsItsOriginalOrder()
         {
             var centers = new List<Vector3>();
