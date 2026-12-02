@@ -354,6 +354,16 @@ namespace AvatarWorkbench.Authoring
                         }
                         continue;
                     }
+                    if (i > 0 && AuthorToeCoverageGeometry.StopsBeforeToeRegion(rig, part, foot))
+                    {
+                        record.layers.Add(new LayerRecord
+                        {
+                            path = PathOf(part, copy), unchanged = true, sourceMesh = AuthorAssets.ObjectId(part.sharedMesh),
+                            summary = "这层止于鞋头范围之前，保留网格和原控制。保存时核对穿鞋状态下的相邻交面。"
+                        });
+                        if (overview != null) overview.Layers.Add(Surface(part, copy, null));
+                        continue;
+                    }
                     var result = AuthorToeCoverageGeometry.Measure(rig, part, foot, closed, bias);
                     if (result.TriangleCount <= 0 || result.Marked.Length != part.sharedMesh.vertexCount)
                         throw new InvalidOperationException("无法确定前脚的安全形变范围：" + part.name);
@@ -392,12 +402,13 @@ namespace AvatarWorkbench.Authoring
                 if (record.layers.Any(r=>r.needsReview)) record.appearanceStatus = "NeedsGeometryReview";
                 progress?.Invoke("准备独立角色副本",.55f);
                 folder = CandidateFolder(output,"ToeCoverage");
+                var fittedLayers = record.layers.Where(layer => !layer.unchanged).ToArray();
                 for (int i = 0; i < owned.Count; i++)
                 {
                     var path = folder + "/Covered-" + (i + 1) + ".asset";
                     AssetDatabase.CreateAsset(owned[i], path);
                     if (AssetDatabase.LoadAssetAtPath<Mesh>(path) != owned[i]) throw new IOException("无法保存候选脚型网格：" + path);
-                    record.layers[i].markedMesh = path;
+                    fittedLayers[i].markedMesh = path;
                 }
                 record.preview = folder + "/Preview.prefab";
                 AuthorBridge.Save(copy, record.preview);

@@ -79,7 +79,7 @@ namespace AvatarWorkbench.Authoring
             foreach(int v in skinTriangles) front=Mathf.Max(front,skin[v].z);
             foreach(int v in shoeTriangles) shoeFront=Mathf.Max(shoeFront,shoe[v].z);
             float end=Mathf.Min(front,shoeFront);
-            if(end<.9f*length || front-shoeFront>length*.25f || front>length*3)
+            if(end<ToeRegionStart*length || front-shoeFront>length*.25f || front>length*3)
                 throw new InvalidOperationException("鞋尖与受权前足的轴向范围对不上，请检查鞋码、鞋的左右侧和趾骨位置。");
             var rows=new RoofSlice[SliceCount];
             float start=.35f*length, stop=start+(end-start)*.94f;

@@ -9,6 +9,7 @@ namespace AvatarWorkbench.Authoring
 {
     internal static partial class AuthorToeCoverageGeometry
     {
+        const float ToeRegionStart = .9f;
         internal sealed class Result
         {
             internal bool[] Marked;
@@ -70,6 +71,29 @@ namespace AvatarWorkbench.Authoring
             var result=Measure(frames,skin,shell,openingBias);
             ToMeshDeltas(body,result);
             return result;
+        }
+
+        internal static bool StopsBeforeToeRegion(Animator rig, SkinnedMeshRenderer sock, Renderer shoe)
+        {
+            var follow = new AuthorParentFollow(rig.transform);
+            var sample = SampleShoe(rig, shoe, follow);
+            var layer = Read(sock, sample.Calves, sample.Frames, true, follow);
+            return StopsBeforeToeRegion(sample.Frames, layer.Points, layer.Sides, sample.Covered);
+        }
+
+        internal static bool StopsBeforeToeRegion(Frame[] feet, Vector3[] points, byte[] sides, byte covered)
+        {
+            if (!sides.Any(side => (side & covered) != 0)) return false;
+            for (int i = 0; i < feet.Length; i++)
+            {
+                byte side = (byte)(i + 1);
+                if ((covered & side) == 0) continue;
+                var frame = feet[i];
+                for (int vertex = 0; vertex < points.Length; vertex++)
+                    if ((sides[vertex] == 0 || sides[vertex] == side) &&
+                        frame.Local(points[vertex]).z >= ToeRegionStart * frame.Length) return false;
+            }
+            return true;
         }
 
         private static Frame[] FootFrames(Animator target,out Transform[] feet,out Transform[] lower)

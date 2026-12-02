@@ -19,6 +19,9 @@ namespace AvatarWorkbench.Authoring
             internal float LastDistance;
             internal string Mismatch;
 
+            internal void UseOriginal() => Part.SetBlendShapeWeight(shape, originalWeight);
+            internal void UseWorn() => Part.SetBlendShapeWeight(shape, wornWeight);
+
             internal ToeShapeProbe(SkinnedMeshRenderer part, AuthorToeCoverageVariant.LayerRecord row,byte shoeSides,byte[] vertexSides)
             {
                 Part = part;
@@ -75,27 +78,30 @@ namespace AvatarWorkbench.Authoring
         }
 
         internal static Renderer ResolveBuiltShoe(Renderer authoredShoe, Transform built, string originalPath)
+            => ResolveBuiltToePart(authoredShoe, built, originalPath, "这只鞋");
+
+        static Renderer ResolveBuiltToePart(Renderer authoredPart, Transform built, string originalPath, string label)
         {
             var nodes = AuthorReviewLocations.Find(built, originalPath, out var match);
             if (match == ReviewLocationMatch.Exact)
             {
                 var renderers = nodes[0].GetComponents<Renderer>();
-                if (renderers.Length == 1 && renderers[0].GetType() == authoredShoe.GetType() &&
+                if (renderers.Length == 1 && renderers[0].GetType() == authoredPart.GetType() &&
                     AuthorSurfaceIntersection.MeshOf(renderers[0])) return renderers[0];
             }
             else if (match == ReviewLocationMatch.NearestParent)
             {
-                var mesh = AuthorSurfaceIntersection.MeshOf(authoredShoe);
+                var mesh = AuthorSurfaceIntersection.MeshOf(authoredPart);
                 if (mesh && EditorUtility.IsPersistent(mesh) &&
-                    authoredShoe.transform.root.GetComponentsInChildren<Renderer>(true)
+                    authoredPart.transform.root.GetComponentsInChildren<Renderer>(true)
                         .Count(r => AuthorSurfaceIntersection.MeshOf(r) == mesh) == 1)
                 {
                     var candidates = built.GetComponentsInChildren<Renderer>(true)
                         .Where(r => AuthorSurfaceIntersection.MeshOf(r) == mesh).ToArray();
-                    if (candidates.Length == 1 && candidates[0].GetType() == authoredShoe.GetType()) return candidates[0];
+                    if (candidates.Length == 1 && candidates[0].GetType() == authoredPart.GetType()) return candidates[0];
                 }
             }
-            throw new InvalidOperationException("构建后无法唯一定位这只鞋，请在候选预览中指定部件并核对实际穿脱。");
+            throw new InvalidOperationException($"构建后无法唯一定位{label}，请在候选预览中指定部件并核对实际穿脱。");
         }
 
         internal void VerifyToeCoverage(AuthorToeCoverageVariant.Record record, Renderer authoredShoe, string label, Action<string,float> progress)
@@ -140,6 +146,14 @@ namespace AvatarWorkbench.Authoring
                 last = string.Join(" → ", sampled);
                 if (correct && states[0] != states[1] && states[0] == states[2])
                 {
+                    var preserved = record.layers.Where(row => row.unchanged).ToArray();
+                    if (record.operation == "ShapeChanger.Set" && preserved.Length > 0)
+                    {
+                        progress?.Invoke("复核保留袜层的相邻交面", .94f);
+                        int wornValue = states[0] ? 1 : 2;
+                        SampleToggle(i, wornValue);
+                        VerifyPreservedToeLayers(preserved, probes, authoredShoe.transform.root, rig);
+                    }
                     record.builtShoePath = builtPath;
                     record.menu = toggleNames[i];
                     record.verification = last;
@@ -149,6 +163,50 @@ namespace AvatarWorkbench.Authoring
                 SampleToggle(i, 0);
             }
             throw new InvalidOperationException("无法证实脚趾形态随穿鞋启用、脱鞋恢复原权重。实际检查：" + last);
+        }
+
+        void VerifyPreservedToeLayers(AuthorToeCoverageVariant.LayerRecord[] rows, ToeShapeProbe[] probes,
+            Transform authored, Animator rig)
+        {
+            var layers = new Renderer[rows.Length];
+            for (int i = 0; i < rows.Length; i++)
+            {
+                var path = rows[i].path;
+                var nodes = AuthorReviewLocations.Find(authored, path, out var match);
+                var renderers = match == ReviewLocationMatch.Exact ? nodes[0].GetComponents<Renderer>() : Array.Empty<Renderer>();
+                if (renderers.Length != 1)
+                    throw new InvalidOperationException("无法定位源候选中的保留袜层 " + path);
+                layers[i] = ResolveBuiltToePart(renderers[0], copy.transform, path, "保留袜层 " + path);
+            }
+
+            var parents = new AuthorParentFollow(rig.transform);
+            var template = authored.GetComponent<Animator>();
+            var poses = AuthorFitBuiltReview.PoseNames;
+            var comparisons = layers.Select(_ => new List<string>()).ToArray();
+            for (int pose = 0; pose < poses.Length; pose++)
+            {
+                AuthorFitBuiltReview.SetPose(rig, template, pose, parents);
+                for (int i = 0; i < layers.Length; i++)
+                {
+                    var layer = layers[i];
+                    if (!layer.enabled || !layer.gameObject.activeInHierarchy || layer.forceRenderingOff) continue;
+                    foreach (var probe in probes)
+                    {
+                        var frame = new AuthorSurfaceIntersection.CountFrame(probe.Part, new[] { layer });
+                        probe.UseOriginal();
+                        long before;
+                        try { before = frame.CaptureMoving()(0, long.MaxValue); }
+                        finally { probe.UseWorn(); }
+                        var after = frame.CaptureMoving()(0, long.MaxValue);
+                        if (after > before)
+                            throw new InvalidOperationException($"{poses[pose]}时 {probe.Part.name} 与保留袜层 {rows[i].path} 的交面由 {before} 增至 {after}。请调整鞋口微调或接手修改。");
+                        comparisons[i].Add($"{poses[pose]} {probe.Part.name} {before} → {after}");
+                    }
+                }
+            }
+            for (int i = 0; i < rows.Length; i++)
+                rows[i].quality = comparisons[i].Count > 0 ? string.Join(" · ", comparisons[i])
+                    : "选定穿鞋状态下此层不可见。请复核可见的搭配。";
         }
     }
 }

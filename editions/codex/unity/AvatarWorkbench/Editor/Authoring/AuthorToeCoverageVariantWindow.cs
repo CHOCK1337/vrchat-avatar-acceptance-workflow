@@ -76,7 +76,7 @@ namespace AvatarWorkbench.Authoring
             scroll = EditorGUILayout.BeginScrollView(scroll);
             var next = (GameObject)EditorGUILayout.ObjectField("完整角色候选", avatar, typeof(GameObject), false);
             if (next != avatar) SetAvatar(next);
-            EditorGUILayout.HelpBox("选择实际包住脚趾的鞋面、本体脚所在的网格及露出的袜层。镂空或露趾鞋请保留原状。", MessageType.Info);
+            EditorGUILayout.HelpBox("选择闭合鞋面、本体脚所在的网格及要同穿的袜层或短腿套。止于鞋头之前的短腿套会保留原形。镂空或露趾鞋请保留原状。", MessageType.Info);
             EditorGUI.BeginChangeCheck();
             shoe = Pick("鞋面", shoe, renderers, rendererNames);
             var nextBody = Pick("身体", body, skins, skinNames);

@@ -90,6 +90,28 @@ namespace AvatarWorkbench.Authoring.Tests
         }
 
         [Test]
+        public void OnlyLayersEndingBeforeTheMeasuredToeRegionKeepTheirShape()
+        {
+            var right = Vector3.right * 2;
+            var feet = new[]
+            {
+                AuthorToeCoverageGeometry.Frame.From(Vector3.zero, Vector3.forward, Vector3.up),
+                AuthorToeCoverageGeometry.Frame.From(right, right + Vector3.forward * 2, right + Vector3.up)
+            };
+            var points = new[] { Vector3.forward * .67f, right + Vector3.forward * 1.65f };
+            var sides = new byte[] { 1, 2 };
+            Assert.That(AuthorToeCoverageGeometry.StopsBeforeToeRegion(feet, points, sides, 3), Is.True);
+            points[1] = right + Vector3.forward * 1.9f;
+            Assert.That(AuthorToeCoverageGeometry.StopsBeforeToeRegion(feet, points, sides, 3), Is.False);
+            Assert.That(AuthorToeCoverageGeometry.StopsBeforeToeRegion(feet, points, sides, 1), Is.True);
+            sides[1] = 0;
+            Assert.That(AuthorToeCoverageGeometry.StopsBeforeToeRegion(feet, points, sides, 3), Is.False);
+            sides[0] = 0;
+            points[1] = right;
+            Assert.That(AuthorToeCoverageGeometry.StopsBeforeToeRegion(feet, points, sides, 3), Is.False);
+        }
+
+        [Test]
         public void FitAddsExactPrivateDisplacementAndPreservesOriginalFrameAndTopology()
         {
             var source = new Mesh { vertices = new[] {Vector3.zero,Vector3.right,Vector3.up,Vector3.one} };
