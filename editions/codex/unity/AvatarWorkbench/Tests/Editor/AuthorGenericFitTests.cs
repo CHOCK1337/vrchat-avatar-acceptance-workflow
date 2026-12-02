@@ -37,6 +37,50 @@ namespace AvatarWorkbench.Authoring.Tests
             Assert.That(values, Is.EqualTo(new[] { 0f, .125f, .25f, .375f, .5f, .625f, .75f, .875f, 1f }));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AuthoredMergeAffixesUseTheDeclaredHierarchyAndKeepIndependentBones(bool duplicate)
+        {
+            var source = AvatarRig("source", .24f, .26f);
+            var target = AvatarRig("target", .29f, .31f);
+            var type = AuthorBridge.MergeType;
+            if (type == null) Assert.Ignore("本用例需要 Modular Avatar。");
+            var outfit = Child(target.transform, "outfit", Vector3.zero);
+            var branch = Child(outfit, "merge root", Vector3.zero);
+            var merge = new UnityEditor.SerializedObject(branch.gameObject.AddComponent(type));
+            var hips = source.GetBoneTransform(HumanBodyBones.Hips);
+            merge.FindProperty("mergeTarget.referencePath").stringValue =
+                UnityEditor.AnimationUtility.CalculateTransformPath(hips, source.transform);
+            merge.FindProperty("prefix").stringValue = "coat_";
+            merge.FindProperty("suffix").stringValue = ".1";
+            merge.ApplyModifiedPropertiesWithoutUndo();
+
+            var spine = Proxy(source, target, branch, HumanBodyBones.Spine);
+            spine.name = "coat_" + spine.name + ".1";
+            var chest = Proxy(source, target, spine, HumanBodyBones.Chest);
+            chest.name = "coat_" + chest.name + ".1";
+            var charm = Child(chest, "coat_charm.1", new Vector3(.04f, .03f, .02f));
+            if (duplicate) Child(spine, chest.name, chest.localPosition);
+            var cloth = Skin(outfit, new[] { chest, charm }, new[] { Vector3.zero, Vector3.up, Vector3.forward },
+                new[] { One(0), One(0), One(1) });
+            var plan = AuthorGenericFit.Prepare(source, target, outfit);
+            if (duplicate)
+            {
+                Assert.Throws<AuthorGenericFit.ReviewException>(() => plan.Fit(cloth));
+                return;
+            }
+
+            var fit = plan.Fit(cloth);
+            Own(fit.Mesh);
+            Assert.That(fit.Bones[0], Is.SameAs(target.GetBoneTransform(HumanBodyBones.Chest)));
+            Assert.That(fit.Bones[1], Is.SameAs(charm));
+
+            var unconfigured = Child(outfit, chest.name, chest.localPosition);
+            var other = Skin(outfit, new[] { unconfigured }, new[] { Vector3.zero, Vector3.up, Vector3.forward },
+                new[] { One(0), One(0), One(0) });
+            Assert.Throws<AuthorGenericFit.ReviewException>(() => plan.Fit(other));
+        }
+
         [TearDown]
         public void Release()
         {
