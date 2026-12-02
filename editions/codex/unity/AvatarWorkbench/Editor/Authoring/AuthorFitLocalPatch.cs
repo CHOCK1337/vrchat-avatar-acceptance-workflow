@@ -45,22 +45,24 @@ namespace AvatarWorkbench.Authoring
         readonly int[] islandByVertex;
         readonly List<(Vector3 Center, float Radius, Vector3 Direction, float Move, int Island)> options =
             new List<(Vector3, float, Vector3, float, int)>();
+        readonly Vector3[][] sectionOptions = Array.Empty<Vector3[]>();
         internal int SelectedIslands { get; }
         internal readonly long[][] Before;
         internal long[][] After { get; private set; }
         internal Vector3[] Winner { get; private set; }
         internal bool[][] WinningFaces { get; private set; }
         internal bool SawSelfContactRegression { get; private set; }
+        internal bool UsedSectionFit { get; private set; }
         internal int RestoredMotionVertices { get; private set; }
         internal int Attempt { get; private set; }
-        int GeometricOptions => forefoot?.Count ?? options.Count;
+        int GeometricOptions => forefoot?.Count ?? (sectionOptions.Length + options.Count);
         internal int Total => GeometricOptions + (Retrying ? ReducedStrengths.Length : 0) + (restoredMotion != null ? 1 : 0);
 
         internal AuthorFitLocalPatch(Animator rig, SkinnedMeshRenderer renderer, Renderer[] layers,
             int selectedPose, Action<int> setPose, AuthorFitVisibleSkin[] visibility = null, Func<long> readAppearance = null,
             long initialAppearance = 0, Func<bool> checkAdditionalEvidence = null,
             byte shoeSides = 0, AuthorParentFollow parents = null, (int Key, float Weight)[] shapeStates = null,
-            bool[] sourceContacts = null)
+            bool[] sourceContacts = null, SkinnedMeshRenderer sectionBody = null)
         {
             this.visibility = visibility;
             this.readAppearance = readAppearance;
@@ -146,6 +148,8 @@ namespace AvatarWorkbench.Authoring
             }
             world = PosedVertices(cloth);
             inverses = AuthorFitClearance.SkinInverses(cloth);
+            if (sectionBody)
+                sectionOptions = AuthorFitSectionClearance.Propose(rig, cloth, sectionBody, vertices, world, faces, seam, inverses);
             probe = Object.Instantiate(original);
         }
 
@@ -249,12 +253,14 @@ namespace AvatarWorkbench.Authoring
                         }
                         choice--;
                     }
+                    bool isSection = choice < sectionOptions.Length;
                     if (choice < GeometricOptions)
                     {
-                        if (forefoot != null) forefoot.Fill(choice, trial);
+                        if (isSection) Array.Copy(sectionOptions[choice], trial, trial.Length);
+                        else if (forefoot != null) forefoot.Fill(choice, trial);
                         else
                         {
-                            var option = options[choice];
+                            var option = options[choice - sectionOptions.Length];
                             float radiusSquared = option.Radius * option.Radius;
                             for (int i = 0; i < trial.Length; i++)
                             {
@@ -276,7 +282,9 @@ namespace AvatarWorkbench.Authoring
                             trial[i] = Vector3.LerpUnclamped(vertices[i], firstRejected[i], strength);
                     }
                     probe.vertices = trial;
-                    Consider(trial);
+                    var previous = Winner;
+                    Consider(trial, isSection);
+                    if (Winner != previous) UsedSectionFit = isSection;
                 }
             });
         }
@@ -290,6 +298,7 @@ namespace AvatarWorkbench.Authoring
             RestoredMotionVertices = 0;
             Attempt = 0;
             Winner = null;
+            UsedSectionFit = false;
             After = null;
             WinningFaces = null;
             VisibleAfter = VisibleBefore;
@@ -308,7 +317,7 @@ namespace AvatarWorkbench.Authoring
             }
         }
 
-        void Consider(Vector3[] trial)
+        void Consider(Vector3[] trial, bool repairSectionContact = false)
         {
             var current = After ?? Before;
             var remaining = visibility == null ? null : new int[poseCount];
@@ -371,6 +380,11 @@ namespace AvatarWorkbench.Authoring
                 CheckPose(i);
                 if (selfFrames[i].Preserves(cloth, edited)) continue;
                 SawSelfContactRegression = true;
+                if (repairSectionContact)
+                {
+                    var protectedTrial = ProtectSectionContacts(trial);
+                    if (protectedTrial != null) Consider(protectedTrial);
+                }
                 return;
             }
             if (readAppearance != null)
@@ -385,6 +399,33 @@ namespace AvatarWorkbench.Authoring
             After = upgrade;
             Winner = (Vector3[])trial.Clone();
             WinningFaces = edited;
+        }
+
+        // Keep edits around a joint except where the moved triangles add a crossing at a tested pose.
+        Vector3[] ProtectSectionContacts(Vector3[] proposal)
+        {
+            var rollback = new AuthorFitContactRollback(vertices, snapshot.Indices);
+            var points = proposal;
+            for (int pass = 0; pass <= 3; pass++)
+            {
+                var edited = AuthorSurfaceIntersection.EditedContactFrame.ChangedFaces(snapshot, points);
+                bool crosses = false, altered = false;
+                for (int i = 0; i < selfFrames.Length; i++)
+                {
+                    CheckPose(i);
+                    var before = selfFrames[i];
+                    var after = new AuthorSurfaceIntersection.EditedContactFrame(cloth, edited);
+                    long limit = before.Count(edited);
+                    if (after.Count(edited, limit + 1) <= limit) continue;
+                    crosses = true;
+                    altered |= rollback.Protect(before.ContactsByFace(edited), after.ContactsByFace(edited));
+                }
+                if (!crosses) return points;
+                if (!altered || pass == 3) break;
+                points = rollback.Restore(proposal, out _);
+                probe.vertices = points;
+            }
+            return null;
         }
 
         internal Mesh MakeMesh(Mesh basis, Vector3[] proposal = null)

@@ -287,6 +287,13 @@ namespace AvatarWorkbench.Authoring
 
             internal long Count(bool[][] edited, long limit = long.MaxValue) => layer?.CountSelf(edited, limit) ?? 0;
 
+            internal Dictionary<(int Slot, int Triangle), long> ContactsByFace(bool[][] edited)
+            {
+                var contacts = new Dictionary<(int, int), long>();
+                layer?.CountSelf(edited, long.MaxValue, contacts);
+                return contacts;
+            }
+
             internal bool Preserves(Renderer proposed, bool[][] edited)
             {
                 long before = Count(edited);
@@ -395,14 +402,16 @@ namespace AvatarWorkbench.Authoring
                 tree = IndexFaces(faces, CancellationToken.None, out order);
             }
 
-            internal long CountSelf(bool[][] edited, long limit)
+            internal long CountSelf(bool[][] edited, long limit, Dictionary<(int Slot, int Triangle), long> contacts = null)
             {
                 if (limit <= 0) return 0;
                 long hits = 0;
                 foreach (var face in faces)
                 {
                     if (!edited[face.Slot][face.Triangle]) continue;
-                    hits += Visit(tree, face, faces, order, null, CancellationToken.None, limit - hits, edited);
+                    long crossings = Visit(tree, face, faces, order, null, CancellationToken.None, limit - hits, edited);
+                    if (crossings > 0) contacts?.Add((face.Slot, face.Triangle), crossings);
+                    hits += crossings;
                     if (hits >= limit) break;
                 }
                 return hits;

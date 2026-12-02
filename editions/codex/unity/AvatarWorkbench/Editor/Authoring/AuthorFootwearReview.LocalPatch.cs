@@ -223,7 +223,7 @@ namespace AvatarWorkbench.Authoring
             string MotionRollbackSummary => search.RestoredMotionVertices > 0
                 ? $" 按失败帧局部回退了 {search.RestoredMotionVertices} 个顶点。" : "";
             internal string Status => ended ?? (Ready
-                ? $"{comparison}交面 {string.Join(" / ", Before)} → {string.Join(" / ", After)}。{Coverage}{FxCoverage}{MotionRollbackSummary} 可另存后检查原材质覆盖。{(ComparedFrames > 0 ? $" 已复核 {ComparedFrames} 帧动骨。" : "")}"
+                ? $"{comparison}交面 {string.Join(" / ", Before)} → {string.Join(" / ", After)}。{(search.UsedSectionFit ? " 已按骨段截面调整衣片。" : "")}{Coverage}{FxCoverage}{MotionRollbackSummary} 可另存后检查原材质覆盖。{(ComparedFrames > 0 ? $" 已复核 {ComparedFrames} 帧动骨。" : "")}"
                 : fxStatus ?? (!search.Finished
                     ? (search.Retrying
                         ? $"按 {failedFrames.Count} 个失败帧筛选其他修形 · {search.Attempt} / {search.Total}"
@@ -391,7 +391,8 @@ namespace AvatarWorkbench.Authoring
                         sourceContacts = AuthorFitShoeForefoot.SourceContacts(report, part, visible, original);
                     }
                     search = new AuthorFitLocalPatch(builtRig, cloth, layers, anchor, pose, visibility,
-                        readAppearance, beforeAppearance, checkGrips, view?.ShoeSides ?? 0, parents, shapeStates, sourceContacts);
+                        readAppearance, beforeAppearance, checkGrips, view?.ShoeSides ?? 0, parents, shapeStates, sourceContacts,
+                        view == null && opponent == body ? body : null);
                 }
                 catch
                 {

@@ -15,6 +15,65 @@ namespace AvatarWorkbench.Authoring.Tests
         private readonly List<Object> owned = new List<Object>();
 
         [Test]
+        public void LimbSectionsCoverBothKneesWithoutWideningOrMovingTheFeet()
+        {
+            var rig = AvatarRig("Section preview", .27f, .27f, true);
+            var roles = new[] { HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, HumanBodyBones.LeftFoot,
+                HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, HumanBodyBones.RightFoot };
+            var joints = roles.Select(rig.GetBoneTransform).ToArray();
+            const int sides = 16, rings = 9;
+            const int stride = sides + 1, count = stride * rings;
+            var before = new List<Vector3>();
+            var weights = new List<BoneWeight>();
+            var faces = new List<int>();
+            SkinnedMeshRenderer Cylinder(string name, float width, float depth)
+            {
+                before.Clear(); weights.Clear(); faces.Clear();
+                for (int limb = 0; limb < 2; limb++)
+                {
+                    var thigh = joints[limb * 3].position;
+                    var knee = joints[limb * 3 + 1].position;
+                    var ankle = joints[limb * 3 + 2].position;
+                    for (int ring = 0; ring < rings; ring++)
+                    for (int v = 0; v <= sides; v++)
+                    {
+                        var center = ring <= 4 ? Vector3.Lerp(thigh, knee, ring / 4f) : Vector3.Lerp(knee, ankle, (ring - 4) / 4f);
+                        float angle = 2 * Mathf.PI * (v % sides) / sides;
+                        before.Add(center + new Vector3(width * Mathf.Cos(angle), 0, depth * Mathf.Sin(angle)));
+                        weights.Add(new BoneWeight { boneIndex0 = limb * 3 + (ring == 8 ? 2 : ring < 4 ? 0 : 1), weight0 = 1 });
+                        if (ring == 8 || v == sides) continue;
+                        int i = limb * count + ring * stride + v;
+                        faces.AddRange(new[] { i, i + 1, i + stride, i + 1, i + stride + 1, i + stride });
+                    }
+                }
+                var skin = Child(rig.transform, name, Vector3.zero).gameObject.AddComponent<SkinnedMeshRenderer>();
+                skin.bones = joints;
+                skin.sharedMesh = Own(new Mesh { vertices = before.ToArray(), triangles = faces.ToArray(), boneWeights = weights.ToArray(),
+                    bindposes = joints.Select(bone => bone.worldToLocalMatrix * skin.localToWorldMatrix).ToArray() });
+                return skin;
+            }
+
+            var body = Cylinder("Body", .041f, .038f);
+            var socks = Cylinder("Stockings", .051f, .027f);
+            var start = socks.sharedMesh.vertices;
+            var seam = start.Select(point => System.Array.IndexOf(start, point)).ToArray();
+            var options = AuthorFitSectionClearance.Propose(rig, socks, body, start, AuthorFitLocalPatch.PosedVertices(socks),
+                socks.sharedMesh.triangles, seam, AuthorFitClearance.SkinInverses(socks));
+            int frontOfKnee = 4 * stride + sides / 4;
+            Assert.That(options.Any(points => points[frontOfKnee].z > start[frontOfKnee].z + .005f &&
+                points[count + frontOfKnee].z > start[count + frontOfKnee].z + .005f), Is.True);
+            foreach (var points in options)
+            for (int leg = 0; leg < 2; leg++)
+            {
+                int middle = leg * count + 4 * stride;
+                Assert.That(points[middle], Is.EqualTo(start[middle]));
+                Assert.That(points[middle], Is.EqualTo(points[middle + sides]));
+                int foot = leg * count + 8 * stride + sides / 4;
+                Assert.That(points[foot], Is.EqualTo(start[foot]));
+            }
+        }
+
+        [Test]
         public void FxEffectClipsKeepTheHumanoidAtItsAuthoredPose()
         {
             var animator = AvatarRig("FX Preview", .26f, .31f, true);

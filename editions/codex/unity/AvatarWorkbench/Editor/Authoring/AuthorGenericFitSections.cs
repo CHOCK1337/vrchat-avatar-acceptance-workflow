@@ -106,8 +106,11 @@ namespace AvatarWorkbench.Authoring
         }
 
         internal static SectionSlice[] TraceSections(Vector3[] points, int[] triangles, float length)
+            => TraceSections(points, triangles, length, SectionLevels);
+
+        internal static SectionSlice[] TraceSections(Vector3[] points, int[] triangles, float length, float[] levels)
         {
-            var slices = new SectionSlice[SectionLevels.Length];
+            var slices = new SectionSlice[levels.Length];
             for (int i = 0; i < triangles.Length; i += 3)
             {
                 var a = points[triangles[i]];
@@ -115,13 +118,13 @@ namespace AvatarWorkbench.Authoring
                 var c = points[triangles[i+2]];
                 float minY = Mathf.Min(a.y,Mathf.Min(b.y,c.y));
                 float maxY = Mathf.Max(a.y,Mathf.Max(b.y,c.y));
-                if (maxY < length * SectionLevels[0] || minY > length * SectionLevels[SectionLevels.Length-1]) continue;
+                if (maxY < length * levels[0] || minY > length * levels[levels.Length-1]) continue;
                 bool crossesX = !(a.z > 0 && b.z > 0 && c.z > 0 || a.z < 0 && b.z < 0 && c.z < 0);
                 bool crossesZ = !(a.x > 0 && b.x > 0 && c.x > 0 || a.x < 0 && b.x < 0 && c.x < 0);
                 if (!crossesX && !crossesZ) continue;
                 for (int j = 0; j < slices.Length; j++)
                 {
-                    float y = length * SectionLevels[j];
+                    float y = length * levels[j];
                     if (y < minY || y > maxY) continue;
                     if (crossesX) LineHit(a.y,a.z,a.x,b.y,b.z,b.x,c.y,c.z,c.x,y,ref slices[j].X);
                     if (crossesZ) LineHit(a.y,a.x,a.z,b.y,b.x,b.z,c.y,c.x,c.z,y,ref slices[j].Z);
