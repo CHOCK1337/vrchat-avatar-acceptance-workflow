@@ -210,6 +210,10 @@ namespace AvatarWorkbench.Authoring
         {
             var contacts = receipt?.layerContacts;
             if (contacts == null || contacts.Length == 0) return;
+            if (receipt.layeredFit)
+                EditorGUILayout.LabelField("身体与袜层使用共同鞋腔，已核对穿脱与相邻交面。", EditorStyles.wordWrappedMiniLabel);
+            else if (!string.IsNullOrEmpty(receipt.layeredIssue))
+                EditorGUILayout.HelpBox(receipt.layeredIssue, MessageType.Info);
             var presets = receipt.layers.Where(layer => !layer.unchanged).Select(layer =>
                 $"{Path.GetFileName(layer.path)} {layer.wornWeight:g4}%");
             EditorGUILayout.LabelField("穿鞋脚型 · " + string.Join("  /  ", presets), EditorStyles.wordWrappedLabel);

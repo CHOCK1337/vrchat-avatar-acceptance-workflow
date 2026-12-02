@@ -8,6 +8,20 @@ namespace AvatarWorkbench.Authoring.Tests
 {
     public sealed class AuthorToeCoverageGeometryTests
     {
+        [Test]
+        public void SockInsetFitsTheMeasuredIntervalAndKeepsACoveredSectionInPlace()
+        {
+            var fit = AuthorToeCoverageGeometry.SockSections.InsetAxis(-.2f, .4f, -.1f, .3f, .5f);
+            Assert.That(fit.x, Is.GreaterThan(0).And.LessThan(1));
+            Assert.That(-.2f * fit.x + fit.y, Is.EqualTo(0).Within(1e-5));
+            Assert.That(.4f * fit.x + fit.y, Is.EqualTo(.2f).Within(1e-5));
+
+            var covered = AuthorToeCoverageGeometry.SockSections.InsetAxis(.04f, .17f, -.1f, .3f, .5f);
+            Assert.That(covered, Is.EqualTo(new Vector2(1, 0)));
+            var missing = AuthorToeCoverageGeometry.SockSections.InsetAxis(.04f, .17f, 0, 0, .5f);
+            Assert.That(missing, Is.EqualTo(new Vector2(1, 0)));
+        }
+
         private sealed class Surface
         {
             internal readonly List<Vector3> Points = new List<Vector3>();

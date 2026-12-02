@@ -32,7 +32,8 @@ namespace AvatarWorkbench.Authoring
             public string source, sourceId, preview, previewId, shoePath, builtShoePath, switchPath, menu, verification;
             public string appearanceStatus = "NeedsVisualReview";
             public string operation = "ShapeChanger.Set";
-            public bool closedToe, verified;
+            public string layeredIssue;
+            public bool closedToe, verified, layeredFit;
             public float openingBias;
             public List<LayerRecord> layers = new List<LayerRecord>();
             public LayerContact[] layerContacts;
@@ -447,7 +448,16 @@ namespace AvatarWorkbench.Authoring
                     var switchState = review.VerifyToeCoverage(record, foot, menuLabel, progress);
                     if (nativeShape == null && fittedLayers.Length > 1)
                     {
-                        float strength = review.ReviewToeLayerContacts(record, foot, switchState, true, progress);
+                        var originals = input.Length == 2 && fittedLayers.Length == 2 ?
+                            input.Select(part => part.sharedMesh).ToArray() : null;
+                        var decision = review.ReviewToeLayerContacts(record, foot, switchState, true, progress, originals, owned);
+                        float strength = decision.Strength;
+                        if (decision.LayeredDeltas != null)
+                        {
+                            record.layeredFit = SaveLayeredFit(input, owned, fittedLayers, decision.LayeredDeltas);
+                            if (record.layeredFit) record.appearanceStatus = "NeedsVisualReview";
+                            else record.layeredIssue = "分层脚型在原有形态下出现折回或塌陷。";
+                        }
                         if (strength < 1f)
                         {
                             for (int i = 1; i < shapeControls.Count; i++)
@@ -459,6 +469,9 @@ namespace AvatarWorkbench.Authoring
                                 data.FindProperty("m_shapes").GetArrayElementAtIndex(0).FindPropertyRelative("Value").floatValue = row.wornWeight;
                                 data.ApplyModifiedPropertiesWithoutUndo();
                             }
+                        }
+                        if (record.layeredFit || strength < 1f)
+                        {
                             record.verified = false;
                             AuthorBridge.Save(copy, record.preview);
                             review.Open(AssetDatabase.LoadAssetAtPath<GameObject>(record.preview), null, "分层脚型穿脱核对");
@@ -479,6 +492,37 @@ namespace AvatarWorkbench.Authoring
                 if (!complete && folder != null && AssetDatabase.IsValidFolder(folder) && !AssetDatabase.DeleteAsset(folder))
                     Debug.LogError("请清理本次未完成的鞋头候选：" + folder);
             }
+        }
+
+        static bool SaveLayeredFit(SkinnedMeshRenderer[] input, IReadOnlyList<Mesh> owned, LayerRecord[] rows, Vector3[][] deltas)
+        {
+            var quality = input.Select((part, index) => AuthorToeCoverageQuality.Check(part.sharedMesh, deltas[index],
+                Enumerable.Range(0, part.sharedMesh.blendShapeCount).Select(part.GetBlendShapeWeight).ToArray())).ToArray();
+            if (quality.Any(item => item.NeedsReview)) return false;
+
+            // Only replace data in meshes created inside this candidate's own output folder.
+            for (int i = 0; i < input.Length; i++)
+            {
+                var mesh = FittedCopy(input[i].sharedMesh, deltas[i]);
+                try
+                {
+                    EditorUtility.CopySerialized(mesh, owned[i]);
+                    EditorUtility.SetDirty(owned[i]);
+                    AssetDatabase.SaveAssetIfDirty(owned[i]);
+                }
+                finally { Object.DestroyImmediate(mesh); }
+                var offset = deltas[i];
+                var triangles = owned[i].triangles;
+                var marked = offset.Select(move => move.sqrMagnitude > 0).ToArray();
+                rows[i].markedVertices = marked.Count(m => m);
+                rows[i].triangles = Enumerable.Range(0, triangles.Length / 3)
+                    .Count(face => marked[triangles[3 * face]] || marked[triangles[3 * face + 1]] || marked[triangles[3 * face + 2]]);
+                rows[i].maxDisplacement = offset.Max(move => move.magnitude);
+                rows[i].needsReview = quality[i].NeedsReview;
+                rows[i].quality = quality[i].Summary;
+                rows[i].summary = i == 0 ? "与袜层按共同鞋腔调整，逐姿复核鞋内的身体包覆。" : "与身体共用鞋腔参照，保留袜层原有形态键。";
+            }
+            return true;
         }
 
         static PreviewLayer Surface(Renderer part, GameObject avatar, bool[] marked)

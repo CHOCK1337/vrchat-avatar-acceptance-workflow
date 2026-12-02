@@ -171,8 +171,9 @@ namespace AvatarWorkbench.Authoring
             }).ToArray();
         }
 
-        internal float ReviewToeLayerContacts(AuthorToeCoverageVariant.Record record, Renderer authoredShoe,
-            (int Index, int Worn) switchState, bool balance, Action<string, float> progress)
+        internal (float Strength, Vector3[][] LayeredDeltas) ReviewToeLayerContacts(AuthorToeCoverageVariant.Record record,
+            Renderer authoredShoe, (int Index, int Worn) switchState, bool balance, Action<string, float> progress,
+            Mesh[] originals = null, IReadOnlyList<Mesh> fitted = null)
         {
             SampleToggle(switchState.Index, switchState.Worn);
             var rig = copy.GetComponent<Animator>();
@@ -220,7 +221,8 @@ namespace AvatarWorkbench.Authoring
                 var before = Sample("核对修正前的鞋袜交面");
                 foreach (var probe in probes) probe.UseWorn();
                 var after = Sample("复查鞋、身体与袜层");
-                if (balance)
+                Vector3[][] layered = null;
+                if (balance && !ToeLayerContactsPreserved(before, after))
                 {
                     // Keep the proven body correction. Find the strongest positive sock adjustment
                     // among the sampled values that protects every pair in every pose.
@@ -228,18 +230,112 @@ namespace AvatarWorkbench.Authoring
                         foreach (var sock in probes.Skip(1)) sock.UseWorn(value);
                         return Sample($"试算袜层强度 {value:P1}");
                     });
-                    if (strength < 1f) return strength;
+                    if (strength < 1f) return (strength, null);
+                    if (originals != null && probes.Length == 2 && visible.Length == 3)
+                        layered = TryLayeredToeFit(probes, originals, fitted, rig, shoe, parents, record.openingBias,
+                            Pose, Sample, before, progress, out record.layeredIssue);
                 }
                 record.layerContacts = pairs.Select((pair, index) => new AuthorToeCoverageVariant.LayerContact {
                     first = pair.first, second = pair.second, before = before[index], after = after[index]
                 }).ToArray();
                 if (!ToeLayerContactsPreserved(before, after)) record.appearanceStatus = "NeedsGeometryReview";
-                return 1f;
+                return (1f, layered);
             }
             finally
             {
                 foreach (var probe in probes) probe.UseWorn();
                 Pose(0);
+            }
+        }
+
+        static Vector3[][] TryLayeredToeFit(ToeShapeProbe[] probes, Mesh[] originals, IReadOnlyList<Mesh> fitted,
+            Animator rig, Renderer shoe, AuthorParentFollow parents, float bias, Action<int> pose,
+            Func<string, long[][]> sample, long[][] before, Action<string, float> progress, out string issue)
+        {
+            issue = null;
+            var parts = probes.Select(probe => probe.Part).ToArray();
+            var meshes = parts.Select(part => part.sharedMesh).ToArray();
+            if (!meshes.SequenceEqual(fitted))
+            {
+                issue = "构建改变了身体或袜层网格的对应关系，分层试算需要手动确认。";
+                return null;
+            }
+            var weights = parts.Select(part => Enumerable.Range(0, part.sharedMesh.blendShapeCount)
+                .Select(part.GetBlendShapeWeight).ToArray()).ToArray();
+            var current = new Mesh[parts.Length];
+            var liveWeights = weights.Select(row => row.Take(row.Length - 1).ToArray()).ToArray();
+
+            void Apply(int layer, Vector3[] offsets)
+            {
+                var mesh = AuthorToeCoverageVariant.FittedCopy(originals[layer], offsets);
+                var previous = current[layer];
+                current[layer] = mesh;
+                parts[layer].sharedMesh = mesh;
+                for (int i = 0; i < liveWeights[layer].Length; i++)
+                    parts[layer].SetBlendShapeWeight(i, liveWeights[layer][i]);
+                parts[layer].SetBlendShapeWeight(mesh.GetBlendShapeIndex(AuthorToeCoverageVariant.Marker), 100f);
+                if (previous) DestroyImmediate(previous);
+            }
+
+            bool HasShape(int layer, Vector3[] offset) => offset.Any(move => move.sqrMagnitude > 0) &&
+                !AuthorToeCoverageQuality.Check(originals[layer], offset, liveWeights[layer]).NeedsReview;
+
+            // The measured pair order is body↔sock, body↔shoe, sock↔shoe.
+            bool Improved(long[][] candidate) => ToeLayerContactsPreserved(before, candidate) &&
+                candidate[1].Where((count, poseIndex) => count < before[1][poseIndex]).Any();
+
+            try
+            {
+                progress?.Invoke("试算身体与袜层的共同鞋腔", .96f);
+                foreach (var probe in probes) probe.UseOriginal();
+                pose(1);
+                (Vector3[][] Deltas, byte Covered) common;
+                try
+                {
+                    common = AuthorToeCoverageGeometry.MeasureSharedToes(rig, parts[0], parts[1], shoe, bias, parents);
+                }
+                catch (InvalidOperationException error)
+                {
+                    issue = error.Message;
+                    return null;
+                }
+                var shared = common.Deltas;
+                if (!HasShape(0, shared[0]) || !HasShape(1, shared[1]))
+                {
+                    issue = "共同鞋腔未生成有效且连续的身体和袜层脚型。";
+                    return null;
+                }
+                Apply(0, shared[0]);
+                Apply(1, shared[1]);
+                if (Improved(sample("逐姿比较共同鞋腔试穿"))) return shared;
+
+                pose(1);
+                var sections = new AuthorToeCoverageGeometry.SockSections(rig, parts[0], parts[1], parents, common.Covered);
+                var insets = new (float Start, float Full, float Span, float Maximum)[]
+                {
+                    (.08f, .35f, .66f, .41f), (.08f, .35f, .58f, .44f),
+                    (.05f, .33f, .53f, .46f), (.03f, .30f, .48f, .48f)
+                };
+                foreach (var inset in insets)
+                {
+                    pose(1);
+                    var aside = sections.Inset(parts[0], inset.Start, inset.Full, inset.Span, inset.Maximum);
+                    var body = shared[0].Zip(aside, (original, extra) => original + extra).ToArray();
+                    if (!HasShape(0, body)) continue;
+                    Apply(0, body);
+                    if (Improved(sample("逐姿比较袜层包覆修正"))) return new[] { body, shared[1] };
+                }
+                issue = "袜层包覆试算没有同时通过鞋面、相邻交面和形态完整性检查。";
+                return null;
+            }
+            finally
+            {
+                for (int layer = 0; layer < parts.Length; layer++)
+                {
+                    parts[layer].sharedMesh = meshes[layer];
+                    for (int i = 0; i < weights[layer].Length; i++) parts[layer].SetBlendShapeWeight(i, weights[layer][i]);
+                    if (current[layer]) DestroyImmediate(current[layer]);
+                }
             }
         }
 
