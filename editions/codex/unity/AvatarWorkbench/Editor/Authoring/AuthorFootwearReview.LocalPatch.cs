@@ -220,10 +220,12 @@ namespace AvatarWorkbench.Authoring
 
             string FxCoverage => checkedFxStates == 0 ? "" :
                 $" 构建后 {checkedFxStates} 组实际档位各核对四姿势，另作 {checkedFxMotion} 次形态与动作逐帧对照。";
+            string RetainedFrames => search.PreservedCollapsedFrames == 0 ? "" :
+                $" 保留了 {search.PreservedCollapsedFrames} 个收起衣片的形态帧。";
             string MotionRollbackSummary => search.RestoredMotionVertices > 0
                 ? $" 按失败帧局部回退了 {search.RestoredMotionVertices} 个顶点。" : "";
             internal string Status => ended ?? (Ready
-                ? $"{comparison}交面 {string.Join(" / ", Before)} → {string.Join(" / ", After)}。{(search.UsedSectionFit ? " 已按骨段截面调整衣片。" : "")}{Coverage}{FxCoverage}{MotionRollbackSummary} 可另存后检查原材质覆盖。{(ComparedFrames > 0 ? $" 已复核 {ComparedFrames} 帧动骨。" : "")}"
+                ? $"{comparison}交面 {string.Join(" / ", Before)} → {string.Join(" / ", After)}。{(search.UsedSectionFit ? " 已按骨段截面调整衣片。" : "")}{Coverage}{FxCoverage}{RetainedFrames}{MotionRollbackSummary} 可另存后检查原材质覆盖。{(ComparedFrames > 0 ? $" 已复核 {ComparedFrames} 帧动骨。" : "")}"
                 : fxStatus ?? (!search.Finished
                     ? (search.Retrying
                         ? $"按 {failedFrames.Count} 个失败帧筛选其他修形 · {search.Attempt} / {search.Total}"
@@ -542,7 +544,7 @@ namespace AvatarWorkbench.Authoring
                 {
                     for (int pass = 0; pass <= 4; pass++)
                     {
-                        trial.vertices = points;
+                        search.WriteTrialGeometry(trial, points);
                         var edited = AuthorSurfaceIntersection.EditedContactFrame.ChangedFaces(basis, points);
                         bool regressed = false, anchored = false;
                         foreach (var failed in failedFrames)
@@ -553,9 +555,14 @@ namespace AvatarWorkbench.Authoring
                                 search.SetShapeState(failed.State);
                                 if (failed.Self != null)
                                 {
-                                    bool preserves = false;
-                                    WithMesh(trial, () => preserves = failed.Self.Preserves(cloth, edited));
-                                    if (!preserves) return default;
+                                    WithMesh(trial, () =>
+                                    {
+                                        var after = new AuthorSurfaceIntersection.EditedContactFrame(cloth, edited);
+                                        long limit = failed.Self.Count(edited);
+                                        if (after.Count(edited, limit + 1) <= limit) return;
+                                        regressed = true;
+                                        anchored |= rollback.Protect(failed.Self.ContactsByFace(edited), after.ContactsByFace(edited));
+                                    });
                                 }
                                 var opponent = FirstLayerRegression(trial, edited);
                                 if (!opponent) continue;
@@ -575,10 +582,14 @@ namespace AvatarWorkbench.Authoring
                         points = rollback.Restore(search.Winner, out int removed);
                         if (removed <= restored) break;
                         restored = removed;
-                        trial.vertices = points;
-                        if (AuthorFitClearance.Safe(basis, trial, points, faces)) continue;
+                        search.WriteTrialGeometry(trial, points);
+                        if (search.PreservesShapeFrames(trial, points)) continue;
                         chart ??= new AuthorFitClearance.Neighbours(basis.Positions, faces, original, null);
-                        points = chart.StabilizeRollback(basis, trial, faces, points);
+                        points = chart.StabilizeRollback(basis, trial, faces, points, validate: proposal =>
+                        {
+                            search.WriteTrialGeometry(trial, proposal);
+                            return search.PreservesShapeFrames(trial, proposal);
+                        });
                         if (points == null) break;
                     }
                     return default;
@@ -885,7 +896,7 @@ namespace AvatarWorkbench.Authoring
                 string finding = $"局部修形 · {partPath} · 固定姿势{comparison}交面 {string.Join(" / ", Before)} → {string.Join(" / ", PoseCounts(after, 0))}。";
                 string note = manual
                     ? "待手动调整。" + handoffIssue + finding
-                    : finding + Coverage + FxCoverage + MotionRollbackSummary + (ComparedFrames > 0 ? $" 另测 {ComparedFrames} 帧{(fittingForefoot ? $"（{MotionChecks} 次对比）" : "")}，其他衣层及网格内部均未增加交面。" :
+                    : finding + Coverage + FxCoverage + RetainedFrames + MotionRollbackSummary + (ComparedFrames > 0 ? $" 另测 {ComparedFrames} 帧{(fittingForefoot ? $"（{MotionChecks} 次对比）" : "")}，其他衣层及网格内部均未增加交面。" :
                         " 当前穿搭无启用的动骨。") + "请核对原材质覆盖。";
                 return Saved = AuthorFitVariant.SaveGeometry(source, report, manual ? "LocalPatchManual" : "LocalPatchTrial", (clone, folder, next) =>
                 {

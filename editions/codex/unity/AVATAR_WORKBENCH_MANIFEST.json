@@ -249,9 +249,9 @@
     "Editor/Authoring/AuthorFitBodySurface.cs.meta": "cfb6550d31f41004cdccf485da4f300d6c878ea496ececd25d2a4f012fb96512",
     "Editor/Authoring/AuthorFitBuiltReview.cs": "2e81b9c033bd9497e36301f4fcdd2774f99ae149d0cb000abeaf1d4c3c0edc40",
     "Editor/Authoring/AuthorFitBuiltReview.cs.meta": "1f65d33b13c499db7e0b500da20f5bf36091226614efea26ee85b6e24e229d6c",
-    "Editor/Authoring/AuthorFitClearance.cs": "1a183a31aa141a2f114f2508955bb74d501298f6b628996f7df2b8ae29cca098",
+    "Editor/Authoring/AuthorFitClearance.cs": "b4f63eb74eb50936fe06f6bb6a9923418777b7cbe6b777e120ee026b776d1287",
     "Editor/Authoring/AuthorFitClearance.cs.meta": "3075f9f9a9a88c37288e02f8e62335d46a990505c03e77157723b0a5f7e35de3",
-    "Editor/Authoring/AuthorFitShading.cs": "5c3cf5a2af81e111277b970327ab69500d6f2940421ccacef4e8e92e2970d897",
+    "Editor/Authoring/AuthorFitShading.cs": "249b48770a6fabb0e459808a9aeb68e840106f5cfb2b030e8644a4bdb891cd75",
     "Editor/Authoring/AuthorFitShading.cs.meta": "dd66a1fd1fed0deeb3e700ab04c3e5ed37eac7119087badc67be5f0613d37130",
     "Editor/Authoring/AuthorGarmentFitBuild.PhysicsMenu.cs": "5e38bbebac71737dc16951427e9d51ca7b8bc3fe77a6033c4f609dd9fe69f116",
     "Editor/Authoring/AuthorGarmentFitBuild.PhysicsMenu.cs.meta": "e654801e7711da756c379d10e48c3a4e688ba945ac76397ce1e82780ad5af11a",
@@ -271,7 +271,7 @@
     "Editor/Authoring/AuthorGenericFitSegments.cs.meta": "3f04319f690201150a6ff6c2ee4dd5c66351aef08bcf7419d2fdb9f09ed3f32a",
     "Tests/Editor/AuthorFitClearanceTests.cs": "985a0e8e98182a1aca135f76e933084b10103912931093ca921559ef55cab3a5",
     "Tests/Editor/AuthorFitClearanceTests.cs.meta": "cbe1ecb689fa5a6238ce70fe1b05925087da7ad2e68c9ab5c2fcd1b809f1836a",
-    "Tests/Editor/AuthorGenericFitTests.cs": "38fe2fa6788b66befa46ae5cc00e11dbc9a458b19c54cf0de87c725ea8fbc014",
+    "Tests/Editor/AuthorGenericFitTests.cs": "5f4c3f05717b1237c750cb27714fcdf4507813be16e24cd8218d16f731f28aa1",
     "Tests/Editor/AuthorGenericFitTests.cs.meta": "ae545a666c4f2f9a5a50096b944fadb5a69e76c2025d9be8d505f175ea4bba0a",
     "Editor/Authoring/AuthorToeCoverageGeometry.Cavity.cs": "742d86aa86eda53514eb0e5e693ed381712e5db879e4e7ebd1c48e68454629c1",
     "Editor/Authoring/AuthorToeCoverageGeometry.Cavity.cs.meta": "68388d77f1d7733b0626371c7bfb21ef47208e69d1314431e4ce6347d050303b",
@@ -335,8 +335,8 @@
     "Editor/Authoring/AuthorSurfaceIntersectionWindow.ContactArea.cs": "9cf444df18a0f38818670a81d809d51d338d52d4ca2a645439129b221101a3e6",
     "Editor/Authoring/AuthorSurfaceIntersection.ContactArea.cs.meta": "58af36eda10118ea7bfe55a5452c0a7b2ad11d4bc52b0aecfaadbb6697db73da",
     "Editor/Authoring/AuthorSurfaceIntersectionWindow.ContactArea.cs.meta": "bd48f930dc9fa602e779efa516f609dcbb4303fc82354efb7d7195de197b1978",
-    "Editor/Authoring/AuthorFitLocalPatch.cs": "38ab8131045959858d8373b467e9f0a5d7a6ce4a5d0bc5bba6408766cbd121fa",
-    "Editor/Authoring/AuthorFootwearReview.LocalPatch.cs": "375e1d17341d43bc5952aa94a835619b9641654dd632af33d97ff04d3c9d5f42",
+    "Editor/Authoring/AuthorFitLocalPatch.cs": "22151ca0843d29d056b523fa8d6ed2619b12102299bd713f366c1febb52984a3",
+    "Editor/Authoring/AuthorFootwearReview.LocalPatch.cs": "ba89371adb6244c7c20dd74d57c67ea219348a500f228d31ee950a19bc8de856",
     "Editor/Authoring/AuthorFitLocalPatch.cs.meta": "58071f797a190d6ea193121496f1e252ed1ab2a298f999409fe3317353243e19",
     "Editor/Authoring/AuthorFootwearReview.LocalPatch.cs.meta": "903afcc7b250b37b1114d3dddbcaa21234de65f05da0a75de6c3325f57294897",
     "Editor/Authoring/AuthorHandPoses.cs": "155f86806427188c2281d88accdfec79458f5931138e304027920b2cd2b07e25",
@@ -370,7 +370,9 @@
     "Editor/Authoring/AuthorFitFxColliderPose.cs": "d112233078dfe3c8c54cde55a16ead1e719ea3fd6a031aca0d82714b9465b078",
     "Editor/Authoring/AuthorFitFxColliderPose.cs.meta": "857c581f75bef48a74185be138b227b784e14a14afa14727bae98e46079c80c9",
     "Editor/Authoring/AuthorFitSectionClearance.cs": "eceba34d4c3f9d69273ca6c8216aa65aa8bd032a6be6dea1df90acafc35f0315",
-    "Editor/Authoring/AuthorFitSectionClearance.cs.meta": "47d9eb0409d200d30bba7b267c708fa846a3373ba74f4fbad1eeee59ddcb423d"
+    "Editor/Authoring/AuthorFitSectionClearance.cs.meta": "47d9eb0409d200d30bba7b267c708fa846a3373ba74f4fbad1eeee59ddcb423d",
+    "Editor/Authoring/AuthorFitCollapsedFrames.cs": "ef583da1f269547ec8da731a3514f843c703a167470a69870162679995a27606",
+    "Editor/Authoring/AuthorFitCollapsedFrames.cs.meta": "0622010071f2aac1d09a5be74723d7ee0d4c61453fb321807d2bc5cdc5e6dc8a"
   },
   "baseline_files": {
     "BOOTH_NOTICE.md": [
@@ -1223,7 +1225,8 @@
       "34089ebe3a85a857479aa0fa7f817af6b4783419a1ff67e70d169764cb330b12",
       "9f32a97315d6621e05d9f79eccd8f0aa53f30662755469893b617529f2206fa6",
       "041f6fc1b11d04ed30a587cc549fe51216fb8318d305baba9a92715c9fe65006",
-      "953195b4ff6d9e28d3c7635fce1c65bb76f2b78ed7c444a0754800dd9de35cf6"
+      "953195b4ff6d9e28d3c7635fce1c65bb76f2b78ed7c444a0754800dd9de35cf6",
+      "1a183a31aa141a2f114f2508955bb74d501298f6b628996f7df2b8ae29cca098"
     ],
     "Editor/Authoring/AuthorFitLimbClearance.cs": [
       "fe98536421b1b749327a521dab50940650001f559a4a426eb3ca403e0bf84613",
@@ -1250,7 +1253,8 @@
       "0311275a74cd37f5d3e94512007935d41783b15f0372d61414e27e134ada8587",
       "3c32fd04010c8c09ff6ade581996130c47f12999699a838f02aa93d3daa8aa0f",
       "8a07a82248916c0f08cf51f8d1da169430e839c2fe73fe2b1fe30834c24af978",
-      "db0693568e560e532c69f5b2647df399953296fa1b1dc67f56ed9a6a009016a6"
+      "db0693568e560e532c69f5b2647df399953296fa1b1dc67f56ed9a6a009016a6",
+      "38fe2fa6788b66befa46ae5cc00e11dbc9a458b19c54cf0de87c725ea8fbc014"
     ],
     "Editor/Authoring/AuthorParentFollow.cs": [
       "dfc2356b865f0c0107fc24259e02ad9d6d57c06d3af7fbb4827273cdaae458ac",
@@ -1335,7 +1339,8 @@
       "f8ce2c5e295b475f677694750327bd9f92f4d7c9616dc6572795f7995f883ce3",
       "375ab96760de455763e85920bbc007ed8e92ed059ce25d1b551e77a0d09122ca",
       "182a46b68a9b3fe0ce7a9b127fb1dff0bc9d57b19b72f5a0f1232d22b813f2f1",
-      "e5a311b5204aaa6a4cd5251d44ba5fd47f68743d35ac40bb32b31cc9819d8edd"
+      "e5a311b5204aaa6a4cd5251d44ba5fd47f68743d35ac40bb32b31cc9819d8edd",
+      "38ab8131045959858d8373b467e9f0a5d7a6ce4a5d0bc5bba6408766cbd121fa"
     ],
     "Editor/Authoring/AuthorFootwearReview.LocalPatch.cs": [
       "ffa772808254e325ee1f5ad6747f22e20dde6b3e293e0ea24b2c3442dd3c7280",
@@ -1351,7 +1356,8 @@
       "28553aa6c7521dc74c6b1e190cd723e74049254a9b9ee77e0eb06c97855a77f7",
       "206f0c55b11ad3667799da0f7778bc85cedad0b84a53c65dbac2a212fa7be229",
       "48e2b888b39d18561ca15b54128506cfb2d528acd853cf7a4a57375938a5c8ad",
-      "8cef2a57253aa6c36569b0beb99061a12aa9b8585f2dae6536a5ad3f357c965f"
+      "8cef2a57253aa6c36569b0beb99061a12aa9b8585f2dae6536a5ad3f357c965f",
+      "375e1d17341d43bc5952aa94a835619b9641654dd632af33d97ff04d3c9d5f42"
     ],
     "Editor/Authoring/AuthorSurfaceIntersectionCounts.cs": [
       "3d1f5e575994afe8c7ae15ab8558d180af8878c887d5d14cdd70102aafba303b",
@@ -1464,6 +1470,9 @@
     ],
     "Editor/Authoring/AuthorGenericFitGeometry.cs": [
       "4f21a9e602e6d44852d0eb5c68be7664643d47ca589a99f27aea3b413a9ee59a"
+    ],
+    "Editor/Authoring/AuthorFitShading.cs": [
+      "5c3cf5a2af81e111277b970327ab69500d6f2940421ccacef4e8e92e2970d897"
     ]
   }
 }

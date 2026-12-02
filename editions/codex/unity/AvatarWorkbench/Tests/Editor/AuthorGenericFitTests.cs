@@ -15,6 +15,42 @@ namespace AvatarWorkbench.Authoring.Tests
         private readonly List<Object> owned = new List<Object>();
 
         [Test]
+        public void LocalRepairKeepsAuthoredPositionsAtCollapsedFrames()
+        {
+            var points = new[] { Vector3.zero, Vector3.right, Vector3.up,
+                new Vector3(3, 0, 0), new Vector3(4, 0, 0), new Vector3(3, 1, 0) };
+            var indices = new[] { 0, 1, 2, 3, 4, 5 };
+            var mesh = Own(new Mesh { vertices = points, triangles = indices });
+            mesh.RecalculateNormals();
+            var offsets = new[] { Vector3.zero, -.96f * Vector3.right, -.96f * Vector3.up,
+                Vector3.zero, Vector3.zero, .2f * Vector3.up };
+            var shading = new Vector3[points.Length];
+            mesh.AddBlendShapeFrame("Shrink one piece", 100, offsets, shading, shading);
+            var changed = (Vector3[])points.Clone();
+            changed[2] -= .25f * Vector3.up;
+            changed[5] += .15f * Vector3.up;
+            var baseline = AuthorMeshFold.Capture(mesh);
+            var trial = Own(Object.Instantiate(mesh));
+            trial.vertices = changed;
+            Assert.That(AuthorFitClearance.Safe(baseline, trial, changed, indices), Is.False);
+
+            var retained = AuthorFitCollapsedFrames.Capture(mesh, points, indices);
+            Assert.That(retained.Count, Is.EqualTo(1));
+            Assert.That(retained.Vertices(0), Is.EquivalentTo(new[] { 0, 1, 2 }));
+            retained.WritePreviewFrames(trial, changed);
+            Assert.That(AuthorFitClearance.Safe(baseline, trial, changed, indices, mesh), Is.True);
+
+            var saved = Own(Object.Instantiate(mesh));
+            saved.vertices = changed;
+            AuthorFitShading.Transport(saved, points, changed, indices, retained);
+            saved.GetBlendShapeFrameVertices(0, 0, shading, null, null);
+            for (int i = 0; i < 3; i++) Near(changed[i] + shading[i], points[i] + offsets[i]);
+            for (int i = 3; i < 6; i++) Near(shading[i], offsets[i]);
+            Assert.That(saved.GetBlendShapeFrameWeight(0, 0), Is.EqualTo(100));
+            Assert.That(AuthorFitClearance.Safe(baseline, saved, changed, indices, mesh), Is.True);
+        }
+
+        [Test]
         public void LimbSectionsCoverBothKneesWithoutWideningOrMovingTheFeet()
         {
             var rig = AvatarRig("Section preview", .27f, .27f, true);

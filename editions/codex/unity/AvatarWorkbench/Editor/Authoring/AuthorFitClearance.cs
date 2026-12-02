@@ -179,22 +179,26 @@ namespace AvatarWorkbench.Authoring
             }
         }
 
-        internal static bool Safe(AuthorMeshFold.Snapshot baseline, Mesh mesh, Vector3[] trial, int[] faces)
+        internal static bool Safe(AuthorMeshFold.Snapshot baseline, Mesh mesh, Vector3[] trial, int[] faces,
+            Mesh referenceFrames = null)
         {
             var neutral = AuthorMeshFold.Compare(baseline, mesh);
             if (neutral.Turned + neutral.Collapsed != 0) return false;
             if (mesh.blendShapeCount == 0) return true;
             var deltas = new Vector3[trial.Length];
+            var reference = referenceFrames ? new Vector3[trial.Length] : deltas;
             var old = baseline.Positions;
             for (var shape = 0; shape < mesh.blendShapeCount; shape++)
             for (var frame = 0; frame < mesh.GetBlendShapeFrameCount(shape); frame++)
             {
                 mesh.GetBlendShapeFrameVertices(shape, frame, deltas, null, null);
+                if (referenceFrames) referenceFrames.GetBlendShapeFrameVertices(shape, frame, reference, null, null);
                 for (var i = 0; i < faces.Length; i += 3)
                 {
                     var a = faces[i]; var b = faces[i + 1]; var c = faces[i + 2];
                     var ab = deltas[b] - deltas[a]; var ac = deltas[c] - deltas[a];
-                    var refNormal = Vector3.Cross(old[b] - old[a] + ab, old[c] - old[a] + ac);
+                    var refNormal = Vector3.Cross(old[b] - old[a] + (reference[b] - reference[a]),
+                        old[c] - old[a] + (reference[c] - reference[a]));
                     if (refNormal.sqrMagnitude == 0) continue;
                     var next = Vector3.Cross(trial[b] - trial[a] + ab, trial[c] - trial[a] + ac);
                     if (Vector3.Dot(refNormal, next) <= 0 || next.sqrMagnitude <= refNormal.sqrMagnitude * 1e-8f)
@@ -328,13 +332,18 @@ namespace AvatarWorkbench.Authoring
 
             // Keep the restored contact vertices anchored and ease displacement on nearby folding faces.
             internal Vector3[] StabilizeRollback(AuthorMeshFold.Snapshot before, Mesh mesh, int[] faces, Vector3[] points,
-                Action checkpoint = null)
+                Action checkpoint = null, Func<Vector3[], bool> validate = null)
             {
                 var offsets = points.Select((point, i) => point - before.Positions[i]).ToArray();
                 for (var step = 1f; step >= .125f; step *= .5f)
                 {
                     checkpoint?.Invoke();
                     var next = Propose(before.Positions, offsets, step, before.Positions, faces);
+                    if (validate != null)
+                    {
+                        if (validate(next)) return next;
+                        continue;
+                    }
                     mesh.vertices = next;
                     if (Safe(before, mesh, next, faces)) return next;
                 }

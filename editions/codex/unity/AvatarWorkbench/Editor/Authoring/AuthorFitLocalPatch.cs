@@ -9,12 +9,14 @@ namespace AvatarWorkbench.Authoring
     internal sealed class AuthorFitLocalPatch : IDisposable
     {
         readonly SkinnedMeshRenderer cloth;
+        readonly Renderer[] opponents;
         readonly Mesh original, probe;
         readonly float[] weights;
         readonly Vector3[] vertices, world;
         readonly Matrix4x4[] inverses;
         readonly int[] faces, seam;
         readonly AuthorMeshFold.Snapshot snapshot;
+        readonly AuthorFitCollapsedFrames collapsed;
         readonly AuthorSurfaceIntersection.CountFrame[] frames;
         readonly AuthorSurfaceIntersection.EditedContactFrame[] selfFrames;
         readonly Action<int> pose;
@@ -40,6 +42,7 @@ namespace AvatarWorkbench.Authoring
         internal bool Retrying => protectsFailedFrames != null;
         internal int ShapeStateCount => shapeStates?.Length ?? 1;
         internal int ProtectedShoeVertices => forefoot?.ProtectedVertices ?? 0;
+        internal int PreservedCollapsedFrames => collapsed?.Count ?? 0;
         internal long AppearanceBefore => initialAppearance;
         internal long AppearanceAfter => bestAppearance;
         readonly int[] islandByVertex;
@@ -70,6 +73,7 @@ namespace AvatarWorkbench.Authoring
             VisibleBefore = VisibleAfter = visibility?.Select(sample => sample?.Initial ?? -1).ToArray() ?? Array.Empty<int>();
             this.initialAppearance = bestAppearance = initialAppearance;
             cloth = renderer;
+            opponents = layers;
             pose = setPose;
             anchor = selectedPose;
             this.shapeStates = shapeStates;
@@ -78,6 +82,7 @@ namespace AvatarWorkbench.Authoring
             snapshot = AuthorMeshFold.Capture(original);
             vertices = snapshot.Positions;
             faces = snapshot.Indices.SelectMany(slot => slot).ToArray();
+            collapsed = AuthorFitCollapsedFrames.Capture(original, vertices, faces);
             var points = new Dictionary<Vector3, int>();
             seam = new int[vertices.Length];
             for (int i = 0; i < vertices.Length; i++)
@@ -242,7 +247,7 @@ namespace AvatarWorkbench.Authoring
                     {
                         if (choice == 0)
                         {
-                            probe.vertices = restoredMotion;
+                            SetProbeVertices(restoredMotion);
                             Consider(restoredMotion);
                             if (Winner != null)
                             {
@@ -281,13 +286,29 @@ namespace AvatarWorkbench.Authoring
                         for (int i = 0; i < trial.Length; i++)
                             trial[i] = Vector3.LerpUnclamped(vertices[i], firstRejected[i], strength);
                     }
-                    probe.vertices = trial;
+                    SetProbeVertices(trial);
                     var previous = Winner;
                     Consider(trial, isSection);
                     if (Winner != previous) UsedSectionFit = isSection;
                 }
             });
         }
+
+        void SetProbeVertices(Vector3[] trial)
+        {
+            WriteTrialGeometry(probe, trial);
+            if (collapsed == null) return;
+            AuthorFitLimbClearance.RestoreWeights(cloth, weights);
+        }
+
+        internal void WriteTrialGeometry(Mesh target, Vector3[] trial)
+        {
+            target.vertices = trial;
+            collapsed?.WritePreviewFrames(target, trial);
+        }
+
+        internal bool PreservesShapeFrames(Mesh target, Vector3[] trial) =>
+            AuthorFitClearance.Safe(snapshot, target, trial, faces, collapsed == null ? null : original);
 
         internal void SearchAfterMotionFailure(Func<bool[][], bool> protects, Vector3[] restoredPoints, int restoredVertices)
         {
@@ -322,6 +343,12 @@ namespace AvatarWorkbench.Authoring
             var current = After ?? Before;
             var remaining = visibility == null ? null : new int[poseCount];
             long appearance = long.MaxValue;
+            void RetrySection()
+            {
+                if (!repairSectionContact) return;
+                var protectedTrial = ProtectSectionContacts(trial);
+                if (protectedTrial != null) Consider(protectedTrial);
+            }
             if (forefoot != null)
             {
                 CheckPose(anchor);
@@ -359,7 +386,7 @@ namespace AvatarWorkbench.Authoring
             }
             for (int i = 0; i < frames.Length; i++) if (i != anchor && !Body(i)) return;
             if (readAppearance == null && skin.Sum() >= current.Sum(row => row[0])) return;
-            if (!AuthorFitClearance.Safe(snapshot, probe, trial, faces)) return;
+            if (!PreservesShapeFrames(probe, trial)) return;
             if (visibility != null)
                 for (int i = 0; i < poseCount; i++)
                     if (i != anchor && !CheckVisibility(i)) return;
@@ -371,7 +398,9 @@ namespace AvatarWorkbench.Authoring
                 for (int j = 1; j < counts.Length; j++)
                 {
                     counts[j] = measured[i](j, Before[i][j] + 1);
-                    if (counts[j] > Before[i][j]) return;
+                    if (counts[j] <= Before[i][j]) continue;
+                    RetrySection();
+                    return;
                 }
             }
             edited ??= AuthorSurfaceIntersection.EditedContactFrame.ChangedFaces(snapshot, trial);
@@ -380,11 +409,7 @@ namespace AvatarWorkbench.Authoring
                 CheckPose(i);
                 if (selfFrames[i].Preserves(cloth, edited)) continue;
                 SawSelfContactRegression = true;
-                if (repairSectionContact)
-                {
-                    var protectedTrial = ProtectSectionContacts(trial);
-                    if (protectedTrial != null) Consider(protectedTrial);
-                }
+                RetrySection();
                 return;
             }
             if (readAppearance != null)
@@ -401,7 +426,7 @@ namespace AvatarWorkbench.Authoring
             WinningFaces = edited;
         }
 
-        // Keep edits around a joint except where the moved triangles add a crossing at a tested pose.
+        // Keep the section adjustment away from triangles that add a crossing of the cloth or a neighbour.
         Vector3[] ProtectSectionContacts(Vector3[] proposal)
         {
             var rollback = new AuthorFitContactRollback(vertices, snapshot.Indices);
@@ -416,14 +441,39 @@ namespace AvatarWorkbench.Authoring
                     var before = selfFrames[i];
                     var after = new AuthorSurfaceIntersection.EditedContactFrame(cloth, edited);
                     long limit = before.Count(edited);
-                    if (after.Count(edited, limit + 1) <= limit) continue;
-                    crosses = true;
-                    altered |= rollback.Protect(before.ContactsByFace(edited), after.ContactsByFace(edited));
+                    if (after.Count(edited, limit + 1) > limit)
+                    {
+                        crosses = true;
+                        altered |= rollback.Protect(before.ContactsByFace(edited), after.ContactsByFace(edited));
+                    }
+                    var measure = frames[i].CaptureMoving();
+                    for (int layer = 1; layer < opponents.Length; layer++)
+                    {
+                        long baseline = Before[i][layer];
+                        if (measure(layer, baseline + 1) <= baseline) continue;
+                        crosses = true;
+                        var other = opponents[layer];
+                        var added = AuthorSurfaceIntersection.ContactCountsByFace(cloth, other);
+                        cloth.sharedMesh = original;
+                        try
+                        {
+                            AuthorFitLimbClearance.RestoreWeights(cloth, weights);
+                            SetShapeState(i / poseCount);
+                            var previous = AuthorSurfaceIntersection.ContactCountsByFace(cloth, other);
+                            altered |= rollback.Protect(previous, added, face => edited[face.Slot][face.Triangle]);
+                        }
+                        finally
+                        {
+                            cloth.sharedMesh = probe;
+                            AuthorFitLimbClearance.RestoreWeights(cloth, weights);
+                            SetShapeState(i / poseCount);
+                        }
+                    }
                 }
                 if (!crosses) return points;
                 if (!altered || pass == 3) break;
                 points = rollback.Restore(proposal, out _);
-                probe.vertices = points;
+                SetProbeVertices(points);
             }
             return null;
         }
@@ -437,7 +487,9 @@ namespace AvatarWorkbench.Authoring
             try
             {
                 result.vertices = proposal;
-                AuthorFitShading.Transport(result, snapshot.Positions, proposal, faces);
+                var retained = basis == original ? collapsed :
+                    AuthorFitCollapsedFrames.Capture(basis, snapshot.Positions, faces);
+                AuthorFitShading.Transport(result, snapshot.Positions, proposal, faces, retained);
                 result.RecalculateBounds();
                 result.name = basis.name + " · 局部修形";
                 return result;
