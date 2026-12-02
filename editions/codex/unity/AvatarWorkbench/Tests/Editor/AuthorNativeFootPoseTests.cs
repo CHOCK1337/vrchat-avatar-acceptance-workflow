@@ -135,6 +135,28 @@ namespace AvatarWorkbench.Authoring.Tests
             }
         }
 
+        [Test] public void SourceShoeContactsRequireTheSameTriangleOrderEvenWhenTheFitMovedVertices()
+        {
+            var source = new Mesh
+            {
+                vertices = new[] { Vector3.zero, Vector3.right, Vector3.up },
+                triangles = new[] { 0, 1, 2 }
+            };
+            var fitted = Object.Instantiate(source);
+            try
+            {
+                fitted.vertices = new[] { Vector3.forward, Vector3.right, Vector3.up };
+                Assert.That(AuthorFitShoeForefoot.SameTriangleOrder(source, fitted), Is.True);
+                fitted.triangles = new[] { 2, 1, 0 };
+                Assert.That(AuthorFitShoeForefoot.SameTriangleOrder(source, fitted), Is.False);
+            }
+            finally
+            {
+                Object.DestroyImmediate(fitted);
+                Object.DestroyImmediate(source);
+            }
+        }
+
         [Test] public void ShoeRegionDistinguishesTheToeFromTheShinAndTheGap()
         {
             var left = new Vector3(-.16f, .04f, 0);

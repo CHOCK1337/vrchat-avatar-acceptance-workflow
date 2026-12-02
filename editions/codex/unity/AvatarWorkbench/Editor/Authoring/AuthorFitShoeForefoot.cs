@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 
 namespace AvatarWorkbench.Authoring
@@ -18,6 +20,12 @@ namespace AvatarWorkbench.Authoring
         {
             (.70f, 1.13f, .12f, .62f), (.55f, 1.10f, .10f, .45f), (.47f, 1.13f, .12f, .62f)
         };
+        static readonly (float Pitch, float Lift, float Forward)[] ContactOffsets =
+        {
+            (10f, .12f, .075f), (0f, .26f, .075f), (15f, .14f, .075f), (25f, .11f, .08f),
+            (30f, .16f, .06f), (12f, .15f, .15f), (0f, .33f, .115f), (6f, .25f, .18f), (25f, .18f, .155f)
+        };
+        static readonly float[] ContactFades = { .32f, .18f };
 
         readonly AuthorToeCoverageGeometry.Frame[] frames;
         readonly Vector3[] source, local;
@@ -26,12 +34,15 @@ namespace AvatarWorkbench.Authoring
         readonly byte[] sides;
         readonly bool[] pinned;
         readonly byte selectedSides;
+        readonly Vector3[] posed;
+        readonly float[] contactDistances;
 
-        internal int Count => Offsets.Length * Tapers.Length;
+        static int FreeOptions => Offsets.Length * Tapers.Length;
+        internal int Count => FreeOptions + (contactDistances == null ? 0 : ContactOffsets.Length * ContactFades.Length);
         internal int ProtectedVertices => pinned.Count(value => value);
 
         internal AuthorFitShoeForefoot(Animator rig, SkinnedMeshRenderer shoe, AuthorParentFollow follow, byte selectedSides,
-            Vector3[] positions, int[] triangles, int[] seams)
+            Vector3[] positions, int[] triangles, int[] seams, bool[] sourceContacts = null)
         {
             var sample = AuthorToeCoverageGeometry.SampleShoe(rig, shoe, follow);
             if ((selectedSides & sample.Covered) != selectedSides)
@@ -40,6 +51,7 @@ namespace AvatarWorkbench.Authoring
             this.seams = seams;
             source = positions;
             frames = sample.Frames;
+            posed = sample.Points;
             sides = sample.Sides;
             inverse = AuthorFitClearance.SkinInverses(shoe);
             var bones = shoe.bones;
@@ -59,10 +71,26 @@ namespace AvatarWorkbench.Authoring
                 var frame = frames[side - 1];
                 local[i] = frame.Local(sample.Points[i]) / frame.Length;
             }
+            if (sourceContacts?.Any(mark => mark) == true)
+            {
+                var held = Enumerable.Range(0, source.Length).Where(i => sourceContacts[i])
+                    .Select(i => seams[i]).Distinct().ToLookup(i => sides[i]);
+                contactDistances = Enumerable.Range(0, source.Length).Select(i =>
+                {
+                    byte side = sides[i];
+                    if (side == 0 || !held.Contains(side)) return 0f;
+                    return held[side].Min(j => (posed[i] - posed[j]).magnitude) / frames[side - 1].Length;
+                }).ToArray();
+            }
         }
 
         internal void Fill(int choice, Vector3[] result)
         {
+            if (choice >= FreeOptions)
+            {
+                FillWithSourceContacts(choice - FreeOptions, result);
+                return;
+            }
             var offset = Offsets[choice % Offsets.Length];
             var taper = Tapers[choice / Offsets.Length];
             for (int i = 0; i < result.Length; i++)
@@ -79,6 +107,76 @@ namespace AvatarWorkbench.Authoring
                 var step = f.Forward * offset.Forward + f.Up * offset.Up + f.Right * (p.x * offset.Width);
                 result[i] += inverse[j].MultiplyVector(step * (f.Length * front * below));
             }
+        }
+
+        void FillWithSourceContacts(int choice, Vector3[] result)
+        {
+            var adjustment = ContactOffsets[choice % ContactOffsets.Length];
+            float fade = ContactFades[choice / ContactOffsets.Length];
+            for (int i = 0; i < result.Length; i++)
+            {
+                result[i] = source[i];
+                int j = seams[i];
+                byte side = sides[j];
+                if (pinned[i] || (side & selectedSides) == 0 || contactDistances[j] == 0) continue;
+                var point = local[j];
+                var frame = frames[side - 1];
+                var arm = posed[j] - frame.Ankle;
+                var rotated = Quaternion.AngleAxis(-adjustment.Pitch, frame.Right) * arm;
+                var offset = rotated - arm + (frame.Up * adjustment.Lift + frame.Forward * adjustment.Forward) * frame.Length;
+                float width = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(0, fade, contactDistances[j]));
+                float front = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.18f, .73f, point.z));
+                float low = 1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.17f, .60f, point.y));
+                result[i] += inverse[j].MultiplyVector(offset) * (width * front * low);
+            }
+        }
+
+        internal static bool[] SourceContacts(AuthorGarmentFitBuild.FitReport report,
+            AuthorGarmentFitBuild.PartReport shoe, IEnumerable<AuthorGarmentFitBuild.PartReport> neighbors, Mesh fitted)
+        {
+            if (string.IsNullOrEmpty(report.garment) || string.IsNullOrEmpty(report.garmentId)) return null;
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(report.garment);
+            if (!prefab || AuthorAssets.ObjectId(prefab) != report.garmentId) return null;
+
+            SkinnedMeshRenderer Find(Transform root, AuthorGarmentFitBuild.PartReport row)
+            {
+                var part = AuthorGarmentFitReportReview.At(root, row.path);
+                return part && !string.IsNullOrEmpty(row.sourceMesh) &&
+                    AuthorAssets.ObjectId(part.sharedMesh) == row.sourceMesh ? part : null;
+            }
+
+            var original = Find(prefab.transform, shoe);
+            if (!original || !SameTriangleOrder(original.sharedMesh, fitted)) return null;
+            var scene = EditorSceneManager.NewPreviewScene();
+            try
+            {
+                var root = ((GameObject)PrefabUtility.InstantiatePrefab(prefab, scene)).transform;
+                var displayed = Find(root, shoe);
+                if (!displayed) return null;
+                var topology = AuthorMeshFold.Capture(displayed.sharedMesh).Indices;
+                var locked = new bool[displayed.sharedMesh.vertexCount];
+                foreach (var row in neighbors)
+                {
+                    var cloth = Find(root, row);
+                    if (!cloth || cloth == displayed || !cloth.bounds.Intersects(displayed.bounds)) continue;
+                    foreach (var face in AuthorSurfaceIntersection.ContactCountsByFace(displayed, cloth).Keys)
+                    {
+                        var indices = topology[face.Slot];
+                        for (int j = 0; j < 3; j++) locked[indices[3 * face.Triangle + j]] = true;
+                    }
+                }
+                return locked;
+            }
+            finally { EditorSceneManager.ClosePreviewScene(scene); }
+        }
+
+        internal static bool SameTriangleOrder(Mesh reference, Mesh fitted)
+        {
+            if (!reference || !fitted || reference.vertexCount != fitted.vertexCount ||
+                reference.subMeshCount != fitted.subMeshCount) return false;
+            var a = AuthorMeshFold.Capture(reference).Indices;
+            var b = AuthorMeshFold.Capture(fitted).Indices;
+            return a.Zip(b, (original, current) => original.SequenceEqual(current)).All(equal => equal);
         }
 
         internal static bool[] PinIslands(Mesh mesh, Vector3[] positions, int[] triangles, int[] seams, bool[] protectedBones)

@@ -52,7 +52,8 @@ namespace AvatarWorkbench.Authoring
         internal AuthorFitLocalPatch(Animator rig, SkinnedMeshRenderer renderer, Renderer[] layers,
             int selectedPose, Action<int> setPose, AuthorFitVisibleSkin visual = null, Func<long> readAppearance = null,
             long initialAppearance = 0, Func<bool> checkAdditionalEvidence = null,
-            byte shoeSides = 0, AuthorParentFollow parents = null, (int Key, float Weight)[] shapeStates = null)
+            byte shoeSides = 0, AuthorParentFollow parents = null, (int Key, float Weight)[] shapeStates = null,
+            bool[] sourceContacts = null)
         {
             this.visual = visual;
             this.readAppearance = readAppearance;
@@ -92,7 +93,7 @@ namespace AvatarWorkbench.Authoring
             if (shoeSides != 0)
             {
                 CheckPose(1);
-                forefoot = new AuthorFitShoeForefoot(rig, cloth, parents, shoeSides, vertices, faces, seam);
+                forefoot = new AuthorFitShoeForefoot(rig, cloth, parents, shoeSides, vertices, faces, seam, sourceContacts);
                 CheckPose(anchor);
                 probe = Object.Instantiate(original);
                 return;

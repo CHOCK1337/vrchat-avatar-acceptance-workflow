@@ -307,8 +307,18 @@ namespace AvatarWorkbench.Authoring
                             };
                         }
                     }
+                    bool[] sourceContacts = null;
+                    if (fittingForefoot)
+                    {
+                        var visible = report.parts.Where(row =>
+                        {
+                            var raw = AuthorGarmentFitReportReview.At(binding.outfit, row.path);
+                            return raw && raw != binding.garment && built.parts.TryGetValue(raw, out var layer) && layers.Contains(layer);
+                        });
+                        sourceContacts = AuthorFitShoeForefoot.SourceContacts(report, part, visible, original);
+                    }
                     search = new AuthorFitLocalPatch(builtRig, cloth, layers, anchor, pose, visual,
-                        readAppearance, beforeAppearance, checkGrips, view?.ShoeSides ?? 0, parents, shapeStates);
+                        readAppearance, beforeAppearance, checkGrips, view?.ShoeSides ?? 0, parents, shapeStates, sourceContacts);
                 }
                 catch
                 {
