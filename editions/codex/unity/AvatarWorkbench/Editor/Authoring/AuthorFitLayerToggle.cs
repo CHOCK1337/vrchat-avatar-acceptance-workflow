@@ -15,20 +15,21 @@ namespace AvatarWorkbench.Authoring
             internal string[] RenderPaths, Menus;
             internal bool[][] Visible;
             internal bool[] Worn;
-            internal int Target;
+            internal int[] Targets;
         }
 
         readonly GameObject source;
         readonly AuthorGarmentFitBuild.FitReport report;
         readonly Hash128 sourceHash;
-        readonly string menuPath, outfitPath, layerPath;
+        readonly string menuPath, outfitPath;
+        readonly string[] layerPaths;
         Readback original;
         internal int Step { get; private set; }
         internal bool Verified => Step == 2;
         internal GameObject Saved { get; private set; }
 
         internal AuthorFitLayerToggle(GameObject candidate, AuthorGarmentFitBuild.FitReport basis, Hash128 expectedHash,
-            GameObject built, Transform outfit, Renderer layer)
+            GameObject built, Transform outfit, params Renderer[] layers)
         {
             source = candidate;
             report = basis;
@@ -38,17 +39,23 @@ namespace AvatarWorkbench.Authoring
                 throw new InvalidOperationException("请先核实能穿脱整衣的菜单，再试测内搭联动。");
 
             outfitPath = AnimationUtility.CalculateTransformPath(outfit, built.transform);
-            layerPath = AnimationUtility.CalculateTransformPath(layer.transform, built.transform);
-            if (string.IsNullOrEmpty(layerPath) || layerPath == basis.targetBody || layer.transform.IsChildOf(outfit))
-                throw new InvalidOperationException("请选择新衣装以外的一层原穿搭。");
-
-            var originalLayer = At(source.transform, layerPath);
-            var renderer = originalLayer.GetComponent<Renderer>();
-            if (!renderer || renderer.GetType() != layer.GetType() ||
-                AuthorSurfaceIntersection.MeshOf(renderer) != AuthorSurfaceIntersection.MeshOf(layer))
-                throw new InvalidOperationException("构建中的所选层无法与原候选网格唯一对应。可在候选中手动关联。");
-
-            ValidateTarget(originalLayer, renderer);
+            if (layers.Length == 0)
+                throw new InvalidOperationException("请先选择要随穿衣收起的原穿搭。");
+            layerPaths = layers.Select(layer =>
+            {
+                if (!layer || !layer.transform.IsChildOf(built.transform) || layer.transform.IsChildOf(outfit))
+                    throw new InvalidOperationException("请选择新衣装以外的原穿搭。");
+                var path = AnimationUtility.CalculateTransformPath(layer.transform, built.transform);
+                if (string.IsNullOrEmpty(path) || path == basis.targetBody)
+                    throw new InvalidOperationException("请选择身体以外的原穿搭。");
+                var originalLayer = At(source.transform, path);
+                var renderer = originalLayer.GetComponent<Renderer>();
+                if (!renderer || renderer.GetType() != layer.GetType() ||
+                    AuthorSurfaceIntersection.MeshOf(renderer) != AuthorSurfaceIntersection.MeshOf(layer))
+                    throw new InvalidOperationException("无法与原候选唯一对应「" + path + "」。可在候选中手动关联。");
+                ValidateTarget(originalLayer, renderer, path);
+                return path;
+            }).Distinct(StringComparer.Ordinal).ToArray();
             var sourceOutfit = At(source.transform, outfitPath);
             var itemType = AuthorBridge.Ma("ModularAvatarMenuItem");
             var labels = basis.menuLabel.Split(new[] { " › " }, StringSplitOptions.None);
@@ -75,12 +82,12 @@ namespace AvatarWorkbench.Authoring
             return hits[0];
         }
 
-        static void ValidateTarget(Transform target, Renderer renderer)
+        static void ValidateTarget(Transform target, Renderer renderer, string path)
         {
             var sync = AuthorBridge.Ma("ModularAvatarBlendshapeSync");
             if (target.childCount != 0 || target.GetComponents<Component>().Any(c =>
                 !c || (c != target && c != renderer && !(c is MeshFilter) && c.GetType() != sync)))
-                throw new InvalidOperationException("这个节点包含其他部件。请在候选中手动选择只影响所需衣层的做法。");
+                throw new InvalidOperationException($"「{path}」节点包含其他部件。请在候选中手动选择只影响所需衣层的做法。");
             var descriptor = target.GetComponentInParent(AuthorBridge.Find("VRC.SDK3.Avatars.Components.VRCAvatarDescriptor"), true);
             if (descriptor)
                 using (var data = new SerializedObject(descriptor))
@@ -90,7 +97,7 @@ namespace AvatarWorkbench.Authoring
                         if (member.propertyType == SerializedPropertyType.ObjectReference &&
                             (member.objectReferenceValue == renderer || member.objectReferenceValue == target ||
                              member.objectReferenceValue == target.gameObject))
-                            throw new InvalidOperationException("所选层被角色描述符用于面部或表情等设置，请手动复核。");
+                            throw new InvalidOperationException($"「{path}」被角色描述符用于面部或表情等设置，请手动复核。");
                 }
         }
 
@@ -104,7 +111,7 @@ namespace AvatarWorkbench.Authoring
         void Attach(GameObject avatar)
         {
             var menu = At(avatar.transform, menuPath);
-            var target = At(avatar.transform, layerPath);
+            var targets = layerPaths.Select(path => At(avatar.transform, path)).ToArray();
             var type = AuthorBridge.Ma("ModularAvatarObjectToggle");
             if (type == null) throw new InvalidOperationException("当前项目缺少 MA Object Toggle。");
             var rule = menu.gameObject.AddComponent(type);
@@ -113,12 +120,15 @@ namespace AvatarWorkbench.Authoring
                 var entries = data.FindProperty("m_objects");
                 if (entries == null || !entries.isArray)
                     throw new InvalidOperationException("当前 MA 无法写入对象开关规则。");
-                entries.arraySize = 1;
-                var item = entries.GetArrayElementAtIndex(0);
-                var reference = item.FindPropertyRelative("Object");
-                reference.FindPropertyRelative("referencePath").stringValue = layerPath;
-                reference.FindPropertyRelative("targetObject").objectReferenceValue = target.gameObject;
-                item.FindPropertyRelative("Active").boolValue = false;
+                entries.arraySize = targets.Length;
+                for (int i = 0; i < targets.Length; i++)
+                {
+                    var item = entries.GetArrayElementAtIndex(i);
+                    var reference = item.FindPropertyRelative("Object");
+                    reference.FindPropertyRelative("referencePath").stringValue = layerPaths[i];
+                    reference.FindPropertyRelative("targetObject").objectReferenceValue = targets[i].gameObject;
+                    item.FindPropertyRelative("Active").boolValue = false;
+                }
                 data.ApplyModifiedPropertiesWithoutUndo();
             }
         }
@@ -151,8 +161,8 @@ namespace AvatarWorkbench.Authoring
             var window = ScriptableObject.CreateInstance<AuthorFootwearReview>();
             try
             {
-                window.Open(avatar, null, layerPath + " · 穿脱联动");
-                return window.ReadLayerMenu(report.menuLabel, outfitPath, report.targetBody, layerPath, original);
+                window.Open(avatar, null, "原穿搭联动 · " + layerPaths.Length + " 层");
+                return window.ReadLayerMenu(report.menuLabel, outfitPath, report.targetBody, layerPaths, original);
             }
             finally { Object.DestroyImmediate(window); }
         }
@@ -173,18 +183,23 @@ namespace AvatarWorkbench.Authoring
         internal static void ValidateReadback(Readback baseline, Readback trial)
         {
             if (!baseline.Menus.SequenceEqual(trial.Menus) || !baseline.RenderPaths.SequenceEqual(trial.RenderPaths) ||
-                baseline.Target != trial.Target || !baseline.Worn.SequenceEqual(trial.Worn))
+                !baseline.Targets.SequenceEqual(trial.Targets) || !baseline.Worn.SequenceEqual(trial.Worn))
                 throw new InvalidOperationException("构建后的菜单、衣层或穿脱状态发生了意外变化。原候选可以继续使用。");
 
             for (int frame = 0; frame < baseline.Visible.Length; frame++)
             {
                 var before = baseline.Visible[frame];
                 var after = trial.Visible[frame];
-                bool visible = !baseline.Worn[frame] && before[baseline.Target];
-                if (after[baseline.Target] != visible)
-                    throw new InvalidOperationException("所选层未能在穿衣时隐藏或脱衣时恢复。原候选可以继续使用。");
-                if (Enumerable.Range(0, before.Length).Any(i => i != baseline.Target && before[i] != after[i]))
-                    throw new InvalidOperationException("穿脱联动影响了其他可见部件。原候选可以继续使用。");
+                for (int i = 0; i < before.Length; i++)
+                {
+                    bool selected = Array.IndexOf(baseline.Targets, i) >= 0;
+                    bool expected = before[i] && (!selected || !baseline.Worn[frame]);
+                    if (after[i] == expected) continue;
+                    var part = baseline.RenderPaths[i];
+                    throw new InvalidOperationException(selected
+                        ? $"「{part}」未能随穿衣收起或脱衣恢复。原候选可以继续使用。"
+                        : $"穿脱联动影响了其他部件「{part}」。原候选可以继续使用。");
+                }
             }
         }
 
@@ -196,7 +211,7 @@ namespace AvatarWorkbench.Authoring
             var basis = JsonUtility.FromJson<AuthorGarmentFitBuild.FitReport>(JsonUtility.ToJson(report));
             basis.status = "NeedsReview";
             return Saved = AuthorFitVariant.Save(source, basis, "LayerToggleTrial", Attach,
-                $"整衣开关「{report.menuLabel}」穿上时收起「{layerPath}」，脱下时恢复其原状态。已验证默认、脱衣、穿衣、再脱、再穿及其他可见层。请核对穿衣后的覆盖与动作。");
+                $"整衣开关「{report.menuLabel}」穿上时收起「{string.Join("」、「", layerPaths)}」，脱下时恢复各自的原状态。已验证默认、脱衣、穿衣、再脱、再穿及其他可见层。请核对穿衣后的覆盖与动作。");
         }
     }
 }

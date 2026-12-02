@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -9,6 +10,9 @@ namespace AvatarWorkbench.Authoring
     {
         AuthorFitLayerToggle layerToggle;
         string layerToggleMessage;
+        bool showLayerToggleChoices;
+        Renderer[] layerToggleChoices = Array.Empty<Renderer>();
+        readonly HashSet<Renderer> selectedLayersForToggle = new HashSet<Renderer>();
 
         void BeginLayerToggle()
         {
@@ -18,10 +22,52 @@ namespace AvatarWorkbench.Authoring
                 !originalLayers.Any(layer => layer.Renderer == reportOpponent && layer.Crossings > 0))
                 throw new InvalidOperationException("请从有交线的原穿搭列表选择要联动的一层。");
 
+            StartLayerToggle(new[] { reportOpponent });
+        }
+
+        internal Renderer[] LayerToggleChoices()
+        {
+            if (!reportOutfit || !fitReport.builtMenuVerified) return Array.Empty<Renderer>();
+            var contacts = fitReport.parts.SelectMany(part => part.originalLayerContacts ??
+                Array.Empty<AuthorGarmentFitBuild.OriginalLayerContact>())
+                .Where(layer => layer.crossings?.Any(count => count > 0) == true)
+                .ToLookup(layer => layer.path, StringComparer.Ordinal);
+            var checkedLayers = new HashSet<Renderer>(originalLayers.Where(layer => layer.Crossings > 0)
+                .Select(layer => layer.Renderer));
+            return VisibleOriginalLayers(parts, reportOutfit, reportBody, reportOwned).Where(renderer =>
+            {
+                var path = paths[Array.IndexOf(parts, renderer)];
+                var mesh = AuthorSurfaceIntersection.MeshOf(renderer);
+                if (Array.IndexOf(paths, path) != Array.LastIndexOf(paths, path) || !mesh || !EditorUtility.IsPersistent(mesh))
+                    return false;
+                if (checkedLayers.Contains(renderer)) return true;
+                if (!contacts.Contains(path)) return false;
+                var identity = AuthorAssets.ObjectId(mesh);
+                return contacts[path].All(layer => layer.meshId == identity);
+            }).OrderBy(layer => paths[Array.IndexOf(parts, layer)], StringComparer.Ordinal).ToArray();
+        }
+
+        internal void BeginBatchLayerToggle(Renderer[] selected)
+        {
+            var available = LayerToggleChoices();
+            if (selected.Distinct().Count() < 2 || selected.Any(layer => !available.Contains(layer)) || layerScan != null)
+                throw new InvalidOperationException("请从当前可见、已记录交线的原穿搭中选择至少两层。");
+            StartLayerToggle(selected);
+        }
+
+        void StartLayerToggle(Renderer[] selected)
+        {
             ClearLayerToggle(null);
-            layerToggle = new AuthorFitLayerToggle(reportCandidate, fitReport, reportCandidateHash, copy, reportOutfit, reportOpponent);
+            layerToggle = new AuthorFitLayerToggle(reportCandidate, fitReport, reportCandidateHash, copy, reportOutfit, selected);
             layerToggleMessage = "正在读取原候选的实际穿脱";
             Repaint();
+        }
+
+        void ForgetLayerToggleChoices()
+        {
+            showLayerToggleChoices = false;
+            layerToggleChoices = Array.Empty<Renderer>();
+            selectedLayersForToggle.Clear();
         }
 
         void UpdateLayerToggle()
@@ -60,6 +106,7 @@ namespace AvatarWorkbench.Authoring
                     GUILayout.Button("试测穿衣时收起所选层"))
                     try { BeginLayerToggle(); }
                     catch (InvalidOperationException error) { ClearLayerToggle(error.Message); }
+                if (layerToggle == null && reportOutfit && fitReport.builtMenuVerified) DrawLayerToggleChoices();
             }
             else if (!layerToggle.Verified && GUILayout.Button("取消穿脱试测"))
                 ClearLayerToggle("已取消穿脱试测。");
@@ -81,7 +128,37 @@ namespace AvatarWorkbench.Authoring
                 EditorGUILayout.LabelField(layerToggleMessage, EditorStyles.wordWrappedMiniLabel);
         }
 
-        internal AuthorFitLayerToggle.Readback ReadLayerMenu(string menu, string outfitPath, string bodyPath, string targetPath,
+        void DrawLayerToggleChoices()
+        {
+            bool expanded = EditorGUILayout.Foldout(showLayerToggleChoices, "穿衣时同时收起多层", true);
+            if (expanded && !showLayerToggleChoices) RefreshLayerToggleChoices();
+            showLayerToggleChoices = expanded;
+            if (!expanded) return;
+            if (layerToggleChoices.Length < 2)
+            {
+                EditorGUILayout.LabelField("当前报告中少于两层可唯一绑定的原穿搭。", EditorStyles.wordWrappedMiniLabel);
+                return;
+            }
+            foreach (var renderer in layerToggleChoices)
+            {
+                string label = paths[Array.IndexOf(parts, renderer)];
+                if (EditorGUILayout.ToggleLeft(label, selectedLayersForToggle.Contains(renderer)))
+                    selectedLayersForToggle.Add(renderer);
+                else selectedLayersForToggle.Remove(renderer);
+            }
+            using (new EditorGUI.DisabledScope(selectedLayersForToggle.Count < 2))
+                if (GUILayout.Button("用同一开关试测已选各层"))
+                    try { BeginBatchLayerToggle(layerToggleChoices.Where(selectedLayersForToggle.Contains).ToArray()); }
+                    catch (InvalidOperationException error) { ClearLayerToggle(error.Message); }
+        }
+
+        void RefreshLayerToggleChoices()
+        {
+            layerToggleChoices = LayerToggleChoices();
+            selectedLayersForToggle.IntersectWith(layerToggleChoices);
+        }
+
+        internal AuthorFitLayerToggle.Readback ReadLayerMenu(string menu, string outfitPath, string bodyPath, string[] targetPaths,
             bool original)
         {
             if (!copy) throw new InvalidOperationException(error ?? "无法构建穿脱试测。");
@@ -96,19 +173,23 @@ namespace AvatarWorkbench.Authoring
                 return index;
             }
 
-            int target = TargetIndex(targetPath);
+            var targets = targetPaths.Select(TargetIndex).ToArray();
             int body = TargetIndex(bodyPath);
             var outfit = AuthorReviewLocations.Find(copy.transform, outfitPath, out var outfitMatch);
-            if (outfitMatch != ReviewLocationMatch.Exact || parts[target].transform.IsChildOf(outfit[0]))
+            if (outfitMatch != ReviewLocationMatch.Exact || targets.Any(index => parts[index].transform.IsChildOf(outfit[0])))
                 throw new InvalidOperationException("构建后衣装与所选层的归属已改变。");
-            if (original && AuthorFitLayerToggle.ExistingVisibilityTrack(copy, targetPath))
-                throw new InvalidOperationException("所选层已由原菜单或动画控制显示。请在候选中合并原有切换逻辑。");
+            if (original)
+            {
+                var controlled = targetPaths.FirstOrDefault(path => AuthorFitLayerToggle.ExistingVisibilityTrack(copy, path));
+                if (controlled != null)
+                    throw new InvalidOperationException($"「{controlled}」已有菜单或动画控制显示。请在候选中合并原有切换逻辑。");
+            }
 
             var owned = parts.Select((r, i) => (renderer: r, index: i)).Where(p => p.renderer.transform.IsChildOf(outfit[0]))
                 .Select(p => p.index).ToArray();
             int[] switches = { 0, 1, 2, 1, 2 };
             var states = new AuthorFitLayerToggle.Readback {
-                Target = target, RenderPaths = paths.ToArray(), Visible = new bool[switches.Length][], Worn = new bool[switches.Length],
+                Targets = targets, RenderPaths = paths.ToArray(), Visible = new bool[switches.Length][], Worn = new bool[switches.Length],
                 Menus = WorkbenchGesturePreview.ReadMenu(copy).Select(c => c.Path + "|" + c.Type + "|" + c.Parameter + "|" + c.Value).ToArray()
             };
             for (int frame = 0; frame < switches.Length; frame++)
@@ -120,8 +201,9 @@ namespace AvatarWorkbench.Authoring
                 if (!shown[body] || (value != 0 && worn != (value == 2)))
                     throw new InvalidOperationException("实际开关无法反复穿脱整衣并保持身体可见。");
             }
-            if (original && !states.Visible[2][target])
-                throw new InvalidOperationException("所选层在当前换装菜单的穿衣状态下已经隐藏。");
+            if (original)
+                foreach (int target in targets.Where(index => !states.Visible[2][index]))
+                    throw new InvalidOperationException($"「{paths[target]}」已经在当前穿衣状态下隐藏。");
             return states;
         }
     }

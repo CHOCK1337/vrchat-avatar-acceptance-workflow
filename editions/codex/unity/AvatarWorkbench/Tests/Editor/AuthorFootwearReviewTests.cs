@@ -276,7 +276,7 @@ namespace AvatarWorkbench.Authoring.Tests
         public void LayerToggleMustRestoreTheSelectedLayerWithoutTakingOverTheOthers()
         {
             AuthorFitLayerToggle.Readback Frames(params bool[] layer) => new AuthorFitLayerToggle.Readback {
-                Target = 1,
+                Targets = new[] { 1 },
                 RenderPaths = new[] { "Body", "Underlay", "Tail", "Dress" },
                 Menus = new[] { "Dress toggle" },
                 Worn = new[] { true, false, true, false, true },
@@ -291,6 +291,35 @@ namespace AvatarWorkbench.Authoring.Tests
             trial.Visible[3][1] = true;
             trial.Visible[2][2] = false;
             Assert.Throws<System.InvalidOperationException>(() => AuthorFitLayerToggle.ValidateReadback(original, trial));
+        }
+
+        [Test]
+        public void LayerToggleBatchChecksEachSelectedLayerAndKeepsUnselectedVisibility()
+        {
+            var worn = new[] { true, false, true, false, true };
+            var original = new AuthorFitLayerToggle.Readback {
+                Targets = new[] { 1, 2 },
+                RenderPaths = new[] { "Body", "Underlay", "Tail", "Hair", "Cape" },
+                Menus = new[] { "Cape toggle" },
+                Worn = worn,
+                Visible = worn.Select((on, i) => new[] { true, true, i != 1, true, on }).ToArray(),
+            };
+            var trial = new AuthorFitLayerToggle.Readback {
+                Targets = original.Targets,
+                RenderPaths = original.RenderPaths,
+                Menus = original.Menus,
+                Worn = worn,
+                Visible = original.Visible.Select((visibility, i) =>
+                    visibility.Select((shown, target) => shown && (!worn[i] || !original.Targets.Contains(target))).ToArray()).ToArray(),
+            };
+            Assert.DoesNotThrow(() => AuthorFitLayerToggle.ValidateReadback(original, trial));
+            trial.Visible[1][2] = true;
+            Assert.That(Assert.Throws<System.InvalidOperationException>(() => AuthorFitLayerToggle.ValidateReadback(original, trial)).Message,
+                Does.Contain("Tail"));
+            trial.Visible[1][2] = false;
+            trial.Visible[2][3] = false;
+            Assert.That(Assert.Throws<System.InvalidOperationException>(() => AuthorFitLayerToggle.ValidateReadback(original, trial)).Message,
+                Does.Contain("Hair"));
         }
 
         [Test]

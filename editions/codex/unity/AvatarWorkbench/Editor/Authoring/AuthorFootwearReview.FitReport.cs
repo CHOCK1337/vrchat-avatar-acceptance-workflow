@@ -120,6 +120,7 @@ namespace AvatarWorkbench.Authoring
             StopLocalPatch(null);
             StopOriginalLayerScan(null);
             ClearLayerToggle(null);
+            ForgetLayerToggleChoices();
             if (reportInspection) reportInspection.ReleasePreview(copy);
             reportInspection = null;
             reportGarment = reportBody = null;

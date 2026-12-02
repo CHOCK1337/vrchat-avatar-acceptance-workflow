@@ -111,6 +111,7 @@ namespace AvatarWorkbench.Authoring
                 layerScan = null;
                 originalLayers = scan.Layers.OrderByDescending(layer => layer.Crossings)
                     .ThenBy(layer => layer.Path, StringComparer.Ordinal).ToArray();
+                if (showLayerToggleChoices) RefreshLayerToggleChoices();
                 int failed = originalLayers.Count(layer => layer.Error != null);
                 int touching = originalLayers.Count(layer => layer.Crossings > 0);
                 layerStatus = originalLayers.Length == 0 ? "当前穿搭没有其他可见网格。" :
@@ -190,10 +191,8 @@ namespace AvatarWorkbench.Authoring
                 if (GUILayout.Button("定位所选层与衣片的交线")) SelectReportOpponent(matches[layerChoice].Renderer);
             }
             if (reportOpponent != reportBody)
-            {
                 EditorGUILayout.LabelField("当前对照　" + OriginalLayerPath(Array.IndexOf(parts, reportOpponent)), EditorStyles.wordWrappedMiniLabel);
-                DrawLayerToggle();
-            }
+            DrawLayerToggle();
             if (!originalLayers.Any(layer => layer.Error != null)) return;
             showLayerErrors = EditorGUILayout.Foldout(showLayerErrors, "查看未测量的部件", true);
             if (showLayerErrors)
