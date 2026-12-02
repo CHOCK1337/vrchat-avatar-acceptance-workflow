@@ -100,6 +100,7 @@ namespace AvatarWorkbench.Authoring
 
         void ForgetReport()
         {
+            StopDrivenNeighbor();
             StopLocalPatch(null);
             StopOriginalLayerScan(null);
             ClearLayerToggle(null);
@@ -120,6 +121,7 @@ namespace AvatarWorkbench.Authoring
 
         void ChangeReportGrip(int grip)
         {
+            StopDrivenNeighbor();
             StopLocalPatch(null);
             StopOriginalLayerScan(null);
             ClearLayerToggle(null);
@@ -143,7 +145,11 @@ namespace AvatarWorkbench.Authoring
                 int nextGrip = EditorGUILayout.Popup("手势", Array.IndexOf(options, reportGrip), options.Select(AuthorHandPoses.Label).ToArray());
                 if (options[nextGrip] != reportGrip) ChangeReportGrip(options[nextGrip]);
             }
-            if (reportGrip == 0) DrawLocalPatch();
+            if (reportGrip == 0)
+            {
+                DrawDrivenNeighbor();
+                if (drivenTrial == null) DrawLocalPatch();
+            }
             DrawOriginalLayers();
             int next = GUILayout.Toolbar(mode, reportOpponent == reportBody ? ReportModes : LayerModes);
             if (next != mode)

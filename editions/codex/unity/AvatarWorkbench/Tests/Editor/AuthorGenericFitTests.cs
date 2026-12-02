@@ -30,6 +30,13 @@ namespace AvatarWorkbench.Authoring.Tests
             Assert.That(r.length, Is.EqualTo(neutral.length));
         }
 
+        [Test]
+        public void DrivenShapeSamplingIncludesMixedIntervalsAndNonzeroDefault()
+        {
+            var values = AuthorFootwearReview.DrivenShapeStops(new[] { 1f, .75f, .5f, 0f, .75f }, .25f);
+            Assert.That(values, Is.EqualTo(new[] { 0f, .125f, .25f, .375f, .5f, .625f, .75f, .875f, 1f }));
+        }
+
         [TearDown]
         public void Release()
         {
