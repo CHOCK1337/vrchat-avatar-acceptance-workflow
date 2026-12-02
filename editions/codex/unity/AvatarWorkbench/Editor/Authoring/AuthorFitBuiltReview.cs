@@ -373,47 +373,52 @@ namespace AvatarWorkbench.Authoring
             if (report.builtMenuVerified)
             {
                 var refined = new HashSet<string>();
-                foreach (var entry in editable.Values.OrderByDescending(entry => entry.row.builtAfter.Sum()))
+                var pairs = editable.Values.Where(entry => entry.row.builtAfter.Any(n => n != 0))
+                    .OrderByDescending(entry => entry.row.builtAfter.Sum())
+                    .SelectMany(entry => entry.row.clearancePeers.OrderBy(name => name, StringComparer.Ordinal)
+                        .Where(editable.ContainsKey).Select(path => (First: entry, Second: editable[path])))
+                    .Where(pair => pair.First.part != pair.Second.part && pair.First.raw.sharedMesh != pair.Second.raw.sharedMesh)
+                    .ToArray();
+                for (int index = 0; index < pairs.Length; index++)
                 {
+                    var (entry, peer) = pairs[index];
                     var row = entry.row;
-                    if (refined.Contains(row.path) || row.builtAfter.All(n => n == 0)) continue;
-                    foreach (var path in row.clearancePeers.OrderBy(name => name, StringComparer.Ordinal))
+                    string path = peer.row.path;
+                    if (refined.Contains(row.path) || refined.Contains(path) ||
+                        !AuthorFitPairPatch.Part.Matches(entry.raw, entry.part) ||
+                        !AuthorFitPairPatch.Part.Matches(peer.raw, peer.part)) continue;
+                    string step = $"协同检查衣片 {index + 1}/{pairs.Length} · {entry.part.name} 与 {peer.part.name}";
+                    float fraction = .946f + .005f * (index + 1) / pairs.Length;
+                    Action checkpoint = () => progress?.Invoke(step, fraction);
+                    checkpoint();
+                    using (var first = new AuthorFitPairPatch.Part(entry.raw, entry.part, row.correctionBaseline, row.handChecks))
+                    using (var second = new AuthorFitPairPatch.Part(peer.raw, peer.part, peer.row.correctionBaseline, peer.row.handChecks))
                     {
-                        if (refined.Contains(path) || !editable.TryGetValue(path, out var peer) ||
-                            peer.part == entry.part || peer.raw.sharedMesh == entry.raw.sharedMesh ||
-                            !AuthorFitPairPatch.Part.Matches(entry.raw, entry.part) ||
-                            !AuthorFitPairPatch.Part.Matches(peer.raw, peer.part)) continue;
-                        Action checkpoint = () => progress?.Invoke("协同检查衣片 " + entry.part.name + " 与 " + peer.part.name, .948f);
-                        using (var first = new AuthorFitPairPatch.Part(entry.raw, entry.part, row.correctionBaseline, row.handChecks))
-                        using (var second = new AuthorFitPairPatch.Part(peer.raw, peer.part, peer.row.correctionBaseline, peer.row.handChecks))
+                        var patch = AuthorFitPairPatch.Search(rig, authored, first, second, builtBody, body,
+                            clothingLayers, authoredLayers, Pose, parents.Apply, checkpoint);
+                        if (patch == null)
                         {
-                            var patch = AuthorFitPairPatch.Search(rig, authored, first, second, builtBody, body,
-                                clothingLayers, authoredLayers, Pose, parents.Apply, checkpoint);
-                            if (patch == null)
-                            {
-                                row.summary += " 与 " + path + " 的协同调整未通过逐姿复核。";
-                                continue;
-                            }
-                            var firstGrip = patch.FirstGrip?.UpdateReport(row.handChecks);
-                            var secondGrip = patch.SecondGrip?.UpdateReport(peer.row.handChecks);
-                            first.Prepare(patch.First);
-                            second.Prepare(patch.Second);
-                            first.Keep(owned);
-                            second.Keep(owned);
-                            row.builtAfter = patch.FirstCounts;
-                            peer.row.builtAfter = patch.SecondCounts;
-                            row.builtCorrection = peer.row.builtCorrection = true;
-                            if (firstGrip != null) row.handChecks = firstGrip;
-                            if (secondGrip != null) peer.row.handChecks = secondGrip;
-                            row.summary += " 已与 " + path + " 协同调整接触区。两层交面 " + string.Join(" / ", patch.PairCounts) + "。";
-                            peer.row.summary += " 已与 " + row.path + " 协同调整接触区。";
-                            refined.Add(row.path);
-                            refined.Add(path);
+                            row.summary += " 与 " + path + " 的协同调整未通过逐姿复核。";
+                            continue;
                         }
-                        AuthorSkinnedBounds.ExpandToSampledPoses(entry.raw, entry.part, EveryPose);
-                        AuthorSkinnedBounds.ExpandToSampledPoses(peer.raw, peer.part, EveryPose);
-                        break;
+                        var firstGrip = patch.FirstGrip?.UpdateReport(row.handChecks);
+                        var secondGrip = patch.SecondGrip?.UpdateReport(peer.row.handChecks);
+                        first.Prepare(patch.First);
+                        second.Prepare(patch.Second);
+                        first.Keep(owned);
+                        second.Keep(owned);
+                        row.builtAfter = patch.FirstCounts;
+                        peer.row.builtAfter = patch.SecondCounts;
+                        row.builtCorrection = peer.row.builtCorrection = true;
+                        if (firstGrip != null) row.handChecks = firstGrip;
+                        if (secondGrip != null) peer.row.handChecks = secondGrip;
+                        row.summary += " 已与 " + path + " 协同调整接触区。两层交面 " + string.Join(" / ", patch.PairCounts) + "。";
+                        peer.row.summary += " 已与 " + row.path + " 协同调整接触区。";
+                        refined.Add(row.path);
+                        refined.Add(path);
                     }
+                    AuthorSkinnedBounds.ExpandToSampledPoses(entry.raw, entry.part, EveryPose);
+                    AuthorSkinnedBounds.ExpandToSampledPoses(peer.raw, peer.part, EveryPose);
                 }
             }
             var originalLayers = AuthorFitLayerClearance.VisibleLayers(VisibleOriginalLayers(

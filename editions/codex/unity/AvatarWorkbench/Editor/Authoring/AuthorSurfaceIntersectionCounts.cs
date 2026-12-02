@@ -68,19 +68,33 @@ namespace AvatarWorkbench.Authoring
         {
             readonly Renderer moving;
             readonly Vector3 origin;
-            readonly PreparedLayer[] layers;
+            readonly FixedLayer[] layers;
+            readonly Action checkpoint;
             FixedContacts reference;
 
             internal CountFrame(Renderer moving, params Renderer[] opponents)
+                : this(moving, opponents, null, null) { }
+
+            CountFrame(Renderer moving, Renderer[] opponents, Action checkpoint, CountFrame other)
             {
                 this.moving = moving;
+                this.checkpoint = checkpoint;
                 origin = moving.localToWorldMatrix.MultiplyPoint3x4(Vector3.zero);
-                layers = new PreparedLayer[opponents.Length];
+                bool share = other != null && origin.Equals(other.origin);
+                layers = share ? other.layers : new FixedLayer[opponents.Length];
                 for (int i = 0; i < layers.Length; i++)
                 {
+                    checkpoint?.Invoke();
                     Validate(moving, -1, opponents[i], -1);
-                    layers[i] = new PreparedLayer(AtOrigin(opponents[i], origin));
+                    if (!share) layers[i] = new FixedLayer(AtOrigin(opponents[i], origin));
                 }
+            }
+
+            internal static (CountFrame First, CountFrame Second) ForPair(Renderer first, Renderer second,
+                Renderer[] opponents, Action checkpoint)
+            {
+                var leading = new CountFrame(first, opponents, checkpoint, null);
+                return (leading, new CountFrame(second, opponents, checkpoint, leading));
             }
 
             internal Func<int, long, long> CaptureMoving() => CaptureSample().AgainstLayer;
@@ -92,19 +106,89 @@ namespace AvatarWorkbench.Authoring
                 return new Sample(this, pairSpace?.origin ?? origin);
             }
 
+            readonly struct FaceRegion
+            {
+                internal readonly Vector3 Low, High;
+
+                FaceRegion(Vector3 low, Vector3 high) { Low = low; High = high; }
+
+                internal static FaceRegion Of(Face[] faces)
+                {
+                    var low = Vector3.one * float.PositiveInfinity;
+                    var high = Vector3.one * float.NegativeInfinity;
+                    foreach (var face in faces)
+                    {
+                        low = Vector3.Min(low, face.Low);
+                        high = Vector3.Max(high, face.High);
+                    }
+                    return new FaceRegion(low, high);
+                }
+
+                internal FaceRegion Union(FaceRegion other) => new FaceRegion(Vector3.Min(Low, other.Low), Vector3.Max(High, other.High));
+                internal FaceRegion Clip(FaceRegion other) => new FaceRegion(Vector3.Max(Low, other.Low), Vector3.Min(High, other.High));
+
+                internal bool Covers(FaceRegion other) => Low.x <= other.Low.x && Low.y <= other.Low.y && Low.z <= other.Low.z &&
+                    High.x >= other.High.x && High.y >= other.High.y && High.z >= other.High.z;
+            }
+
+            sealed class FixedLayer
+            {
+                readonly Face[] faces;
+                readonly FaceRegion region;
+                FaceRegion indexedRegion;
+                PreparedLayer index;
+                bool prepared, entireLayer;
+
+                internal FixedLayer(Face[] faces)
+                {
+                    this.faces = faces;
+                    region = FaceRegion.Of(faces);
+                }
+
+                internal PreparedLayer IndexFor(FaceRegion moving, FaceRegion initialRegion, Action checkpoint)
+                {
+                    if (!Overlap(moving.Low, moving.High, region.Low, region.High)) return null;
+                    if (entireLayer) return index;
+                    var needed = moving.Clip(region);
+                    if (prepared && indexedRegion.Covers(needed)) return index;
+
+                    checkpoint?.Invoke();
+                    if (prepared)
+                    {
+                        // A later trial reached outside the indexed region. Build the full
+                        // index once so additional trial shapes can use any part of the layer.
+                        index = new PreparedLayer(faces);
+                        entireLayer = true;
+                    }
+                    else
+                    {
+                        indexedRegion = initialRegion.Clip(region);
+                        var selected = faces.Where(f => Overlap(indexedRegion.Low, indexedRegion.High, f.Low, f.High)).ToArray();
+                        index = selected.Length == 0 ? null : new PreparedLayer(selected);
+                        entireLayer = selected.Length == faces.Length;
+                        prepared = true;
+                    }
+                    return index;
+                }
+            }
+
             sealed class FixedContacts
             {
                 readonly Face[] original;
                 readonly long[][] perFace;
                 internal readonly long[] Counts;
 
-                internal FixedContacts(Face[] original, PreparedLayer[] layers)
+                internal FixedContacts(Face[] original, FixedLayer[] layers, FaceRegion region, FaceRegion initialRegion, Action checkpoint)
                 {
                     this.original = original;
                     perFace = new long[layers.Length][];
                     Counts = new long[layers.Length];
                     for (int i = 0; i < layers.Length; i++)
-                        perFace[i] = layers[i].CountByMovingFace(original, out Counts[i]);
+                    {
+                        checkpoint?.Invoke();
+                        var index = layers[i].IndexFor(region, initialRegion, checkpoint);
+                        if (index != null) perFace[i] = index.CountByMovingFace(original, out Counts[i]);
+                    }
                 }
 
                 internal (int[] Indices, Face[] Faces) Changes(Face[] proposed)
@@ -128,6 +212,7 @@ namespace AvatarWorkbench.Authoring
                 {
                     long hits = Counts[layer];
                     var counts = perFace[layer];
+                    if (counts == null) return 0;
                     foreach (int i in changed) hits -= counts[i];
                     return hits;
                 }
@@ -142,8 +227,9 @@ namespace AvatarWorkbench.Authoring
                 readonly FixedContacts baseline;
                 readonly int[] edited;
                 readonly Face[] editedFaces;
+                readonly FaceRegion region, editedRegion;
                 Face[] pairFaces;
-                PreparedLayer index;
+                FixedLayer pairIndex;
 
                 internal Sample(CountFrame frame, Vector3 pairOrigin)
                 {
@@ -160,24 +246,33 @@ namespace AvatarWorkbench.Authoring
                         faces = AtOrigin(pairGeometry, frame.origin);
                         pairGeometry.Points = local;
                     }
+                    region = FaceRegion.Of(faces);
                     baseline = frame.reference;
-                    if (baseline != null) (edited, editedFaces) = baseline.Changes(faces);
+                    if (baseline != null)
+                    {
+                        (edited, editedFaces) = baseline.Changes(faces);
+                        if (editedFaces != null) editedRegion = FaceRegion.Of(editedFaces);
+                    }
                 }
 
-                internal long[] RecordFixedContacts()
+                internal long[] RecordFixedContacts() => RecordFixedContacts(null);
+
+                internal long[] RecordFixedContacts(Sample paired)
                 {
-                    frame.reference = new FixedContacts(faces, frame.layers);
+                    var coverage = paired != null && ReferenceEquals(frame.layers, paired.frame.layers) ? region.Union(paired.region) : region;
+                    frame.reference = new FixedContacts(faces, frame.layers, region, coverage, frame.checkpoint);
                     return frame.reference.Counts;
                 }
 
                 internal long AgainstLayer(int layer, long limit)
                 {
-                    var fixedLayer = frame.layers[layer];
-                    if (edited == null) return fixedLayer.Count(faces, limit);
                     if (limit <= 0) return 0;
                     // Recount changed faces with the original predicate and limit.
-                    long unchanged = baseline.Unchanged(layer, edited);
-                    return unchanged >= limit ? limit : unchanged + fixedLayer.Count(editedFaces, limit - unchanged);
+                    long unchanged = edited == null ? 0 : baseline.Unchanged(layer, edited);
+                    if (unchanged >= limit) return limit;
+                    var query = edited == null ? region : editedRegion;
+                    var index = frame.layers[layer].IndexFor(query, query, frame.checkpoint);
+                    return unchanged + (index?.Count(editedFaces ?? faces, limit - unchanged) ?? 0);
                 }
 
                 // The leading cloth stays at this trial geometry while the neighbor is adjusted.
@@ -189,8 +284,9 @@ namespace AvatarWorkbench.Authoring
                         throw new InvalidOperationException("两件衣片的交面取样坐标不一致，请重新取样。");
                     var opposing = other.pairGeometry == null ? other.faces :
                         (other.pairFaces ??= AtOrigin(other.pairGeometry, other.pairOrigin));
-                    index ??= new PreparedLayer(faces);
-                    return index.Count(opposing, limit, reverse: true);
+                    var search = FaceRegion.Of(opposing);
+                    var index = (pairIndex ??= new FixedLayer(faces)).IndexFor(search, search, frame.checkpoint);
+                    return index?.Count(opposing, limit, reverse: true) ?? 0;
                 }
             }
         }

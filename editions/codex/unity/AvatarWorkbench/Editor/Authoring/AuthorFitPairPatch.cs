@@ -115,14 +115,13 @@ namespace AvatarWorkbench.Authoring
             internal readonly long[] First, Second;
             internal readonly long Pair;
 
-            internal Frame(Renderer first, Renderer second, Renderer[] fixedSurfaces)
+            internal Frame(Renderer first, Renderer second, Renderer[] fixedSurfaces, Action checkpoint = null)
             {
-                one = new AuthorSurfaceIntersection.CountFrame(first, fixedSurfaces);
-                two = new AuthorSurfaceIntersection.CountFrame(second, fixedSurfaces);
+                (one, two) = AuthorSurfaceIntersection.CountFrame.ForPair(first, second, fixedSurfaces, checkpoint);
                 var leading = one.CaptureSample();
                 var neighbor = two.CaptureSample(one);
-                First = leading.RecordFixedContacts();
-                Second = neighbor.RecordFixedContacts();
+                First = leading.RecordFixedContacts(neighbor);
+                Second = neighbor.RecordFixedContacts(leading);
                 Pair = leading.AgainstMoving(neighbor, long.MaxValue);
             }
 
@@ -187,14 +186,14 @@ namespace AvatarWorkbench.Authoring
             {
                 checkpoint?.Invoke();
                 pose(i);
-                frames[i] = new Frame(first.Built, second.Built, opponents);
+                frames[i] = new Frame(first.Built, second.Built, opponents, checkpoint);
             }
             var rawPoses = AuthorFitClearance.AuthoredPoses(authored);
             var rawFrames = new List<Frame>();
             rawPoses(() =>
             {
                 checkpoint?.Invoke();
-                rawFrames.Add(new Frame(first.Raw, second.Raw, rawOpponents));
+                rawFrames.Add(new Frame(first.Raw, second.Raw, rawOpponents, checkpoint));
             });
 
             AuthorFitGripReview.GripReview InspectGrips(Part part) => part.ChecksGrip

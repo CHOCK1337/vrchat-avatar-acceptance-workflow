@@ -229,11 +229,11 @@ namespace AvatarWorkbench.Authoring
                             "）需要复核：" + error.Message, error);
                     }
                 }
-                progress?.Invoke("保存候选副本", .95f);
+                progress?.Invoke("保存候选副本", .956f);
                 folder = NewFolder(output);
                 for (int i = 0; i < meshes.Count; i++)
                 {
-                    progress?.Invoke("保存衣片 " + report.parts[i].path, .95f + .04f * i / meshes.Count);
+                    progress?.Invoke("保存衣片 " + report.parts[i].path, .956f + .034f * i / meshes.Count);
                     string path = folder + "/Part-" + (i + 1).ToString("000") + ".asset";
                     AssetDatabase.CreateAsset(meshes[i], path);
                     if (AssetDatabase.LoadAssetAtPath<Mesh>(path) != meshes[i])

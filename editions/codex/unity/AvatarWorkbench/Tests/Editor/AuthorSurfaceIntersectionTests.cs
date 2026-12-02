@@ -245,6 +245,22 @@ namespace AvatarWorkbench.Authoring.Tests
             Assert.That(AuthorSurfaceIntersection.Check(garment, -1, body, -1).CrossingPairs, Is.EqualTo(1));
         }
 
+        [Test] public void FrozenLayerChecksAProposalOutsideItsOriginalContactRegion()
+        {
+            var offset = Vector3.right * .02f;
+            var garment = DisconnectedTriangles(Flat, new List<Vector3> { Vector3.zero });
+            var body = DisconnectedTriangles(Cross, new List<Vector3> { Vector3.zero, offset });
+            var frame = new AuthorSurfaceIntersection.CountFrame(garment, body);
+            var original = frame.CaptureSample();
+            Assert.That(original.RecordFixedContacts()[0], Is.EqualTo(1));
+
+            var mesh = garment.GetComponent<MeshFilter>().sharedMesh;
+            mesh.vertices = mesh.vertices.Select(p => p + offset).ToArray();
+            Assert.That(frame.CaptureMoving()(0, long.MaxValue), Is.EqualTo(1));
+            Assert.That(AuthorSurfaceIntersection.Check(garment, -1, body, -1).CrossingPairs, Is.EqualTo(1));
+            Assert.That(original.AgainstLayer(0, long.MaxValue), Is.EqualTo(1));
+        }
+
         [Test] public void EditedFaceComparisonKeepsTheWholeLayerDifferenceAcrossSlots()
         {
             var garment = Part(Flat);
