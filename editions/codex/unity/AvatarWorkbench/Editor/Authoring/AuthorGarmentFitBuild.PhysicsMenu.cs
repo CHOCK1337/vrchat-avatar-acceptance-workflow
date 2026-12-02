@@ -8,7 +8,7 @@ namespace AvatarWorkbench.Authoring
 {
     internal static partial class AuthorGarmentFitBuild
     {
-        static GameObject[] OwnedPhysicsHosts(GameObject avatar, GameObject outfit, FitReport report)
+        internal static GameObject[] OwnedPhysicsHosts(GameObject avatar, GameObject outfit, FitReport report)
         {
             var type = AuthorBridge.Find("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone");
             if (type == null) return Array.Empty<GameObject>();
@@ -33,7 +33,7 @@ namespace AvatarWorkbench.Authoring
             var sharedNames = new HashSet<string>(protectedBones.Select(b => b.name), StringComparer.Ordinal);
             var externalRoots = avatar.GetComponentsInChildren(type, true).Where(c => !c.transform.IsChildOf(outfit.transform))
                 .Select(PhysicsRoot).ToArray();
-            var authoredControls = AuthoredToggleTargets(avatar);
+            var authoredControls = AuthoredActivationTargets(avatar);
             var result = new List<GameObject>();
             foreach (var group in groups)
             {
@@ -51,7 +51,7 @@ namespace AvatarWorkbench.Authoring
                     reason = "分支包含共享骨或可能与本体合并的同名骨";
                 else if (externalRoots.Any(r => node.IsChildOf(r) || r.IsChildOf(node) ||
                     roots.Any(p => p.IsChildOf(r) || r.IsChildOf(p)))) reason = "本体动骨也使用这条分支";
-                else if (authoredControls.Any(t => t.IsChildOf(node) || node.IsChildOf(t))) reason = "已有局部开关控制这条分支";
+                else if (authoredControls.Any(t => t.IsChildOf(node) || node.IsChildOf(t))) reason = "已有局部启用规则或 FX 控制这条分支";
                 if (reason == null)
                 {
                     result.Add(node.gameObject);
@@ -74,7 +74,7 @@ namespace AvatarWorkbench.Authoring
             return root ? root : component.transform;
         }
 
-        static HashSet<Transform> AuthoredToggleTargets(GameObject avatar)
+        static HashSet<Transform> AuthoredActivationTargets(GameObject avatar)
         {
             var targets = new HashSet<Transform>();
             var toggleType = AuthorBridge.Ma("ModularAvatarObjectToggle");
@@ -85,7 +85,11 @@ namespace AvatarWorkbench.Authoring
                     if (entries == null || !entries.isArray) continue;
                     for (int i = 0; i < entries.arraySize; i++)
                     {
-                        var reference = entries.GetArrayElementAtIndex(i).FindPropertyRelative("Object");
+                        var entry = entries.GetArrayElementAtIndex(i);
+                        // MA combines rules that only turn an object off. The garment switch
+                        // can also turn these hosts off while leaving the local switch independent.
+                        if (entry.FindPropertyRelative("Active")?.boolValue == false) continue;
+                        var reference = entry.FindPropertyRelative("Object");
                         var direct = reference?.FindPropertyRelative("targetObject")?.objectReferenceValue as GameObject;
                         if (direct && direct.transform.IsChildOf(avatar.transform)) targets.Add(direct.transform);
                         else

@@ -1,4 +1,5 @@
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
 
 namespace AvatarWorkbench.Authoring.Tests
@@ -30,6 +31,53 @@ namespace AvatarWorkbench.Authoring.Tests
                 Assert.That(armature.localToWorldMatrix, Is.EqualTo(original));
             }
             finally { Object.DestroyImmediate(garment); }
+        }
+
+        [Test]
+        public void WardrobeCanTurnOffPhysicsThatALocalMenuOnlyDisables()
+        {
+            var physBone = AuthorBridge.Find("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone");
+            var objectToggle = AuthorBridge.Ma("ModularAvatarObjectToggle");
+            if (physBone == null || objectToggle == null) Assert.Ignore("Requires the SDK and Modular Avatar.");
+            var avatar = new GameObject("Avatar");
+            try
+            {
+                GameObject Child(Transform parent, string name)
+                {
+                    var node = new GameObject(name);
+                    node.transform.SetParent(parent, false);
+                    return node;
+                }
+
+                var garment = Child(avatar.transform, "Coat");
+                var accessory = Child(garment.transform, "Accessory");
+                Child(accessory.transform, "Surface").AddComponent<MeshRenderer>();
+                var offOnly = Child(accessory.transform, "Ribbon");
+                var localEnable = Child(accessory.transform, "OtherVariant");
+                offOnly.AddComponent(physBone);
+                localEnable.AddComponent(physBone);
+                localEnable.SetActive(false);
+                AuthorBridge.InstallWardrobeToggle(accessory, "Accessory", new[] { offOnly, localEnable });
+
+                using (var data = new SerializedObject(accessory.GetComponentInChildren(objectToggle, true)))
+                {
+                    var entries = data.FindProperty("m_objects");
+                    for (int i = 0; i < entries.arraySize; i++)
+                    {
+                        var entry = entries.GetArrayElementAtIndex(i);
+                        var target = entry.FindPropertyRelative("Object").FindPropertyRelative("targetObject");
+                        if (target.objectReferenceValue == localEnable) entry.FindPropertyRelative("Active").boolValue = true;
+                    }
+                    data.ApplyModifiedPropertiesWithoutUndo();
+                }
+
+                var report = new AuthorGarmentFitBuild.FitReport();
+                Assert.That(AuthorGarmentFitBuild.OwnedPhysicsHosts(avatar, garment, report), Is.EqualTo(new[] { offOnly }));
+                Assert.That(report.physicsMenuManaged, Is.EqualTo(1));
+                Assert.That(report.physicsMenuReview, Is.EqualTo(1));
+                Assert.That(localEnable.activeSelf, Is.False);
+            }
+            finally { Object.DestroyImmediate(avatar); }
         }
 
         [Test]
