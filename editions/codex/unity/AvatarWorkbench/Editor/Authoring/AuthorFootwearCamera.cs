@@ -13,6 +13,7 @@ namespace AvatarWorkbench.Authoring
         Mesh contactArea;
         Material contactMaterial;
         Vector2 size;
+        bool contrastBackdrop;
         public Vector3 Pivot;
         public float Yaw, Pitch, Distance;
         public bool Dirty;
@@ -60,6 +61,14 @@ namespace AvatarWorkbench.Authoring
             Dirty = true;
         }
 
+        internal T WithContrastBackdrop<T>(Func<T> read)
+        {
+            contrastBackdrop = true;
+            Dirty = true;
+            try { return read(); }
+            finally { contrastBackdrop = false; Dirty = true; }
+        }
+
         internal Texture Render(Rect rect)
         {
             if (scene==null || rect.width<2 || rect.height<2) return null;
@@ -70,12 +79,28 @@ namespace AvatarWorkbench.Authoring
             scene.camera.nearClipPlane = Mathf.Max(.001f,Distance/1000);
             scene.camera.farClipPlane = Mathf.Max(10f,Distance*5);
             scene.BeginPreview(new Rect(0,0,rect.width,rect.height),GUIStyle.none);
+            var previousClear = scene.camera.clearFlags;
+            var previousColor = scene.camera.backgroundColor;
             try
             {
+                if (contrastBackdrop)
+                {
+                    scene.camera.clearFlags = CameraClearFlags.Color;
+                    var color = new Color(.64f, .7f, .78f);
+                    scene.camera.backgroundColor = QualitySettings.activeColorSpace == ColorSpace.Linear ? color.linear : color;
+                }
                 if (contactArea) scene.DrawMesh(contactArea, Matrix4x4.identity, contactMaterial, 0);
                 scene.Render(true);
             }
-            finally { frame=scene.EndPreview(); }
+            finally
+            {
+                frame = scene.EndPreview();
+                if (contrastBackdrop)
+                {
+                    scene.camera.clearFlags = previousClear;
+                    scene.camera.backgroundColor = previousColor;
+                }
+            }
             size=rect.size; Dirty=false;
             return frame;
         }

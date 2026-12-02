@@ -287,20 +287,11 @@ namespace AvatarWorkbench.Authoring
                             (AuthorFitVisibleSkin Sample, long Difference) CaptureVisibility(
                                 RectInt area, Color32[] shown, bool trackSelection = false)
                             {
-                                Color32[] without, neither;
-                                body.enabled = false;
-                                try
-                                {
-                                    without = TakeRegion(area);
-                                    cloth.enabled = false;
-                                    try { neither = TakeRegion(area); }
-                                    finally { cloth.enabled = true; }
-                                }
-                                finally { body.enabled = true; }
+                                var mask = new Color32[shown.Length];
+                                worker.ReadGarmentVisibility(view.Viewport, area, visibleBuffer, image, body, cloth,
+                                    shown, mask, true, out var without);
                                 if (CountChanged(shown, TakeRegion(area)) != 0)
                                     throw new InvalidOperationException("恢复穿搭后的区域画面仍在变化，请重新取样。");
-                                var mask = new Color32[shown.Length];
-                                TallyGarmentOverlap(shown, without, neither, mask);
                                 var sample = new AuthorFitVisibleSkin(worker.preview, image, area, body, cloth, mask, maxDepth, trackSelection);
                                 return (sample, sample.MaterialDifference(shown, without));
                             }

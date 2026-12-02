@@ -11,21 +11,53 @@ namespace AvatarWorkbench.Authoring
 
         internal static (int bodyChanged, int garmentOverlap) TallyGarmentOverlap(
             Color32[] original, Color32[] noBody, Color32[] neither, Color32[] mask)
+            => (CountChanged(original, noBody), AddGarmentOverlap(original, noBody, noBody, neither, mask));
+
+        internal static int AddGarmentOverlap(Color32[] worn, Color32[] withoutOpponent,
+            Color32[] clothPass, Color32[] emptyPass, Color32[] mask)
         {
-            if (original.Length != noBody.Length || original.Length != neither.Length || original.Length != mask.Length)
+            if (worn.Length != withoutOpponent.Length || worn.Length != clothPass.Length ||
+                worn.Length != emptyPass.Length || worn.Length != mask.Length)
                 throw new ArgumentException("选区像素数量不同。");
-            int bodyChanged = 0, overlap = 0;
-            for (int i = 0; i < original.Length; i++)
+            int added = 0;
+            for (int i = 0; i < worn.Length; i++)
             {
-                if (!PixelsDiffer(original[i], noBody[i])) continue;
-                bodyChanged++;
-                // Removal of just the body exposes the selected garment at this pixel only if
-                // removal of that garment in the same frame changes it again.
-                if (!PixelsDiffer(noBody[i], neither[i])) continue;
+                // The alternate backdrop confirms garment coverage only. The skin must change
+                // the original render when hidden, and a cutout still has no garment signal.
+                if (mask[i].a != 0 || !PixelsDiffer(worn[i], withoutOpponent[i]) ||
+                    !PixelsDiffer(clothPass[i], emptyPass[i])) continue;
                 mask[i] = new Color32(255, 76, 31, 210);
-                overlap++;
+                added++;
             }
-            return (bodyChanged, overlap);
+            return added;
+        }
+
+        (int bodyChanged, int garmentOverlap) ReadGarmentVisibility(Rect viewport, RectInt region,
+            Texture2D buffer, Vector2Int size, Renderer opponent, Renderer garment, Color32[] worn,
+            Color32[] mask, bool checkContrast, out Color32[] withoutOpponent)
+        {
+            (Color32[] Cloth, Color32[] Empty) ReadPair()
+            {
+                var cloth = ReadRegion(viewport, region, buffer, size);
+                garment.enabled = false;
+                try { return (cloth, ReadRegion(viewport, region, buffer, size)); }
+                finally { garment.enabled = true; }
+            }
+
+            opponent.enabled = false;
+            try
+            {
+                var normal = ReadPair();
+                withoutOpponent = normal.Cloth;
+                var counts = TallyGarmentOverlap(worn, normal.Cloth, normal.Empty, mask);
+                if (checkContrast && counts.bodyChanged > counts.garmentOverlap)
+                {
+                    var contrast = preview.WithContrastBackdrop(ReadPair);
+                    counts.garmentOverlap += AddGarmentOverlap(worn, normal.Cloth, contrast.Cloth, contrast.Empty, mask);
+                }
+                return counts;
+            }
+            finally { opponent.enabled = true; }
         }
 
         FootwearComparison CompareGarmentRegion(Rect normalized, Rect viewport)
@@ -51,21 +83,12 @@ namespace AvatarWorkbench.Authoring
             try
             {
                 var original = ReadRegion(viewport, region, buffer, size);
-                Color32[] noBody, neither;
-                reportOpponent.enabled = false;
-                try
-                {
-                    noBody = ReadRegion(viewport, region, buffer, size);
-                    reportGarment.enabled = false;
-                    try { neither = ReadRegion(viewport, region, buffer, size); }
-                    finally { reportGarment.enabled = true; }
-                }
-                finally { reportOpponent.enabled = true; }
+                var mask = new Color32[original.Length];
+                var counts = ReadGarmentVisibility(viewport, region, buffer, size, reportOpponent, reportGarment,
+                    original, mask, reportOpponent == reportBody, out var noBody);
                 var restored = ReadRegion(viewport, region, buffer, size);
                 if (CountChanged(original, restored) != 0)
                     throw new InvalidOperationException("恢复显示后画面仍在变化，请重新检查该姿势。");
-                var mask = new Color32[original.Length];
-                var counts = TallyGarmentOverlap(original, noBody, neither, mask);
                 var compared = new FootwearComparison {
                     region = region, bodyChanged = counts.bodyChanged, garmentOverlap = counts.garmentOverlap
                 };

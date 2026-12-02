@@ -140,6 +140,31 @@ namespace AvatarWorkbench.Authoring.Tests
         }
 
         [Test]
+        public void GarmentOverlapRecoversDarkFabricAndKeepsRealOpenings()
+        {
+            Color32 skin = new Color32(215, 165, 178, 255);
+            Color32 black = new Color32(0, 0, 1, 255);
+            Color32 cloth = new Color32(90, 20, 30, 255);
+            Color32 contrast = new Color32(138, 177, 222, 255);
+            var worn = new[] { skin, skin, black, skin };
+            var withoutOpponent = new[] { black, black, black, cloth };
+            var mask = new Color32[worn.Length];
+
+            var normal = AuthorFootwearReview.TallyGarmentOverlap(worn, withoutOpponent,
+                new[] { black, black, black, black }, mask);
+            Assert.That(normal.bodyChanged, Is.EqualTo(3));
+            Assert.That(normal.garmentOverlap, Is.EqualTo(1));
+
+            int recovered = AuthorFootwearReview.AddGarmentOverlap(worn, withoutOpponent,
+                new[] { black, contrast, black, cloth }, new[] { contrast, contrast, contrast, contrast }, mask);
+            Assert.That(recovered, Is.EqualTo(1));
+            Assert.That(mask[0].a, Is.GreaterThan(0));
+            Assert.That(mask[1].a, Is.Zero, "The opening has no fabric in either backdrop.");
+            Assert.That(mask[2].a, Is.Zero, "Fabric already visible in the worn frame is not exposed skin.");
+            Assert.That(mask[3].a, Is.GreaterThan(0));
+        }
+
+        [Test]
         public void VerifiedMenuRequiresUniqueFullRoute()
         {
             const string exact = "服装 › 绷带";
