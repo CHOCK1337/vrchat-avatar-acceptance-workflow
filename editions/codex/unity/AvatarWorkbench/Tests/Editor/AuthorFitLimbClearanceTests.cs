@@ -65,6 +65,92 @@ namespace AvatarWorkbench.Authoring.Tests
             }
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void MixedJointEnvelopeWeldsSeamsAndProtectsTheDistalEnd(bool anotherLimb)
+        {
+            var vertices = new[]
+            {
+                new Vector3(.05f, .25f, 0), new Vector3(-.05f, .25f, 0),
+                new Vector3(.07f, .48f, 0), new Vector3(.07f, .48f, 0),
+                new Vector3(-.07f, .58f, 0), new Vector3(.04f, .72f, .02f),
+                new Vector3(.03f, .995f, .02f)
+            };
+            var faces = new[] { 0, 1, 2, 3, 4, 5, 5, 4, 6 };
+            var mesh = new Mesh
+            {
+                vertices = vertices,
+                triangles = faces,
+                bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity, Matrix4x4.identity },
+                boneWeights = new[]
+                {
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1 },
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1 },
+                    new BoneWeight { boneIndex0 = 0, weight0 = .5f, boneIndex1 = 1, weight1 = .5f },
+                    new BoneWeight { boneIndex0 = 1, weight0 = .6f, boneIndex1 = 0, weight1 = .4f },
+                    new BoneWeight { boneIndex0 = 1, weight0 = 1 },
+                    new BoneWeight { boneIndex0 = 1, weight0 = anotherLimb ? .8f : 1,
+                        boneIndex1 = 2, weight1 = anotherLimb ? .2f : 0 },
+                    new BoneWeight { boneIndex0 = 1, weight0 = 1 }
+                }
+            };
+            try
+            {
+                var segments = new[]
+                {
+                    new AuthorFitLimbClearance.Segment(0, Vector3.zero, Vector3.up * .5f, 1),
+                    new AuthorFitLimbClearance.Segment(1, Vector3.up * .5f, Vector3.up * .5f),
+                    new AuthorFitLimbClearance.Segment(2, Vector3.right * .2f, Vector3.up * .5f)
+                };
+                var primary = new[] { 0, 0, -1, -1, 1, 1, 1 };
+                var owners = AuthorFitLimbClearance.Owners(vertices, faces, primary);
+                var sweep = AuthorFitLimbClearance.MixedLimbEnvelope.Capture(mesh, segments, primary, owners);
+                if (anotherLimb) { Assert.That(sweep, Is.Null); return; }
+                Assert.That(sweep.LimbCount, Is.EqualTo(1));
+                var candidate = sweep.Propose(vertices, .35f, .55f);
+                Assert.That(candidate[0].x, Is.GreaterThan(vertices[0].x));
+                Assert.That(candidate[4].x, Is.LessThan(vertices[4].x));
+                Assert.That(Vector3.Distance(candidate[4], vertices[4]), Is.LessThanOrEqualTo(.022501f));
+                Assert.That(candidate[2], Is.EqualTo(candidate[3]));
+                Assert.That(candidate[6], Is.EqualTo(vertices[6]));
+                CollectionAssert.AreEqual(vertices, mesh.vertices);
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
+        [Test]
+        public void CrossingsBetweenSeparateIslandsOfOneRendererRejectTheTrial()
+        {
+            var original = new[]
+            {
+                new Vector3(-1, -1, 0), new Vector3(1, -1, 0), new Vector3(0, 1, 0),
+                new Vector3(2, -.6f, -1), new Vector3(2, -.6f, 1), new Vector3(2, .6f, 0)
+            };
+            var mesh = new Mesh { vertices = original, triangles = new[] { 0, 1, 2, 3, 4, 5 } };
+            var garment = new GameObject("Two separate cloth islands");
+            try
+            {
+                garment.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var renderer = garment.AddComponent<MeshRenderer>();
+                var probe = new AuthorSurfaceIntersection.IslandContacts(mesh,
+                    new[] { new[] { 0, 1, 2 }, new[] { 3, 4, 5 } }, new[] { true, true });
+                var baseline = probe.Measure(renderer);
+                CollectionAssert.AreEqual(new long[] { 0 }, baseline);
+                var trial = (Vector3[])original.Clone();
+                for (int i = 3; i < trial.Length; i++) trial[i] -= Vector3.right * 2f;
+                mesh.vertices = trial;
+                CollectionAssert.AreEqual(new long[] { 1 }, probe.Measure(renderer));
+                Assert.That(probe.Preserves(renderer, baseline), Is.False);
+                mesh.vertices = original;
+                Assert.That(probe.Preserves(renderer, baseline), Is.True);
+            }
+            finally
+            {
+                Object.DestroyImmediate(garment);
+                Object.DestroyImmediate(mesh);
+            }
+        }
+
         [Test]
         public void EveryMeasuredPoseMustBeAtLeastAsGood()
         {

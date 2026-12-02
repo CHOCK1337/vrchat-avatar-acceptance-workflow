@@ -8,7 +8,7 @@ using Object = UnityEngine.Object;
 namespace AvatarWorkbench.Authoring
 {
     // A piece with one verified limb anchor can be moved coherently with all of its authored shape frames.
-    internal static class AuthorFitLimbClearance
+    internal static partial class AuthorFitLimbClearance
     {
         static readonly (HumanBodyBones start, HumanBodyBones end)[] LimbSegments =
         {
@@ -28,18 +28,24 @@ namespace AvatarWorkbench.Authoring
         {
             internal Mesh Mesh, ProcessedMesh;
             internal long[] Counts;
-            internal int Segments;
+            internal int Segments, BlendedLimbs;
         }
 
         internal readonly struct Segment
         {
-            internal readonly int Slot;
+            internal readonly int Slot, EndSlot;
+            internal readonly HumanBodyBones Role;
             internal readonly Vector3 Origin, Axis;
-            internal Segment(int slot, Vector3 origin, Vector3 axis)
+            internal readonly float Length;
+            internal Segment(int slot, Vector3 origin, Vector3 axis, int endSlot = -1,
+                HumanBodyBones role = HumanBodyBones.LastBone)
             {
                 Slot = slot;
+                EndSlot = endSlot;
+                Role = role;
                 Origin = origin;
                 Axis = axis.normalized;
+                Length = axis.magnitude;
             }
         }
 
@@ -69,7 +75,13 @@ namespace AvatarWorkbench.Authoring
             var primary = PrimarySegments(source, segments);
             var faces = source.triangles;
             var owners = Owners(vertices, faces, primary);
-            if (!owners.Any(i => i >= 0)) return null;
+            MixedLimbEnvelope mixed = null;
+            if (!owners.Any(i => i >= 0))
+            {
+                if (!MixedLimbEnvelope.SameSurface(source, processed, vertices)) return null;
+                mixed = MixedLimbEnvelope.Capture(source, segments, primary, owners);
+                if (mixed == null) return null;
+            }
             var hips = rig.GetBoneTransform(HumanBodyBones.Hips);
             var head = rig.GetBoneTransform(HumanBodyBones.Head);
             if (!hips || !head) return null;
@@ -98,6 +110,44 @@ namespace AvatarWorkbench.Authoring
             var adjustments = new Adjustment[segments.Length];
             var current = baseline;
             var capturedTrials = new Func<int, long, long>[baseline.Length];
+
+            long[] MeasureBuilt(long[] floor, out bool crossedLayer)
+            {
+                crossedLayer = false;
+                RestoreWeights(built, builtWeights);
+                var counts = MeasureImprovement(floor, current.Sum(), (p, limit) =>
+                {
+                    pose(p);
+                    capturedTrials[p] = frames[p].CaptureMoving();
+                    return capturedTrials[p](0, limit);
+                });
+                if (counts == null) return null;
+                for (int p = 0; p < counts.Length; p++)
+                    for (int j = 0; j < layers.Length; j++)
+                    {
+                        long rejectAt = layerCounts[p, j] + 1;
+                        if (capturedTrials[p](j + 1, rejectAt) < rejectAt) continue;
+                        crossedLayer = true;
+                        return null;
+                    }
+                return counts;
+            }
+
+            bool PreservesAuthored()
+            {
+                raw.sharedMesh = rawProbe;
+                try
+                {
+                    RestoreWeights(raw, rawWeights);
+                    return !rawPoses.Measure().Where((n, index) => n > rawBaseline[index]).Any();
+                }
+                finally
+                {
+                    raw.sharedMesh = source;
+                    RestoreWeights(raw, rawWeights);
+                }
+            }
+
             try
             {
                 built.sharedMesh = builtProbe;
@@ -111,36 +161,11 @@ namespace AvatarWorkbench.Authoring
                         checkpoint?.Invoke();
                         adjustments[i] = option;
                         Apply(processed, builtProbe, segments, owners, adjustments, false);
-                        RestoreWeights(built, builtWeights);
-                        var counts = MeasureImprovement(floor, current.Sum(), (p, limit) =>
-                        {
-                            pose(p);
-                            capturedTrials[p] = frames[p].CaptureMoving();
-                            return capturedTrials[p](0, limit);
-                        });
-                        if (counts == null) return false;
-                        for (int p = 0; p < counts.Length; p++)
-                            for (int j = 0; j < layers.Length; j++)
-                            {
-                                long rejectAt = layerCounts[p, j] + 1;
-                                if (capturedTrials[p](j + 1, rejectAt) >= rejectAt) return true;
-                            }
+                        var counts = MeasureBuilt(floor, out bool crossedLayer);
+                        if (counts == null) return crossedLayer;
                         Apply(source, rawProbe, segments, owners, adjustments, false);
                         var fold = AuthorMeshFold.Compare(snapshot, rawProbe);
-                        if (fold.Collapsed + fold.Turned != 0) return false;
-                        raw.sharedMesh = rawProbe;
-                        long[] authored;
-                        try
-                        {
-                            RestoreWeights(raw, rawWeights);
-                            authored = rawPoses.Measure();
-                        }
-                        finally
-                        {
-                            raw.sharedMesh = source;
-                            RestoreWeights(raw, rawWeights);
-                        }
-                        if (authored.Where((n, index) => n > rawBaseline[index]).Any()) return false;
+                        if (fold.Collapsed + fold.Turned != 0 || !PreservesAuthored()) return false;
                         winner = option;
                         current = counts;
                         return false;
@@ -158,12 +183,65 @@ namespace AvatarWorkbench.Authoring
                     adjustments[i] = winner;
                 }
                 int changed = adjustments.Count(a => a.Active);
-                if (changed == 0) return null;
-                Apply(source, rawProbe, segments, owners, adjustments, true);
+                if (changed == 0)
+                {
+                    if (mixed == null)
+                    {
+                        if (!MixedLimbEnvelope.SameSurface(source, processed, vertices)) return null;
+                        mixed = MixedLimbEnvelope.Capture(source, segments, primary, owners);
+                    }
+                    if (mixed == null) return null;
+                    Vector3[] winner = null;
+                    var builtSnapshot = AuthorMeshFold.Capture(processed);
+                    builtProbe.vertices = vertices;
+                    var islandBaseline = new long[baseline.Length][];
+                    for (int p = 0; p < islandBaseline.Length; p++)
+                    {
+                        checkpoint?.Invoke();
+                        pose(p);
+                        islandBaseline[p] = mixed.Contacts?.Measure(built);
+                    }
+                    var reserves = mixed.HasOpposingLimb ? new[] { 1f, .75f, .5f, 0f } : new[] { 0f };
+                    foreach (float reserve in reserves)
+                    foreach (var width in new[] { (.18f, .28f), (.25f, .42f), (.35f, .55f) })
+                    {
+                        checkpoint?.Invoke();
+                        var trial = mixed.Propose(vertices, width.Item1, width.Item2, reserve);
+                        builtProbe.vertices = trial;
+                        var counts = MeasureBuilt(baseline, out _);
+                        if (counts == null || !AuthorFitClearance.Safe(builtSnapshot, builtProbe, trial, faces)) continue;
+                        bool keepsIslands = true;
+                        if (mixed.Contacts != null)
+                        {
+                            for (int p = 0; p < islandBaseline.Length && keepsIslands; p++)
+                            {
+                                pose(p);
+                                keepsIslands = mixed.Contacts.Preserves(built, islandBaseline[p]);
+                            }
+                        }
+                        if (!keepsIslands) continue;
+                        rawProbe.vertices = trial;
+                        if (!AuthorFitClearance.Safe(snapshot, rawProbe, trial, faces) || !PreservesAuthored()) continue;
+                        winner = trial;
+                        current = counts;
+                    }
+                    if (winner == null) return null;
+                    foreach (var probe in new[] { rawProbe, builtProbe })
+                    {
+                        probe.vertices = winner;
+                        AuthorFitShading.Transport(probe, vertices, winner, faces);
+                        probe.RecalculateBounds();
+                    }
+                }
+                else
+                {
+                    Apply(source, rawProbe, segments, owners, adjustments, true);
+                    Apply(processed, builtProbe, segments, owners, adjustments, true);
+                }
                 rawProbe.name = source.name;
                 rawProbe.hideFlags = source.hideFlags;
-                Apply(processed, builtProbe, segments, owners, adjustments, true);
-                var result = new Result { Mesh = rawProbe, ProcessedMesh = builtProbe, Counts = current, Segments = changed };
+                var result = new Result { Mesh = rawProbe, ProcessedMesh = builtProbe, Counts = current,
+                    Segments = changed, BlendedLimbs = changed == 0 ? mixed.LimbCount : 0 };
                 rawProbe = null;
                 builtProbe = null;
                 return result;
@@ -331,7 +409,7 @@ namespace AvatarWorkbench.Authoring
                 var toMesh = bind[slot].inverse;
                 Vector3 axis = toMesh.MultiplyVector(joint.InverseTransformPoint(child.position));
                 if (!(axis.sqrMagnitude > 1e-14f) || !float.IsFinite(axis.sqrMagnitude)) continue;
-                segments.Add(new Segment(slot, toMesh.MultiplyPoint3x4(Vector3.zero), axis));
+                segments.Add(new Segment(slot, toMesh.MultiplyPoint3x4(Vector3.zero), axis, Array.IndexOf(bones, child), start));
             }
             return segments.ToArray();
         }
@@ -359,7 +437,7 @@ namespace AvatarWorkbench.Authoring
             return result;
         }
 
-        internal static int[] Owners(Vector3[] vertices, int[] faces, int[] primary)
+        static int[][] WeldedIslands(Vector3[] vertices, int[] faces)
         {
             var shared = new Dictionary<Vector3, int>();
             var parents = new int[vertices.Length];
@@ -388,11 +466,17 @@ namespace AvatarWorkbench.Authoring
                 parents[Root(b)] = first;
                 parents[Root(c)] = first;
             }
+            return Enumerable.Range(0, vertices.Length).Where(i => used[i]).GroupBy(Root)
+                .Select(group => group.ToArray()).ToArray();
+        }
+
+        internal static int[] Owners(Vector3[] vertices, int[] faces, int[] primary)
+        {
             var owners = Enumerable.Repeat(-1, vertices.Length).ToArray();
-            foreach (var island in Enumerable.Range(0, vertices.Length).Where(i => used[i]).GroupBy(Root))
+            foreach (var island in WeldedIslands(vertices, faces))
             {
                 var leading = island.GroupBy(i => primary[i]).OrderByDescending(g => g.Count()).First();
-                if (leading.Key < 0 || leading.Count() < island.Count() * .95f) continue;
+                if (leading.Key < 0 || leading.Count() < island.Length * .95f) continue;
                 foreach (int vertex in island) owners[vertex] = leading.Key;
             }
             return owners;
