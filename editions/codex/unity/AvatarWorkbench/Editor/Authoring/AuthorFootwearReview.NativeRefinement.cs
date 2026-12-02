@@ -8,11 +8,11 @@ namespace AvatarWorkbench.Authoring
     internal sealed partial class AuthorFootwearReview
     {
         internal (Vector3[] Delta, int[] Before, int[] After) RefineNativeForefoot(
-            GameObject authored, SkinnedMeshRenderer authoredBody, Renderer authoredShoe, string menu,
+            GameObject authored, SkinnedMeshRenderer authoredBody, Renderer authoredShoe, Renderer[] authoredRetained,
+            AuthorToeCoverageVariant.LayerRecord shape, (int Index, int Worn) switchState,
             Func<Vector3[], bool> safeShape, Action<string, float> progress)
         {
-            int control = AuthorGarmentFitReportReview.MenuIndex(toggleNames, menu);
-            SampleToggle(control, 2);
+            SampleToggle(switchState.Index, switchState.Worn);
             string Relative(Component part) => UnityEditor.AnimationUtility.CalculateTransformPath(part.transform, authored.transform);
             var shoe = ResolveBuiltToePart(authoredShoe, copy.transform, Relative(authoredShoe), "鞋面");
             var skin = ResolveBuiltToePart(authoredBody, copy.transform, Relative(authoredBody), "身体") as SkinnedMeshRenderer;
@@ -60,6 +60,7 @@ namespace AvatarWorkbench.Authoring
             var angles = new[] { new Vector2(-28, 18), new Vector2(31, 17), new Vector2(0, -26), new Vector2(-15, 54) };
             var buffer = new Texture2D(520, 490, TextureFormat.RGB24, false) { hideFlags = HideFlags.HideAndDontSave };
             var original = skin.sharedMesh;
+            int nativeKey = original.GetBlendShapeIndex(shape.shape);
             var trial = Instantiate(original);
             var weights = AuthorFitLimbClearance.ShapeWeights(skin);
             void Use(Mesh mesh)
@@ -76,10 +77,34 @@ namespace AvatarWorkbench.Authoring
                 var bounds = new Bounds(zone[0], Vector3.zero);
                 foreach (var point in zone) bounds.Encapsulate(point);
                 bounds.Expand(.44f * length);
+                var retained = authoredRetained.Select(r => ResolveBuiltToePart(r, copy.transform, Relative(r), "保留袜层"))
+                    .Where(Shown).ToArray();
                 var layers = copy.GetComponentsInChildren<Renderer>(true)
-                    .Where(r => r != skin && Shown(r) && (r == shoe || r.bounds.Intersects(bounds))).ToArray();
-                var contact = new AuthorSurfaceIntersection.CountFrame(skin, layers);
-                var originalContacts = AuthorFitLocalPatch.Read(contact.CaptureMoving(), layers.Length);
+                    .Where(r => r != skin && Shown(r) && (r == shoe || r.bounds.Intersects(bounds) || retained.Contains(r)))
+                    .ToArray();
+                var retainedIndices = Enumerable.Range(0, layers.Length).Where(i => retained.Contains(layers[i])).ToArray();
+                (AuthorSurfaceIntersection.CountFrame Frame, long[] Limits) CaptureContacts()
+                {
+                    var frame = new AuthorSurfaceIntersection.CountFrame(skin, layers);
+                    var limits = AuthorFitLocalPatch.Read(frame.CaptureMoving(), layers.Length);
+                    if (retainedIndices.Length > 0)
+                    {
+                        skin.SetBlendShapeWeight(nativeKey, shape.originalWeight);
+                        try
+                        {
+                            var count = frame.CaptureMoving();
+                            foreach (int i in retainedIndices) limits[i] = Math.Min(limits[i], count(i, limits[i]));
+                        }
+                        finally { skin.SetBlendShapeWeight(nativeKey, weights[nativeKey]); }
+                    }
+                    return (frame, limits);
+                }
+                bool PreservesContacts((AuthorSurfaceIntersection.CountFrame Frame, long[] Limits) baseline)
+                {
+                    var count = baseline.Frame.CaptureMoving();
+                    return !baseline.Limits.Where((limit, i) => count(i, limit + 1) > limit).Any();
+                }
+                var standing = CaptureContacts();
 
                 var regions = new RectInt[angles.Length];
                 var without = new Color32[angles.Length][];
@@ -109,51 +134,58 @@ namespace AvatarWorkbench.Authoring
                 }).ToArray();
 
                 var before = Appearance();
-                int[] best = before;
-                Vector3[] winner = null;
                 var vertices = original.vertices;
                 var inverses = AuthorFitClearance.SkinInverses(skin);
-                Use(trial);
-                foreach (float width in new[] { 1f, .94f, .86f, .76f })
-                foreach (float reach in new[] { .94f, .87f, .79f, .71f })
-                foreach (float height in new[] { 0f, -.035f, .035f })
+                var delta = new Vector3[vertices.Length];
+                var adjusted = (Vector3[])vertices.Clone();
+                void SetTrial(float width, float reach, float height)
                 {
-                    progress?.Invoke("对照鞋头、鞋口和鞋底", .52f);
-                    var delta = new Vector3[vertices.Length];
-                    var adjusted = (Vector3[])vertices.Clone();
                     for (int i = 0; i < delta.Length; i++)
                     {
                         if ((side[i] & foot.Covered) == 0) continue;
                         var f = foot.Frames[side[i] - 1];
                         var d = NativeForefootDelta(local[i], f.Length, width, reach, height);
                         delta[i] = inverses[i].MultiplyVector(f.Right * d.x + f.Up * d.y + f.Forward * d.z);
-                        adjusted[i] += delta[i];
+                        adjusted[i] = vertices[i] + delta[i];
                     }
                     trial.vertices = adjusted;
                     trial.RecalculateBounds();
-                    var candidate = Appearance();
-                    if (candidate.Sum() >= best.Sum() || candidate.Where((v, i) => v > before[i]).Any() ||
-                        !AuthorFitLocalPatch.LayersPreserved(originalContacts, AuthorFitLocalPatch.Read(contact.CaptureMoving(), layers.Length)) ||
-                        !safeShape(delta)) continue;
-                    best = candidate;
-                    winner = delta;
                 }
-                if (winner == null)
-                    throw new InvalidOperationException("所选脚型未找到各角度都能改善、且保留邻衣的前掌方案。可继续使用已有脚型或接手调整。");
-
-                trial.vertices = vertices.Select((v, i) => v + winner[i]).ToArray();
-                trial.RecalculateBounds();
-                for (int pose = 0; pose < AuthorFitBuiltReview.PoseNames.Length; pose++)
+                var candidates = new List<(float Width, float Reach, float Height, int[] Pixels)>();
+                Use(trial);
+                int beforeTotal = before.Sum();
+                foreach (float width in new[] { 1f, .94f, .86f, .76f })
+                foreach (float reach in new[] { .94f, .87f, .79f, .71f })
+                foreach (float height in new[] { 0f, -.035f, .035f })
                 {
-                    progress?.Invoke("复核 " + AuthorFitBuiltReview.PoseNames[pose] + " 的鞋与邻衣", .54f);
-                    Use(original); Pose(pose);
-                    var comparison = new AuthorSurfaceIntersection.CountFrame(skin, layers);
-                    var old = AuthorFitLocalPatch.Read(comparison.CaptureMoving(), layers.Length);
-                    Use(trial);
-                    if (!AuthorFitLocalPatch.LayersPreserved(old, AuthorFitLocalPatch.Read(comparison.CaptureMoving(), layers.Length)))
-                        throw new InvalidOperationException(AuthorFitBuiltReview.PoseNames[pose] + " 的穿插增加，请缩小脚型调整或手动接手。");
+                    progress?.Invoke("对照鞋头、鞋口和鞋底", .52f);
+                    SetTrial(width, reach, height);
+                    var pixels = Appearance();
+                    if (pixels.Sum() < beforeTotal && !pixels.Where((v, i) => v > before[i]).Any() &&
+                        PreservesContacts(standing) && safeShape(delta))
+                        candidates.Add((width, reach, height, pixels));
                 }
-                return (winner, before, best);
+                if (candidates.Count == 0)
+                    throw new InvalidOperationException("所选脚型未找到各取景不退化、且保留鞋与袜层交面的前掌方案。可试其他脚型或接手调整。");
+
+                Use(original);
+                var poses = Enumerable.Range(0, AuthorFitBuiltReview.PoseNames.Length).Where(p => p != 1).ToArray();
+                var contacts = poses.Select(p => { Pose(p); return CaptureContacts(); }).ToArray();
+                Use(trial);
+                foreach (var candidate in candidates.OrderBy(c => c.Pixels.Sum()))
+                {
+                    SetTrial(candidate.Width, candidate.Reach, candidate.Height);
+                    bool PreservesPose(int i)
+                    {
+                        int pose = poses[i];
+                        progress?.Invoke("复核 " + AuthorFitBuiltReview.PoseNames[pose] + " 的鞋与邻衣", .54f);
+                        Pose(pose);
+                        return PreservesContacts(contacts[i]);
+                    }
+                    if (Enumerable.Range(0, poses.Length).All(PreservesPose))
+                        return (delta, before, candidate.Pixels);
+                }
+                throw new InvalidOperationException("站姿下可改善鞋头，但所有方案都在其他姿势增加了鞋或邻衣穿插。可换脚型或手动接手。");
             }
             finally
             {

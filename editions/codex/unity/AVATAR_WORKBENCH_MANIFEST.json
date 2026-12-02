@@ -281,11 +281,11 @@
     "Editor/Authoring/AuthorToeCoverageGeometry.cs.meta": "bc046e1ddad7c50517714fed231b95c9d897d455490d78bf6304beefb8344d59",
     "Editor/Authoring/AuthorToeCoverageQuality.cs": "ce39bffd4fa7e7a93b1a8407c2ad215797643f4c56b9c66f001f9d66c288a4b2",
     "Editor/Authoring/AuthorToeCoverageQuality.cs.meta": "adf4852270bea402b29d5a852d414ac19ec0b183e20289eb59a5af33c4c419a3",
-    "Editor/Authoring/AuthorToeCoverageVariant.Native.cs": "75ee56bd0d2ce103082d449d7bb6e8bc1b61e1873f472566eb09cca01fced131",
+    "Editor/Authoring/AuthorToeCoverageVariant.Native.cs": "55cef1e500117151b35a0f26da04e3c3b5cf9132957f92853246a3f3246bd080",
     "Editor/Authoring/AuthorToeCoverageVariant.Native.cs.meta": "a86ee3e32e442e512815b3f1f2a2ac76b87de2ef153bfcebf6369a06b19fb059",
     "Editor/Authoring/AuthorToeCoverageVariant.Verify.cs": "1838b294882a1355792048ac50b4083ee809aef212af8e1772814cff38950072",
     "Editor/Authoring/AuthorToeCoverageVariant.Verify.cs.meta": "26b2b173b6414e5ed7840db33008a155d22b1c3d28bef941155ae080b7d49df2",
-    "Editor/Authoring/AuthorToeCoverageVariant.cs": "d426febe18969131616272556572a401e3f6f9c806fcd871dde034b7b0984d8c",
+    "Editor/Authoring/AuthorToeCoverageVariant.cs": "8a4fb510dd3d1163c1958a70c98d80e2a9d63f48bc88b87b339693615ec08f42",
     "Editor/Authoring/AuthorToeCoverageVariant.cs.meta": "fc92d3feb10215a85119855bd898e883d2e22e64b8b77b490d5acdd96516d7b3",
     "Editor/Authoring/AuthorToeCoverageVariantWindow.cs": "9a434f2df4b7e81c2022cb427244a01e4978c5467d4189561c094f4bc888bb39",
     "Editor/Authoring/AuthorToeCoverageVariantWindow.cs.meta": "7c475a88cba55a3b7a226e322e2aa6dda524cc142c0206978eb3422f8ea96a73",
@@ -361,7 +361,7 @@
     "Editor/Authoring/AuthorFitFxReturn.cs.meta": "e78353d6cb0729730bcbfcc0d1dd4024cc433e4937104c4db290f3b9f20fd089",
     "Editor/Authoring/AuthorFootwearReview.DrivenNeighbor.cs": "eebfc2f72ef18a009f6f38e1c7d07a915ea8819d10cdf91d6c4ef58732f7e7f1",
     "Editor/Authoring/AuthorFootwearReview.DrivenNeighbor.cs.meta": "c1d8e93fbbd4a4f8ab929c79ae7d0ccb288bc8b831d2fb4a8bf21d31b1d4d166",
-    "Editor/Authoring/AuthorFootwearReview.NativeRefinement.cs": "2babd1986c6ab323c217e7afbca05f0f625c4936963315ba4edfe35faf52a010",
+    "Editor/Authoring/AuthorFootwearReview.NativeRefinement.cs": "3aeb370bf9c8764bceef4195c9db5539843fa1e16ba96fffaffe4405bdf5349c",
     "Editor/Authoring/AuthorFootwearReview.NativeRefinement.cs.meta": "2b86575d64d25da1beac7eddb6bf1d1f0a9a9a6159b3204f5d19d984aef1ba5d",
     "Editor/Authoring/AuthorGenericFitInteraction.cs": "a9b92584030111062f9353ea07143e258bdf46f82343f0d0359b9c35a3cb60d2",
     "Editor/Authoring/AuthorGenericFitInteraction.cs.meta": "be809b1c31dd68732fb8859a40b6bc551af5caf2811b26fd46844cc1ee13c68b",
@@ -1474,7 +1474,8 @@
       "b776c293da4a47752e696bdfab6e6b7ebf106a3b2ccd79ce297c929f75a94e05",
       "420e9ee412c20629fd810f232e7e520c8e3be9d6f3e3eaa1441942d693f147c2",
       "a4ea0ef779dab82f1e1ea727f1f839d20546596fec0c5f1600543250cd4807f3",
-      "4f8bdbb19df5f92c2b0eded1b23f84ece5664ba1b708f1d7a44e29d68982dfd0"
+      "4f8bdbb19df5f92c2b0eded1b23f84ece5664ba1b708f1d7a44e29d68982dfd0",
+      "d426febe18969131616272556572a401e3f6f9c806fcd871dde034b7b0984d8c"
     ],
     "Editor/Authoring/AuthorToeCoverageVariant.Verify.cs": [
       "baf654b894dad893b09f37d10e9473789cab75b7364bbc79ee469aa21054fe6e",
@@ -1518,7 +1519,8 @@
       "ef4d0fbb162e9627a69b7c9444827e09639c29aa2257a7d8eb027e710a5f48e0"
     ],
     "Editor/Authoring/AuthorToeCoverageVariant.Native.cs": [
-      "cfce577a16b6bab38606cf48bb16e85eec3e50d086ddd94d6c9d86889dac975c"
+      "cfce577a16b6bab38606cf48bb16e85eec3e50d086ddd94d6c9d86889dac975c",
+      "75ee56bd0d2ce103082d449d7bb6e8bc1b61e1873f472566eb09cca01fced131"
     ],
     "Editor/Authoring/AuthorToeCoverageQuality.cs": [
       "c5e54165c676f2cd9a0b4b06a13c84e3f0ac3ad79aa42a551cb92b2f2c6afef8"
@@ -1557,6 +1559,9 @@
     ],
     "Editor/Authoring/AuthorFootwearReview.Lining.cs": [
       "db4f5bc473c5e24b1c7a44b5ca5e9eb710a26718e282274a3ead0b3b66f15edb"
+    ],
+    "Editor/Authoring/AuthorFootwearReview.NativeRefinement.cs": [
+      "2babd1986c6ab323c217e7afbca05f0f625c4936963315ba4edfe35faf52a010"
     ]
   }
 }

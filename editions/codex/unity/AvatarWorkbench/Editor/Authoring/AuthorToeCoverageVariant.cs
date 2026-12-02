@@ -338,6 +338,7 @@ namespace AvatarWorkbench.Authoring
                 }
                 var record = new Record { source = AssetDatabase.GetAssetPath(asset), sourceId = AuthorAssets.ObjectId(asset), shoePath = PathOf(foot, copy),
                     switchPath = control, closedToe = closed, openingBias = bias };
+                var retained = refineNative ? input.Skip(1).Select(part => Resolve(asset, copy, part)).ToArray() : Array.Empty<Renderer>();
                 if (nativeShape != null) record.operation = "NativeShape.Set";
                 if (overview != null) overview.Layers.Add(Surface(foot, copy, null));
                 for (int i = 0; i < input.Length; i++)
@@ -347,7 +348,7 @@ namespace AvatarWorkbench.Authoring
                     if (nativeShape != null)
                     {
                         if (i == 0) NativeLayer(copy, rig, foot, part, nativeShape, weight, record, owned, overview,
-                            refineNative ? menuLabel : null, progress);
+                            refineNative ? menuLabel : null, retained, progress);
                         else
                         {
                             record.layers.Add(new LayerRecord { path = PathOf(part,copy), unchanged = true,

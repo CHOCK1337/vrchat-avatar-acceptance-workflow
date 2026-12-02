@@ -86,7 +86,8 @@ namespace AvatarWorkbench.Authoring
         }
 
         static void NativeLayer(GameObject avatar, Animator rig, Renderer shoe, SkinnedMeshRenderer part, string shape,
-            float weight, Record record, List<Mesh> owned, Overview overview, string refineMenu, Action<string, float> progress)
+            float weight, Record record, List<Mesh> owned, Overview overview, string refineMenu, Renderer[] retained,
+            Action<string, float> progress)
         {
             var source = part.sharedMesh;
             string sourceId = AuthorAssets.ObjectId(source);
@@ -159,7 +160,8 @@ namespace AvatarWorkbench.Authoring
                     part.SetBlendShapeWeight(key, original);
                     var node = Attach(shoe.transform, part, avatar, 1, shape, weight);
                     if (refineMenu != null)
-                        RefineNativeLayer(avatar, shoe, part, node, key, weight, oldWeights, record, row, owned, refineMenu, progress);
+                        RefineNativeLayer(avatar, shoe, part, node, key, weight, oldWeights, record, row, owned,
+                            refineMenu, retained, progress);
                 }
             }
             finally
@@ -172,7 +174,7 @@ namespace AvatarWorkbench.Authoring
 
         static void RefineNativeLayer(GameObject avatar, Renderer shoe, SkinnedMeshRenderer part, GameObject nativeNode,
             int key, float worn, float[] originalWeights, Record record, LayerRecord row, List<Mesh> owned,
-            string menuLabel, Action<string, float> progress)
+            string menuLabel, Renderer[] retained, Action<string, float> progress)
         {
             var mesh = part.sharedMesh;
             var vertices = mesh.vertices;
@@ -188,8 +190,8 @@ namespace AvatarWorkbench.Authoring
             {
                 progress?.Invoke("用真实穿脱菜单开启已有脚型", .49f);
                 review.Open(avatar, null, "已有脚型与前掌试修");
-                review.VerifyToeCoverage(record, shoe, menuLabel, null);
-                var result = review.RefineNativeForefoot(avatar, part, shoe, record.menu,
+                var switchState = review.VerifyToeCoverage(record, shoe, menuLabel, null);
+                var result = review.RefineNativeForefoot(avatar, part, shoe, retained, row, switchState,
                     adjustment => !AuthorToeCoverageQuality.Check(mesh, Combined(adjustment), originalWeights).NeedsReview, progress);
                 var delta = Combined(result.Delta);
                 var quality = AuthorToeCoverageQuality.Check(mesh, delta, originalWeights);
