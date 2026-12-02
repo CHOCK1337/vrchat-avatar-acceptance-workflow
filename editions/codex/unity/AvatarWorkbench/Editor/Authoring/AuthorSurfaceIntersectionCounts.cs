@@ -120,7 +120,9 @@ namespace AvatarWorkbench.Authoring
                 original = AtOrigin(moving, origin, edited);
             }
 
-            internal bool Preserves(Renderer[] opponents)
+            internal bool Preserves(Renderer[] opponents) => !FirstRegression(opponents);
+
+            internal Renderer FirstRegression(Renderer[] opponents)
             {
                 if (!origin.Equals(moving.localToWorldMatrix.MultiplyPoint3x4(Vector3.zero)))
                     throw new InvalidOperationException("衣片的取样位置已改变，请重新取样。");
@@ -135,9 +137,9 @@ namespace AvatarWorkbench.Authoring
                     if (faces.Length == 0) continue;
                     var layer = new PreparedLayer(faces);
                     long before = layer.Count(original, long.MaxValue);
-                    if (layer.Count(proposed, before + 1) > before) return false;
+                    if (layer.Count(proposed, before + 1) > before) return opponent;
                 }
-                return true;
+                return null;
             }
 
             static void ExpandBounds(Face[] faces, ref Vector3 low, ref Vector3 high)

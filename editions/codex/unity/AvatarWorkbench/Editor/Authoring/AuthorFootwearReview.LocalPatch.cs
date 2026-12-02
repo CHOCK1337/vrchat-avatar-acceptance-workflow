@@ -215,8 +215,10 @@ namespace AvatarWorkbench.Authoring
 
             string FxCoverage => checkedFxStates == 0 ? "" :
                 $" 构建后 {checkedFxStates} 组实际形态各核对四姿势，另作 {checkedFxMotion} 次形态与动作逐帧对照。";
+            string MotionRollbackSummary => search.RestoredMotionVertices > 0
+                ? $" 按失败帧局部回退了 {search.RestoredMotionVertices} 个顶点。" : "";
             internal string Status => ended ?? (Ready
-                ? $"{comparison}交面 {string.Join(" / ", Before)} → {string.Join(" / ", After)}。{Coverage}{FxCoverage} 可另存后检查原材质覆盖。{(ComparedFrames > 0 ? $" 已复核 {ComparedFrames} 帧动骨。" : "")}"
+                ? $"{comparison}交面 {string.Join(" / ", Before)} → {string.Join(" / ", After)}。{Coverage}{FxCoverage}{MotionRollbackSummary} 可另存后检查原材质覆盖。{(ComparedFrames > 0 ? $" 已复核 {ComparedFrames} 帧动骨。" : "")}"
                 : fxStatus ?? (!search.Finished
                     ? (search.Retrying
                         ? $"按 {failedFrames.Count} 个失败帧筛选其他修形 · {search.Attempt} / {search.Total}"
@@ -461,12 +463,12 @@ namespace AvatarWorkbench.Authoring
                 }
             }
 
-            bool PreservesLayers(Mesh candidate, bool[][] edited)
+            Renderer FirstLayerRegression(Mesh candidate, bool[][] edited)
             {
                 var frame = new AuthorSurfaceIntersection.EditedLayerFrame(cloth, edited);
-                bool stable = false;
-                WithMesh(candidate, () => stable = frame.Preserves(layers));
-                return stable;
+                Renderer failed = null;
+                WithMesh(candidate, () => failed = frame.FirstRegression(layers));
+                return failed;
             }
 
             AuthorSurfaceMotion ShowSample(int motion, int frame)
@@ -505,7 +507,7 @@ namespace AvatarWorkbench.Authoring
                     {
                         search.SetShapeState(failed.State);
                         if (failed.Self != null) stable = failed.Self.Preserves(cloth, edited);
-                        else WithMesh(original, () => stable = PreservesLayers(candidate, edited));
+                        else WithMesh(original, () => stable = !FirstLayerRegression(candidate, edited));
                     }
                     finally { search.SetShapeState(0); ReleaseSample(replay); }
                     if (stable) continue;
@@ -517,6 +519,63 @@ namespace AvatarWorkbench.Authoring
                     return false;
                 }
                 return true;
+            }
+
+            (Vector3[] Points, int Restored) PlanMotionRollback()
+            {
+                var basis = AuthorMeshFold.Capture(original);
+                var faces = basis.Indices.SelectMany(slot => slot).ToArray();
+                var rollback = new AuthorFitContactRollback(basis.Positions, basis.Indices);
+                var trial = Instantiate(original);
+                var points = search.Winner;
+                int restored = 0;
+                AuthorFitClearance.Neighbours chart = null;
+                try
+                {
+                    for (int pass = 0; pass <= 4; pass++)
+                    {
+                        trial.vertices = points;
+                        var edited = AuthorSurfaceIntersection.EditedContactFrame.ChangedFaces(basis, points);
+                        bool regressed = false, anchored = false;
+                        foreach (var failed in failedFrames)
+                        {
+                            var replay = ShowSample(failed.Pose, failed.Sample);
+                            try
+                            {
+                                search.SetShapeState(failed.State);
+                                if (failed.Self != null)
+                                {
+                                    bool preserves = false;
+                                    WithMesh(trial, () => preserves = failed.Self.Preserves(cloth, edited));
+                                    if (!preserves) return default;
+                                }
+                                var opponent = FirstLayerRegression(trial, edited);
+                                if (!opponent) continue;
+                                regressed = true;
+                                var before = AuthorSurfaceIntersection.ContactCountsByFace(cloth, opponent);
+                                WithMesh(trial, () =>
+                                {
+                                    var after = AuthorSurfaceIntersection.ContactCountsByFace(cloth, opponent);
+                                    anchored |= rollback.Protect(before, after, face => edited[face.Slot][face.Triangle]);
+                                });
+                            }
+                            finally { search.SetShapeState(0); ReleaseSample(replay); }
+                        }
+
+                        if (!regressed) return restored > 0 ? (points, restored) : default;
+                        if (pass == 4 || !anchored) break;
+                        points = rollback.Restore(search.Winner, out int removed);
+                        if (removed <= restored) break;
+                        restored = removed;
+                        trial.vertices = points;
+                        if (AuthorFitClearance.Safe(basis, trial, points, faces)) continue;
+                        chart ??= new AuthorFitClearance.Neighbours(basis.Positions, faces, original, null);
+                        points = chart.StabilizeRollback(basis, trial, faces, points);
+                        if (points == null) break;
+                    }
+                    return default;
+                }
+                finally { DestroyImmediate(trial); }
             }
 
             internal void Advance()
@@ -590,12 +649,13 @@ namespace AvatarWorkbench.Authoring
                         ended = motionIssue + "可以另存待调整候选或取消。";
                         return;
                     }
+                    var motionRollback = PlanMotionRollback();
                     DestroyImmediate(patched); patched = null;
                     bounds = initialBounds;
                     failuresAtStart = failedFrames.Count;
                     ComparedFrames = motionSample = 0;
                     motionIssue = null;
-                    search.SearchAfterMotionFailure(ProtectsFailedFrames);
+                    search.SearchAfterMotionFailure(ProtectsFailedFrames, motionRollback.Points, motionRollback.Restored);
                     return;
                 }
 
@@ -615,8 +675,12 @@ namespace AvatarWorkbench.Authoring
                         RememberFailure(motionIndex, frameIndex, stateIndex, true);
                     else if (motionIssue == null)
                     {
-                        if (!PreservesLayers(patched, edited))
-                            RememberFailure(motionIndex, frameIndex, stateIndex, false);
+                        var opponent = FirstLayerRegression(patched, edited);
+                        if (opponent)
+                        {
+                            var path = AnimationUtility.CalculateTransformPath(opponent.transform, worker.copy.transform);
+                            RememberFailure(motionIndex, frameIndex, stateIndex, false, path);
+                        }
                         else
                         {
                             WithMesh(patched, () => bounds.Encapsulate(AuthorSkinnedBounds.MeasurePose(cloth)));
@@ -763,9 +827,9 @@ namespace AvatarWorkbench.Authoring
                 ended = finding + "可另存待调整候选或取消。";
             }
 
-            void RememberFailure(int motion, int frame, int state, bool inside)
+            void RememberFailure(int motion, int frame, int state, bool inside, string opponent = null)
             {
-                string detail = inside ? "增加了同一网格内的穿插" : "增加了穿插";
+                string detail = inside ? "增加了同一网格内的穿插" : $"增加了与「{opponent}」的交面";
                 motionIssue ??= $"{AuthorFitBuiltReview.PoseNames[motionPoses[motion]]}动作。 试修在第 {frame + 1} 帧{detail}。";
                 if (handoffVertices == null)
                 {
@@ -792,7 +856,7 @@ namespace AvatarWorkbench.Authoring
                 string finding = $"局部修形 · {partPath} · 固定姿势{comparison}交面 {string.Join(" / ", Before)} → {string.Join(" / ", PoseCounts(after, 0))}。";
                 string note = manual
                     ? "待手动调整。" + handoffIssue + finding
-                    : finding + Coverage + FxCoverage + (ComparedFrames > 0 ? $" 另测 {ComparedFrames} 帧{(fittingForefoot ? $"（{MotionChecks} 次对比）" : "")}，其他衣层及网格内部均未增加交面。" :
+                    : finding + Coverage + FxCoverage + MotionRollbackSummary + (ComparedFrames > 0 ? $" 另测 {ComparedFrames} 帧{(fittingForefoot ? $"（{MotionChecks} 次对比）" : "")}，其他衣层及网格内部均未增加交面。" :
                         " 当前穿搭无启用的动骨。") + "请核对原材质覆盖。";
                 return Saved = AuthorFitVariant.SaveGeometry(source, report, manual ? "LocalPatchManual" : "LocalPatchTrial", (clone, folder, next) =>
                 {

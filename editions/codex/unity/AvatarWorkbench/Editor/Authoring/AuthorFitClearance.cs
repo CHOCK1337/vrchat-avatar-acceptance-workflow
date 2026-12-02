@@ -82,20 +82,7 @@ namespace AvatarWorkbench.Authoring
                 }
                 if (report.Steps > 0 && guardLayers)
                 {
-                    // Hard contact anchors may fold a neighboring triangle. Keep the anchors
-                    // and reduce the adjacent displacement using the same fold-aware search.
-                    Vector3[] StabilizeRollback(Vector3[] points)
-                    {
-                        var offsets = points.Select((p, i) => p - before.Positions[i]).ToArray();
-                        for (var step = 1f; step >= .125f; step *= .5f)
-                        {
-                            checkpoint?.Invoke();
-                            var next = chart.Propose(before.Positions, offsets, step, before.Positions, faces);
-                            mesh.vertices = next;
-                            if (Safe(before, mesh, next, faces)) return next;
-                        }
-                        return null;
-                    }
+                    Vector3[] StabilizeRollback(Vector3[] points) => chart.StabilizeRollback(before, mesh, faces, points, checkpoint);
 
                     var opponents = new Renderer[] { targetBody }.Concat(layers).ToArray();
                     var review = AuthorFitLayerClearance.KeepImprovement(garmentPart, mesh, opponents, poses,
@@ -309,7 +296,7 @@ namespace AvatarWorkbench.Authoring
             return inverses;
         }
 
-        sealed class Neighbours
+        internal sealed class Neighbours
         {
             readonly int[] groups;
             readonly HashSet<int>[] links;
@@ -337,6 +324,21 @@ namespace AvatarWorkbench.Authoring
                     var a = groups[faces[i + k]]; var b = groups[faces[i + (k + 1) % 3]];
                     if (a != b) { links[a].Add(b); links[b].Add(a); }
                 }
+            }
+
+            // Keep the restored contact vertices anchored and ease displacement on nearby folding faces.
+            internal Vector3[] StabilizeRollback(AuthorMeshFold.Snapshot before, Mesh mesh, int[] faces, Vector3[] points,
+                Action checkpoint = null)
+            {
+                var offsets = points.Select((point, i) => point - before.Positions[i]).ToArray();
+                for (var step = 1f; step >= .125f; step *= .5f)
+                {
+                    checkpoint?.Invoke();
+                    var next = Propose(before.Positions, offsets, step, before.Positions, faces);
+                    mesh.vertices = next;
+                    if (Safe(before, mesh, next, faces)) return next;
+                }
+                return null;
             }
 
             // Reduce movement only around faces that would fold. Keep seams and distant corrections together.

@@ -30,6 +30,8 @@ namespace AvatarWorkbench.Authoring
         long bestAppearance;
         Vector3[] firstRejected;
         Func<bool[][], bool> protectsFailedFrames;
+        Vector3[] restoredMotion;
+        int restoredMotionVertices;
         internal readonly int[] VisibleBefore;
         internal int[] VisibleAfter { get; private set; }
         internal bool Finished => Attempt >= Total ||
@@ -49,9 +51,10 @@ namespace AvatarWorkbench.Authoring
         internal Vector3[] Winner { get; private set; }
         internal bool[][] WinningFaces { get; private set; }
         internal bool SawSelfContactRegression { get; private set; }
+        internal int RestoredMotionVertices { get; private set; }
         internal int Attempt { get; private set; }
         int GeometricOptions => forefoot?.Count ?? options.Count;
-        internal int Total => GeometricOptions + (Retrying ? ReducedStrengths.Length : 0);
+        internal int Total => GeometricOptions + (Retrying ? ReducedStrengths.Length : 0) + (restoredMotion != null ? 1 : 0);
 
         internal AuthorFitLocalPatch(Animator rig, SkinnedMeshRenderer renderer, Renderer[] layers,
             int selectedPose, Action<int> setPose, AuthorFitVisibleSkin[] visibility = null, Func<long> readAppearance = null,
@@ -231,6 +234,21 @@ namespace AvatarWorkbench.Authoring
                 while (batch-- > 0 && !Finished)
                 {
                     int choice = Attempt++;
+                    if (restoredMotion != null)
+                    {
+                        if (choice == 0)
+                        {
+                            probe.vertices = restoredMotion;
+                            Consider(restoredMotion);
+                            if (Winner != null)
+                            {
+                                RestoredMotionVertices = restoredMotionVertices;
+                                Attempt = Total;
+                            }
+                            continue;
+                        }
+                        choice--;
+                    }
                     if (choice < GeometricOptions)
                     {
                         if (forefoot != null) forefoot.Fill(choice, trial);
@@ -263,10 +281,13 @@ namespace AvatarWorkbench.Authoring
             });
         }
 
-        internal void SearchAfterMotionFailure(Func<bool[][], bool> protects)
+        internal void SearchAfterMotionFailure(Func<bool[][], bool> protects, Vector3[] restoredPoints, int restoredVertices)
         {
             firstRejected ??= Winner;
             protectsFailedFrames = protects;
+            restoredMotion = restoredPoints;
+            restoredMotionVertices = restoredVertices;
+            RestoredMotionVertices = 0;
             Attempt = 0;
             Winner = null;
             After = null;

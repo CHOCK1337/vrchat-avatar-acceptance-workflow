@@ -192,16 +192,20 @@ namespace AvatarWorkbench.Authoring.Tests
             var edited = AuthorSurfaceIntersection.EditedContactFrame.ChangedFaces(AuthorMeshFold.Capture(mesh), proposal);
             var comparison = new AuthorSurfaceIntersection.CountFrame(garment, body);
             var region = new AuthorSurfaceIntersection.EditedLayerFrame(garment, edited);
+            var distant = Part(Cross);
+            distant.transform.position += Vector3.right * 20;
             Assert.That(comparison.CaptureMoving()(0, long.MaxValue), Is.EqualTo(1));
             Assert.That(region.Preserves(new Renderer[] { body }), Is.True);
 
             mesh.vertices = proposal;
             Assert.That(comparison.CaptureMoving()(0, long.MaxValue), Is.EqualTo(2));
             Assert.That(region.Preserves(new Renderer[] { body }), Is.False);
+            Assert.That(region.FirstRegression(new Renderer[] { distant, body }), Is.SameAs(body));
             var corrected = new AuthorSurfaceIntersection.EditedLayerFrame(garment, edited);
             for (int i = 3; i < 6; i++) proposal[i] += Vector3.right * 4;
             mesh.vertices = proposal;
             Assert.That(corrected.Preserves(new Renderer[] { body }), Is.True);
+            Assert.That(corrected.FirstRegression(new Renderer[] { distant, body }), Is.Null);
         }
 
         [Test] public void PreparedCountsCaptureEachPoseAgainWhenTheOtherLayerMoves()
