@@ -440,7 +440,8 @@ namespace AvatarWorkbench.Authoring
             report.menuLabel = outfit.name;
             for (int suffix = 2; labels.Contains(report.menuLabel); suffix++) report.menuLabel = outfit.name + " (" + suffix + ")";
             var physicsHosts = OwnedPhysicsHosts(avatar, outfit, report);
-            AuthorBridge.InstallWardrobeToggle(outfit, report.menuLabel, physicsHosts);
+            var animationHosts = OwnedAnimationHosts(avatar, outfit, physicsHosts, report);
+            AuthorBridge.InstallWardrobeToggle(outfit, report.menuLabel, physicsHosts.Concat(animationHosts));
             report.menuMode = "Generated";
             report.notes.Add("已添加整衣开关“" + report.menuLabel + "”，默认穿上。关闭时收起衣片，重新穿上沿用衣装各款式的设置。");
         }

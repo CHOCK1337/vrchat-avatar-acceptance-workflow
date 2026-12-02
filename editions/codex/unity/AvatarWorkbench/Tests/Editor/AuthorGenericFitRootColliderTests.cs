@@ -1,5 +1,6 @@
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEngine;
 
 namespace AvatarWorkbench.Authoring.Tests
@@ -108,6 +109,60 @@ namespace AvatarWorkbench.Authoring.Tests
                 Assert.That(report.physicsMenuReview, Is.EqualTo(1));
             }
             finally { Object.DestroyImmediate(avatar); }
+        }
+
+        [Test]
+        public void WardrobeOwnsLocalAccessoryAnimationOnlyWhileItsBonesAreClothingPrivate()
+        {
+            var physics = AuthorBridge.Find("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone");
+            var toggle = AuthorBridge.Ma("ModularAvatarObjectToggle");
+            if (physics == null || toggle == null) Assert.Ignore("Requires the SDK and Modular Avatar.");
+            var avatar = new GameObject("Avatar");
+            var clip = new AnimationClip();
+            var machine = new AnimatorStateMachine();
+            var controller = new AnimatorController();
+            try
+            {
+                GameObject Child(GameObject parent, string name)
+                {
+                    var result = new GameObject(name);
+                    result.transform.SetParent(parent.transform, false);
+                    return result;
+                }
+                var outfit = Child(avatar, "Outfit");
+                var host = Child(outfit, "Clock bones");
+                var driven = Child(host, "Spindle");
+                var ribbon = Child(host, "Ribbon");
+                ribbon.AddComponent(physics);
+                var mesh = Child(outfit, "Clock mesh").AddComponent<SkinnedMeshRenderer>();
+                mesh.bones = new[] { driven.transform };
+                clip.SetCurve("Spindle", typeof(Transform), "localEulerAnglesRaw.z", AnimationCurve.Linear(0f, 0f, 1f, 90f));
+                var state = machine.AddState("Turn");
+                state.motion = clip;
+                machine.defaultState = state;
+                controller.layers = new[] { new AnimatorControllerLayer { name = "Base Layer", stateMachine = machine } };
+                host.AddComponent<Animator>().runtimeAnimatorController = controller;
+
+                var report = new AuthorGarmentFitBuild.FitReport();
+                var physicsHosts = AuthorGarmentFitBuild.OwnedPhysicsHosts(avatar, outfit, report);
+                Assert.That(physicsHosts, Is.EqualTo(new[] { ribbon }));
+                Assert.That(AuthorGarmentFitBuild.OwnedAnimationHosts(avatar, outfit, physicsHosts, report), Is.EqualTo(new[] { host }));
+
+                var outside = Child(avatar, "Body").AddComponent<SkinnedMeshRenderer>();
+                outside.bones = new[] { driven.transform };
+                Assert.That(AuthorGarmentFitBuild.OwnedAnimationHosts(avatar, outfit, physicsHosts, report), Is.Empty);
+                outside.bones = System.Array.Empty<Transform>();
+                controller.AddParameter("LocalSequence", AnimatorControllerParameterType.Bool);
+                Assert.That(AuthorGarmentFitBuild.OwnedAnimationHosts(avatar, outfit, physicsHosts, report), Is.Empty);
+            }
+            finally
+            {
+                Object.DestroyImmediate(avatar);
+                Object.DestroyImmediate(controller);
+                foreach (var state in machine.states) Object.DestroyImmediate(state.state);
+                Object.DestroyImmediate(machine);
+                Object.DestroyImmediate(clip);
+            }
         }
 
         [Test]

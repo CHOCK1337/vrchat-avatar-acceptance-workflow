@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEngine;
+using UnityEngine.Animations;
 
 namespace AvatarWorkbench.Authoring
 {
@@ -75,7 +77,87 @@ namespace AvatarWorkbench.Authoring
             return root ? root : component.transform;
         }
 
-        static HashSet<Transform> AuthoredActivationTargets(GameObject avatar)
+        internal static GameObject[] OwnedAnimationHosts(GameObject avatar, GameObject outfit,
+            GameObject[] physicsHosts, FitReport report)
+        {
+            var animators = outfit.GetComponentsInChildren<Animator>(true).Where(a => a.runtimeAnimatorController).ToArray();
+            if (animators.Length == 0) return Array.Empty<GameObject>();
+            var renderers = avatar.GetComponentsInChildren<Renderer>(true)
+                .Where(r => r is MeshRenderer || r is SkinnedMeshRenderer).ToArray();
+            var physicsType = AuthorBridge.Find("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone");
+            var controlled = AuthoredActivationTargets(avatar, includeAnimatorBindings: true);
+            var mergeType = AuthorBridge.MergeType;
+            var sharedNames = mergeType != null && outfit.GetComponentInChildren(mergeType, true)
+                ? new HashSet<string>(avatar.GetComponentsInChildren<Transform>(true)
+                    .Where(t => !t.IsChildOf(outfit.transform)).Select(t => t.name), StringComparer.Ordinal) : null;
+            var results = new List<GameObject>();
+            foreach (var animator in animators)
+            {
+                var host = animator.transform;
+                var path = PathOf(host, avatar);
+                AuthorReviewLocations.Find(avatar.transform, path, out var match);
+                bool Inside(Transform node) => node && node.IsChildOf(host);
+                var affected = renderers.Where(r => Inside(r.transform) || r is SkinnedMeshRenderer skin &&
+                    (Inside(skin.rootBone) || skin.bones.Any(Inside))).ToArray();
+                string reason = null;
+                if (host == outfit.transform || match != ReviewLocationMatch.Exact ||
+                    sharedNames != null && host.GetComponentsInChildren<Transform>(true).Any(t => sharedNames.Contains(t.name)))
+                    reason = "分支无法唯一定位或可能与本体合并";
+                else if (affected.Length == 0 || affected.Any(r => !r.transform.IsChildOf(outfit.transform)))
+                    reason = "衣装专属渲染范围无法确认";
+                else if (!IsLocalTransformAnimation(animator))
+                    reason = "控制器含参数、行为脚本或其他动画绑定";
+                else if (controlled.Any(t => Inside(t) || host.IsChildOf(t)) ||
+                    host.GetComponentsInChildren<Component>(true).Any(c => !c || !(c == animator ||
+                        c is Transform || c is MeshRenderer || c is SkinnedMeshRenderer || c is MeshFilter ||
+                        c.GetType() == physicsType && physicsHosts.Contains(c.gameObject))) ||
+                    HasExternalAnimationReference(avatar, host))
+                    reason = "分支已有其他控制或共享引用";
+                if (reason == null) results.Add(host.gameObject);
+                report.notes.Add(reason == null ? "整衣开关已关联独立动画 " + path + "。" :
+                    "动画附件保留原开关，请复核 " + path + "，" + reason + "。");
+            }
+            return results.ToArray();
+        }
+
+        static bool IsLocalTransformAnimation(Animator animator)
+        {
+            if (animator.avatar || animator.applyRootMotion ||
+                !(animator.runtimeAnimatorController is AnimatorController controller) ||
+                controller.parameters.Length != 0 || controller.layers.Any(l => UsesStateBehaviours(l.stateMachine))) return false;
+            var clips = controller.animationClips;
+            return clips.Length > 0 && clips.All(clip => clip && clip.events.Length == 0 &&
+                AnimationUtility.GetObjectReferenceCurveBindings(clip).Length == 0 &&
+                AnimationUtility.GetCurveBindings(clip).All(binding => {
+                    if (binding.type != typeof(Transform)) return false;
+                    AuthorReviewLocations.Find(animator.transform, binding.path, out var match);
+                    return match == ReviewLocationMatch.Exact;
+                }));
+        }
+
+        static bool UsesStateBehaviours(AnimatorStateMachine machine) => machine &&
+            (machine.behaviours.Length != 0 || machine.states.Any(s => s.state && s.state.behaviours.Length != 0) ||
+                machine.stateMachines.Any(s => UsesStateBehaviours(s.stateMachine)));
+
+        static bool HasExternalAnimationReference(GameObject avatar, Transform host)
+        {
+            foreach (var component in avatar.GetComponentsInChildren<Component>(true).Where(c =>
+                c && !c.transform.IsChildOf(host) && (c is MonoBehaviour || c is IConstraint)))
+                using (var data = new SerializedObject(component))
+                {
+                    var entry = data.GetIterator();
+                    while (entry.Next(true))
+                    {
+                        if (entry.propertyType != SerializedPropertyType.ObjectReference) continue;
+                        var value = entry.objectReferenceValue;
+                        var node = value is GameObject obj ? obj.transform : (value as Component)?.transform;
+                        if (node && node.IsChildOf(host)) return true;
+                    }
+                }
+            return false;
+        }
+
+        static HashSet<Transform> AuthoredActivationTargets(GameObject avatar, bool includeAnimatorBindings = false)
         {
             var targets = new HashSet<Transform>();
             var toggleType = AuthorBridge.Ma("ModularAvatarObjectToggle");
@@ -122,8 +204,10 @@ namespace AvatarWorkbench.Authoring
                 foreach (var clip in entry.controller.animationClips.Distinct())
                     foreach (var binding in AnimationUtility.GetCurveBindings(clip))
                     {
-                        if (binding.propertyName != "m_IsActive" && !(binding.propertyName == "m_Enabled" &&
-                            binding.type.Name.StartsWith("VRCPhysBone", StringComparison.Ordinal))) continue;
+                        bool controlsComponent = binding.propertyName == "m_Enabled" &&
+                            (binding.type.Name.StartsWith("VRCPhysBone", StringComparison.Ordinal) ||
+                                includeAnimatorBindings && binding.type == typeof(Animator));
+                        if (binding.propertyName != "m_IsActive" && !controlsComponent) continue;
                         var nodes = AuthorReviewLocations.Find(entry.mount, binding.path, out var match);
                         if (match != ReviewLocationMatch.NearestParent) foreach (var node in nodes) targets.Add(node);
                     }
