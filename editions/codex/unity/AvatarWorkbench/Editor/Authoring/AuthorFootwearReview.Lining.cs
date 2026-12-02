@@ -70,7 +70,9 @@ namespace AvatarWorkbench.Authoring
                     EditorStyles.wordWrappedMiniLabel);
             else
             {
-                EditorGUILayout.LabelField($"选区内层遮挡 {search.Before} → {search.After} 像素。另存时用实际菜单核对穿脱恢复。",
+                EditorGUILayout.LabelField($"选区内层遮挡 {search.Before} → {search.After} 像素。"
+                    + (search.RestoredVertices == 0 ? "" : $"为避开动作交面保留了 {search.RestoredVertices} 个原顶点。")
+                    + "另存时用实际菜单核对穿脱恢复。",
                     EditorStyles.wordWrappedMiniLabel);
                 if (GUILayout.Button("另存穿脱联动的内层修形候选"))
                 {
@@ -186,6 +188,7 @@ namespace AvatarWorkbench.Authoring
                         throw;
                     }
                 }, $"穿着时用独立网格形态局部收整 {liningPath}，脱下后恢复。当前选区近处遮挡 {Search.Before} → {Search.After} 像素。"
+                    + (Search.RestoredVertices == 0 ? "" : $"按动作交面保留了 {Search.RestoredVertices} 个原顶点。")
                     + (Search.CheckedFrames == 0 ? "" : $"同一组 {Search.CheckedFrames} 个动骨帧已对比试修前后。")
                     + "请复核原材质和动作。");
                 return saved;

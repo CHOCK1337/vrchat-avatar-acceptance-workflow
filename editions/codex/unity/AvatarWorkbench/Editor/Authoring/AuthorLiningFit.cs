@@ -11,6 +11,7 @@ namespace AvatarWorkbench.Authoring
         static readonly float[] Spreads = { .085f, .135f, .185f };
         static readonly float[] Amounts = { .007f, .014f, .023f, .035f };
         const int Directions = 9;
+        const int MaxMotionRestorations = 4;
 
         readonly SkinnedMeshRenderer lining;
         readonly Renderer[] layers;
@@ -34,8 +35,10 @@ namespace AvatarWorkbench.Authoring
         readonly List<int> motionOrder;
         readonly List<(int Visible, Vector3[] Delta)> options = new List<(int, Vector3[])>();
         Mesh motionMesh;
+        Vector3[] motionDelta, motionPoints;
         bool[][] motionFaces;
-        int capturedPoses, option, checkedFrames;
+        AuthorFitContactRollback rollback;
+        int capturedPoses, option, checkedFrames, motionVisible, restorations;
 
         internal int Total => Directions * Amounts.Length * Spreads.Length;
         internal int Attempt { get; private set; }
@@ -47,10 +50,12 @@ namespace AvatarWorkbench.Authoring
         internal int MotionFrames => motionPoses.Length * AuthorSurfaceMotion.FrameCount;
         internal int CheckedFrames => checkedFrames;
         internal int RejectedMotion => option;
+        internal int RestoredVertices { get; private set; }
         internal string MotionFailure { get; private set; }
         internal string MotionProgress => capturedPoses < motionPoses.Length
             ? $"采集动骨姿势 {capturedPoses + 1}/{motionPoses.Length}"
-            : $"复核第 {option + 1} 个方案的动骨 {CheckedFrames}/{MotionFrames} 帧";
+            : $"复核第 {option + 1} 个方案的动骨 {CheckedFrames}/{MotionFrames} 帧" +
+                (RestoredVertices == 0 ? "" : $" · 已保留 {RestoredVertices} 个原顶点");
 
         internal AuthorLiningFit(SkinnedMeshRenderer lining, Renderer[] layers, Animator rig, Action<int> pose,
             int selectedPose, Vector3[] visibleContacts, Vector3 eye, int visibleCount, Func<int> exposure, string shapeName)
@@ -165,6 +170,20 @@ namespace AvatarWorkbench.Authoring
         void TryFixedPoses()
         {
             var delta = Offset(Attempt++);
+            var visible = FixedScore(delta, MotionFrames == 0 ? After : Before);
+            if (!visible.HasValue) return;
+            if (MotionFrames > 0)
+            {
+                options.Add((visible.Value, delta));
+                return;
+            }
+            Winner = delta;
+            After = visible.Value;
+            Finished = After == 0;
+        }
+
+        int? FixedScore(Vector3[] delta, int previous)
+        {
             var proposed = basis.Select((p, i) => p + delta[i]).ToArray();
             trial.vertices = proposed;
             trial.RecalculateBounds();
@@ -173,25 +192,18 @@ namespace AvatarWorkbench.Authoring
             {
                 pose(selectedPose);
                 int remaining = exposure();
-                if (remaining >= (MotionFrames == 0 ? After : Before) ||
-                    AuthorToeCoverageQuality.Check(source, delta, shapeWeights).NeedsReview) return;
+                if (remaining >= previous ||
+                    AuthorToeCoverageQuality.Check(source, delta, shapeWeights).NeedsReview) return null;
                 var faces = AuthorSurfaceIntersection.EditedContactFrame.ChangedFaces(meshSnapshot, proposed);
                 for (int sample = 0; sample < contacts.Length; sample++)
                 {
                     pose(sample);
                     var counts = contacts[sample].CaptureMoving();
                     for (int layer = 0; layer < baseline[sample].Length; layer++)
-                        if (counts(layer, baseline[sample][layer] + 1) > baseline[sample][layer]) return;
-                    if (!self[sample].Preserves(lining, faces)) return;
+                        if (counts(layer, baseline[sample][layer] + 1) > baseline[sample][layer]) return null;
+                    if (!self[sample].Preserves(lining, faces)) return null;
                 }
-                if (MotionFrames > 0)
-                {
-                    options.Add((remaining, delta));
-                    return;
-                }
-                Winner = delta;
-                After = remaining;
-                Finished = remaining == 0;
+                return remaining;
             }
             finally
             {
@@ -216,13 +228,18 @@ namespace AvatarWorkbench.Authoring
 
         void TryMotionFrame()
         {
-            var candidate = options[option];
             if (!motionMesh)
             {
+                if (motionDelta == null)
+                {
+                    var candidate = options[option];
+                    motionDelta = candidate.Delta;
+                    motionVisible = candidate.Visible;
+                }
                 motionMesh = Object.Instantiate(source);
-                motionMesh.AddBlendShapeFrame(shapeName, 100f, candidate.Delta, null, null);
-                var positions = basis.Select((p, i) => p + candidate.Delta[i]).ToArray();
-                motionFaces = AuthorSurfaceIntersection.EditedContactFrame.ChangedFaces(meshSnapshot, positions);
+                motionMesh.AddBlendShapeFrame(shapeName, 100f, motionDelta, null, null);
+                motionPoints = basis.Select((p, i) => p + motionDelta[i]).ToArray();
+                motionFaces = AuthorSurfaceIntersection.EditedContactFrame.ChangedFaces(meshSnapshot, motionPoints);
             }
             int sample = motionOrder[checkedFrames];
             int index = sample / AuthorSurfaceMotion.FrameCount;
@@ -230,12 +247,13 @@ namespace AvatarWorkbench.Authoring
             var replay = replays[index];
             replay.HoldReplayParents(true);
             string regression;
+            bool anchored;
             try
             {
                 pose(motionPoses[index]);
                 if (!replay.Show(frame))
                     throw new InvalidOperationException("动骨构建预览已变动，无法重放，请重新框选。");
-                regression = FirstMotionRegression();
+                regression = FirstMotionRegression(out anchored);
             }
             finally
             {
@@ -246,35 +264,83 @@ namespace AvatarWorkbench.Authoring
             if (regression != null)
             {
                 MotionFailure = $"{AuthorFitBuiltReview.PoseNames[motionPoses[index]]}第 {frame + 1} 帧，{regression}";
-                motionOrder.RemoveAt(checkedFrames);
-                motionOrder.Insert(0, sample);
+                if (checkedFrames > 0)
+                {
+                    // Resume with the failing frame and its following frames. After changing
+                    // geometry every frame still needs to pass, including the earlier ones.
+                    var passed = motionOrder.GetRange(0, checkedFrames);
+                    motionOrder.RemoveRange(0, checkedFrames);
+                    motionOrder.AddRange(passed);
+                }
                 Object.DestroyImmediate(motionMesh);
                 motionMesh = null;
                 checkedFrames = 0;
+                if (anchored && RestoreMotionContacts()) return;
+                motionDelta = null;
+                rollback = null;
+                RestoredVertices = restorations = 0;
                 option++;
                 Finished = option == options.Count;
             }
             else if (++checkedFrames == MotionFrames)
             {
-                Winner = candidate.Delta;
-                After = candidate.Visible;
+                Winner = motionDelta;
+                After = motionVisible;
                 Finished = true;
             }
         }
 
-        string FirstMotionRegression()
+        bool RestoreMotionContacts()
         {
+            var positions = rollback.Restore(motionPoints, out int restored);
+            if (restored == 0) return false;
+            var delta = motionDelta.Select((d, i) => positions[i].Equals(basis[i]) ? Vector3.zero : d).ToArray();
+            var remaining = FixedScore(delta, Before);
+            if (!remaining.HasValue) return false;
+            motionDelta = delta;
+            motionVisible = remaining.Value;
+            RestoredVertices += restored;
+            restorations++;
+            return true;
+        }
+
+        void SetMotionMesh()
+        {
+            SetMesh(motionMesh);
+            lining.SetBlendShapeWeight(motionMesh.GetBlendShapeIndex(shapeName), 100f);
+        }
+
+        string FirstMotionRegression(out bool anchored)
+        {
+            anchored = false;
             var sameLayer = new AuthorSurfaceIntersection.EditedContactFrame(lining, motionFaces);
             var neighboring = new AuthorSurfaceIntersection.CountFrame(lining, layers);
             var before = neighboring.CaptureMoving();
-            SetMesh(motionMesh);
-            lining.SetBlendShapeWeight(motionMesh.GetBlendShapeIndex(shapeName), 100f);
-            if (!sameLayer.Preserves(lining, motionFaces)) return $"{lining.name} 自身交面增加";
+            SetMotionMesh();
+            if (!sameLayer.Preserves(lining, motionFaces))
+            {
+                if (restorations < MaxMotionRestorations)
+                {
+                    rollback ??= new AuthorFitContactRollback(basis, meshSnapshot.Indices);
+                    var revised = new AuthorSurfaceIntersection.EditedContactFrame(lining, motionFaces);
+                    anchored = rollback.Protect(sameLayer.ContactsByFace(motionFaces), revised.ContactsByFace(motionFaces));
+                }
+                return $"{lining.name} 自身交面增加";
+            }
             var after = neighboring.CaptureMoving();
             for (int i = 0; i < layers.Length; i++)
             {
                 long limit = before(i, long.MaxValue);
-                if (after(i, limit + 1) > limit) return $"{layers[i].name} 与 {lining.name} 的交面增加";
+                if (after(i, limit + 1) <= limit) continue;
+                if (restorations < MaxMotionRestorations)
+                {
+                    rollback ??= new AuthorFitContactRollback(basis, meshSnapshot.Indices);
+                    var revised = AuthorSurfaceIntersection.ContactCountsByFace(lining, layers[i]);
+                    SetMesh(source);
+                    var initial = AuthorSurfaceIntersection.ContactCountsByFace(lining, layers[i]);
+                    anchored = rollback.Protect(initial, revised, face => motionFaces[face.Slot][face.Triangle]);
+                }
+                return $"{layers[i].name} 与 {lining.name} 的交面增加";
             }
             return null;
         }
