@@ -20,7 +20,8 @@ namespace AvatarWorkbench.Authoring
             internal string Mismatch;
 
             internal void UseOriginal() => Part.SetBlendShapeWeight(shape, originalWeight);
-            internal void UseWorn() => Part.SetBlendShapeWeight(shape, wornWeight);
+            internal void UseWorn(float strength = 1f) =>
+                Part.SetBlendShapeWeight(shape, Mathf.Lerp(originalWeight, wornWeight, strength));
 
             internal ToeShapeProbe(SkinnedMeshRenderer part, AuthorToeCoverageVariant.LayerRecord row,byte shoeSides,byte[] vertexSides)
             {
@@ -104,7 +105,8 @@ namespace AvatarWorkbench.Authoring
             throw new InvalidOperationException($"构建后无法唯一定位{label}，请在候选预览中指定部件并核对实际穿脱。");
         }
 
-        internal void VerifyToeCoverage(AuthorToeCoverageVariant.Record record, Renderer authoredShoe, string label, Action<string,float> progress)
+        internal (int Index, int Worn) VerifyToeCoverage(AuthorToeCoverageVariant.Record record, Renderer authoredShoe,
+            string label, Action<string,float> progress)
         {
             if (!copy || !graph.IsValid() || toggles == null)
                 throw new InvalidOperationException("构建后鞋部预览不可用：" + error);
@@ -120,12 +122,7 @@ namespace AvatarWorkbench.Authoring
                 throw new InvalidOperationException("FX 另行控制鞋渲染器的可见性。无法保证脚型与每次穿脱同步，请保留原候选手动处理。");
             var rig=copy.GetComponent<Animator>();
             byte shoeSides=record.operation=="NativeShape.Set" ? AuthorToeCoverageGeometry.ShoeSides(rig,shoe) : (byte)0;
-            var probes = record.layers.Where(r=>!r.unchanged).Select(r => {
-                var node = string.IsNullOrEmpty(r.path) ? copy.transform : copy.transform.Find(r.path);
-                var part = node ? node.GetComponent<SkinnedMeshRenderer>() : null;
-                if (!part || !part.sharedMesh) throw new InvalidOperationException("构建后找不到身体或袜层：" + r.path);
-                return new ToeShapeProbe(part,r,shoeSides,shoeSides!=0?AuthorNativeFootPose.VertexSides(rig,part):null);
-            }).ToArray();
+            var probes = ReadToeProbes(record, rig, shoeSides);
             string last = "构建菜单中没有同名衣装开关";
             for (int i = 0; i < toggles.Length; i++)
             {
@@ -146,11 +143,11 @@ namespace AvatarWorkbench.Authoring
                 last = string.Join(" → ", sampled);
                 if (correct && states[0] != states[1] && states[0] == states[2])
                 {
+                    int wornValue = states[0] ? 1 : 2;
                     var preserved = record.layers.Where(row => row.unchanged).ToArray();
                     if (record.operation == "ShapeChanger.Set" && preserved.Length > 0)
                     {
                         progress?.Invoke("复核保留袜层的相邻交面", .94f);
-                        int wornValue = states[0] ? 1 : 2;
                         SampleToggle(i, wornValue);
                         VerifyPreservedToeLayers(preserved, probes, authoredShoe.transform.root, rig);
                     }
@@ -158,11 +155,111 @@ namespace AvatarWorkbench.Authoring
                     record.menu = toggleNames[i];
                     record.verification = last;
                     record.verified = true;
-                    return;
+                    return (i, wornValue);
                 }
                 SampleToggle(i, 0);
             }
             throw new InvalidOperationException("无法证实脚趾形态随穿鞋启用、脱鞋恢复原权重。实际检查：" + last);
+        }
+
+        ToeShapeProbe[] ReadToeProbes(AuthorToeCoverageVariant.Record record, Animator rig, byte shoeSides)
+        {
+            return record.layers.Where(row => !row.unchanged).Select(row => {
+                var part = AuthorGarmentFitReportReview.At(copy.transform, row.path);
+                if (!part) throw new InvalidOperationException("构建后找不到唯一的身体或袜层：" + row.path);
+                return new ToeShapeProbe(part, row, shoeSides, shoeSides != 0 ? AuthorNativeFootPose.VertexSides(rig, part) : null);
+            }).ToArray();
+        }
+
+        internal float ReviewToeLayerContacts(AuthorToeCoverageVariant.Record record, Renderer authoredShoe,
+            (int Index, int Worn) switchState, bool balance, Action<string, float> progress)
+        {
+            SampleToggle(switchState.Index, switchState.Worn);
+            var rig = copy.GetComponent<Animator>();
+            var shoe = ResolveBuiltShoe(authoredShoe, copy.transform, record.shoePath);
+            var probes = ReadToeProbes(record, rig, 0);
+            var visible = probes.Select(probe => (Renderer)probe.Part).Append(shoe).Where(Shown).ToArray();
+            var poses = AuthorFitBuiltReview.PoseNames;
+            var parents = new AuthorParentFollow(rig.transform);
+            var template = authoredShoe.transform.root.GetComponent<Animator>();
+            var fxPose = rig.GetComponentsInChildren<Transform>(true)
+                .Select(bone => (bone, position: bone.localPosition, rotation: bone.localRotation)).ToArray();
+            var pairs = visible.SelectMany((first, index) => visible.Skip(index + 1).Select(second => new {
+                first = AnimationUtility.CalculateTransformPath(first.transform, copy.transform),
+                second = AnimationUtility.CalculateTransformPath(second.transform, copy.transform)
+            })).ToArray();
+
+            void Pose(int mode)
+            {
+                // Mode zero keeps the current bones. Restore the exact worn FX pose before each pass.
+                foreach (var t in fxPose) t.bone.SetLocalPositionAndRotation(t.position, t.rotation);
+                AuthorFitBuiltReview.SetPose(rig, template, mode, parents);
+            }
+
+            long[][] Sample(string step)
+            {
+                var table = pairs.Select(_ => new long[poses.Length]).ToArray();
+                for (int pose = 0; pose < poses.Length; pose++)
+                {
+                    Action check = () => progress?.Invoke(step + " · " + poses[pose], .96f);
+                    Pose(pose);
+                    int row = 0;
+                    for (int i = 0; i + 1 < visible.Length; i++)
+                    {
+                        var neighbors = visible.Skip(i + 1).ToArray();
+                        var counts = AuthorSurfaceIntersection.MeasureLayerPairs(new[] { visible[i] }, neighbors, copy.transform.position, check);
+                        for (int j = 0; j < neighbors.Length; j++) table[row++][pose] = counts[0, j];
+                    }
+                }
+                return table;
+            }
+
+            try
+            {
+                foreach (var probe in probes) probe.UseOriginal();
+                var before = Sample("核对修正前的鞋袜交面");
+                foreach (var probe in probes) probe.UseWorn();
+                var after = Sample("复查鞋、身体与袜层");
+                if (balance)
+                {
+                    // Keep the proven body correction. Find the strongest positive sock adjustment
+                    // among the sampled values that protects every pair in every pose.
+                    float strength = PickToeSockStrength(before, after, value => {
+                        foreach (var sock in probes.Skip(1)) sock.UseWorn(value);
+                        return Sample($"试算袜层强度 {value:P1}");
+                    });
+                    if (strength < 1f) return strength;
+                }
+                record.layerContacts = pairs.Select((pair, index) => new AuthorToeCoverageVariant.LayerContact {
+                    first = pair.first, second = pair.second, before = before[index], after = after[index]
+                }).ToArray();
+                if (!ToeLayerContactsPreserved(before, after)) record.appearanceStatus = "NeedsGeometryReview";
+                return 1f;
+            }
+            finally
+            {
+                foreach (var probe in probes) probe.UseWorn();
+                Pose(0);
+            }
+        }
+
+        internal static float PickToeSockStrength(long[][] before, long[][] full, Func<float, long[][]> measure)
+        {
+            if (ToeLayerContactsPreserved(before, full)) return 1f;
+            for (int step = 7; step >= 1; step--)
+            {
+                float strength = step / 8f;
+                if (ToeLayerContactsPreserved(before, measure(strength))) return strength;
+            }
+            return 1f;
+        }
+
+        static bool ToeLayerContactsPreserved(long[][] before, long[][] after)
+        {
+            for (int pair = 0; pair < before.Length; pair++)
+                for (int pose = 0; pose < before[pair].Length; pose++)
+                    if (after[pair][pose] > before[pair][pose]) return false;
+            return true;
         }
 
         void VerifyPreservedToeLayers(AuthorToeCoverageVariant.LayerRecord[] rows, ToeShapeProbe[] probes,

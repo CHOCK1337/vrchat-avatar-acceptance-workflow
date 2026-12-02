@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -32,6 +33,8 @@ namespace AvatarWorkbench.Authoring
         bool showShoe, fitted = true, drawnFitted;
         readonly List<UnityEngine.Object> owned = new List<UnityEngine.Object>();
         AuthorToeCoverageVariant.Overview overview;
+        AuthorToeCoverageVariant.Record receipt;
+        bool showLayerContacts;
         AuthorFootwearCamera cameraView;
         GameObject[] shown;
 
@@ -45,7 +48,11 @@ namespace AvatarWorkbench.Authoring
             w.Show();
         }
 
-        void OnEnable() => RefreshLists();
+        void OnEnable()
+        {
+            RefreshLists();
+            LoadReceipt();
+        }
         void OnDisable() => ReleasePreview();
         void SetAvatar(GameObject next)
         {
@@ -147,6 +154,7 @@ namespace AvatarWorkbench.Authoring
                             path = AuthorToeCoverageVariant.BuildNativeInteractive(avatar, body, shoe, socks.ToArray(),
                                 closed, NativeOption.Name, NativeWeight, dest, Progress);
                         saved = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                        LoadReceipt();
                         message = null; EditorGUIUtility.PingObject(saved);
                     }
                     catch (OperationCanceledException) { saved = null; message = "已取消。可以继续调整脚型或建立手动副本。"; }
@@ -156,6 +164,7 @@ namespace AvatarWorkbench.Authoring
             if (saved)
             {
                 EditorGUILayout.HelpBox("已验证脚趾形态穿鞋时有实际位移、脱鞋时恢复原权重。请用原材质对照站姿和抬腿姿势，检查鞋尖、鞋口和脚背。", MessageType.Info);
+                DrawLayerContacts();
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     if (GUILayout.Button("构建后 · 原脚型")) GetWindow<AuthorFootwearReview>("衣装复核").Open(avatar, null, "原脚型");
@@ -174,6 +183,51 @@ namespace AvatarWorkbench.Authoring
                     }
                     catch(Exception ex) { message=ex.GetBaseException().Message; }
             EditorGUILayout.EndScrollView();
+        }
+
+        void LoadReceipt()
+        {
+            receipt = null;
+            if (!saved) return;
+            var path = AssetDatabase.GetAssetPath(saved);
+            if (string.IsNullOrEmpty(path)) return;
+            var folderPath = Path.GetDirectoryName(path).Replace('\\', '/');
+            var text = AssetDatabase.LoadAssetAtPath<TextAsset>(folderPath + "/" + AuthorToeCoverageVariant.Receipt);
+            if (!text) return;
+            try
+            {
+                var parsed = JsonUtility.FromJson<AuthorToeCoverageVariant.Record>(text.text);
+                int poses = AuthorFitBuiltReview.PoseNames.Length;
+                if (parsed?.layers != null && parsed.layers.All(layer => layer != null) &&
+                    (string.IsNullOrEmpty(parsed.previewId) ? parsed.preview == path : parsed.previewId == AuthorAssets.ObjectId(saved)) &&
+                    parsed.layerContacts?.All(pair => pair?.before?.Length == poses && pair.after?.Length == poses) == true)
+                    receipt = parsed;
+            }
+            catch (ArgumentException) { message = "无法读取鞋袜交面记录，可手动打开候选复查。"; }
+        }
+
+        void DrawLayerContacts()
+        {
+            var contacts = receipt?.layerContacts;
+            if (contacts == null || contacts.Length == 0) return;
+            var presets = receipt.layers.Where(layer => !layer.unchanged).Select(layer =>
+                $"{Path.GetFileName(layer.path)} {layer.wornWeight:g4}%");
+            EditorGUILayout.LabelField("穿鞋脚型 · " + string.Join("  /  ", presets), EditorStyles.wordWrappedLabel);
+            var poses = AuthorFitBuiltReview.PoseNames;
+            var increased = contacts.SelectMany(pair => pair.after.Select((count, pose) => new {
+                pair.first, pair.second, Pose = poses[pose], Before = pair.before[pose], After = count
+            })).OrderByDescending(row => row.After - row.Before).First();
+            if (increased.After > increased.Before)
+                EditorGUILayout.HelpBox($"{increased.Pose}时 {increased.first} 与 {increased.second} 交面 {increased.Before} → {increased.After}。可打开候选继续调整。",
+                    MessageType.Warning);
+            else
+                EditorGUILayout.LabelField("四个构建姿势中，可见鞋袜与身体的所测交面均未增加。", EditorStyles.wordWrappedMiniLabel);
+            showLayerContacts = EditorGUILayout.Foldout(showLayerContacts, "逐姿查看鞋袜交面", true);
+            if (!showLayerContacts) return;
+            EditorGUILayout.LabelField(string.Join(" / ", poses), EditorStyles.wordWrappedMiniLabel);
+            foreach (var pair in contacts)
+                EditorGUILayout.LabelField($"{pair.first} 与 {pair.second}\n{string.Join(" / ", pair.before)} → {string.Join(" / ", pair.after)}",
+                    EditorStyles.wordWrappedMiniLabel);
         }
 
         AuthorNativeFootPose.Option NativeOption => native != null && nativeIndex >= 0 && nativeIndex < native.Count ? native[nativeIndex] : null;

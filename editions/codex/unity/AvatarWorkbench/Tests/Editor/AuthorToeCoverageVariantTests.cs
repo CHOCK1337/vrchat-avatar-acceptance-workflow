@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using NUnit.Framework;
@@ -10,6 +11,25 @@ namespace AvatarWorkbench.Authoring.Tests
 {
     public sealed class AuthorToeCoverageVariantTests
     {
+        [Test]
+        public void SockStrengthPreservesAllFootwearPairsInEveryPose()
+        {
+            var before = new[] { new long[] { 10, 10, 10, 10 }, new long[] { 4, 4, 4, 4 }, new long[] { 3, 3, 3, 3 } };
+            var full = new[] { new long[] { 6, 6, 6, 6 }, new long[] { 2, 2, 2, 2 }, new long[] { 5, 5, 5, 5 } };
+            var tried = new List<float>();
+            var strength = AuthorFootwearReview.PickToeSockStrength(before, full, candidate =>
+            {
+                tried.Add(candidate);
+                if (candidate == .875f) return new[] { full[0], full[1], new long[] { 3, 3, 3, 4 } };
+                if (candidate == .75f) return new[] { full[0], new long[] { 5, 3, 3, 3 }, before[2] };
+                return new[] { full[0], new long[] { 3, 3, 3, 3 }, before[2] };
+            });
+            Assert.That(strength, Is.EqualTo(.625f));
+            CollectionAssert.AreEqual(new[] { .875f, .75f, .625f }, tried);
+            Assert.That(AuthorFootwearReview.PickToeSockStrength(before, before, _ => throw new InvalidOperationException()), Is.EqualTo(1f));
+            Assert.That(AuthorFootwearReview.PickToeSockStrength(before, full, _ => full), Is.EqualTo(1f));
+        }
+
         [Test]
         public void ManualMappingUsesTheSelectedSiblingAndComponentSlot()
         {

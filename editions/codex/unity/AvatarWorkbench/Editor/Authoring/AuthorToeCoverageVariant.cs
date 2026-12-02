@@ -35,6 +35,12 @@ namespace AvatarWorkbench.Authoring
             public bool closedToe, verified;
             public float openingBias;
             public List<LayerRecord> layers = new List<LayerRecord>();
+            public LayerContact[] layerContacts;
+        }
+        [Serializable] internal sealed class LayerContact
+        {
+            public string first, second;
+            public long[] before, after;
         }
         [Serializable] internal sealed class LayerRecord
         {
@@ -331,6 +337,7 @@ namespace AvatarWorkbench.Authoring
                 throw new ArgumentException("鞋、身体和各袜层必须为不同的有效部件。");
             var scene = EditorSceneManager.NewPreviewScene();
             var owned = new List<Mesh>();
+            var shapeControls = new List<GameObject>();
             string folder = null;
             bool complete = false;
             try
@@ -410,7 +417,7 @@ namespace AvatarWorkbench.Authoring
                         overview.Layers.Add(layer);
                         part.SetBlendShapeWeight(key, 0f);
                     }
-                    else Attach(foot.transform, part, copy, i + 1, Marker, 100f);
+                    else shapeControls.Add(Attach(foot.transform, part, copy, i + 1, Marker, 100f));
                 }
                 if (overview != null)
                 {
@@ -437,7 +444,28 @@ namespace AvatarWorkbench.Authoring
                 {
                     progress?.Invoke("构建候选与真实换装菜单",.65f);
                     review.Open(AssetDatabase.LoadAssetAtPath<GameObject>(record.preview), null, "闭合鞋头穿脱核对");
-                    review.VerifyToeCoverage(record, foot, menuLabel, progress);
+                    var switchState = review.VerifyToeCoverage(record, foot, menuLabel, progress);
+                    if (nativeShape == null && fittedLayers.Length > 1)
+                    {
+                        float strength = review.ReviewToeLayerContacts(record, foot, switchState, true, progress);
+                        if (strength < 1f)
+                        {
+                            for (int i = 1; i < shapeControls.Count; i++)
+                            {
+                                var row = fittedLayers[i];
+                                row.wornWeight *= strength;
+                                row.maxDisplacement *= strength;
+                                using var data = new SerializedObject(shapeControls[i].GetComponent(AuthorBridge.Ma("ModularAvatarShapeChanger")));
+                                data.FindProperty("m_shapes").GetArrayElementAtIndex(0).FindPropertyRelative("Value").floatValue = row.wornWeight;
+                                data.ApplyModifiedPropertiesWithoutUndo();
+                            }
+                            record.verified = false;
+                            AuthorBridge.Save(copy, record.preview);
+                            review.Open(AssetDatabase.LoadAssetAtPath<GameObject>(record.preview), null, "分层脚型穿脱核对");
+                            switchState = review.VerifyToeCoverage(record, foot, menuLabel, progress);
+                            review.ReviewToeLayerContacts(record, foot, switchState, false, progress);
+                        }
+                    }
                 }
                 finally { Object.DestroyImmediate(review); }
                 WriteRecord(folder,record);
