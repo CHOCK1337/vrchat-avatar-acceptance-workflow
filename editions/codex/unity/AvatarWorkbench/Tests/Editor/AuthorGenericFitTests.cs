@@ -15,6 +15,27 @@ namespace AvatarWorkbench.Authoring.Tests
         private readonly List<Object> owned = new List<Object>();
 
         [Test]
+        public void MotionContactAttributionUsesNewFacesAndUniqueBoneOwners()
+        {
+            var positions = Enumerable.Range(0, 3).SelectMany(i => new[]
+            {
+                Vector3.forward * i, Vector3.forward * i + Vector3.right, Vector3.forward * i + Vector3.up
+            }).ToArray();
+            var mesh = Own(new Mesh
+            {
+                vertices = positions,
+                triangles = Enumerable.Range(0, positions.Length).ToArray(),
+                bindposes = Enumerable.Repeat(Matrix4x4.identity, 3).ToArray(),
+                boneWeights = positions.Select((_, i) => new BoneWeight { boneIndex0 = i / 3, weight0 = 1f }).ToArray()
+            });
+            var before = new Dictionary<(int, int), long> { [(0, 0)] = 90, [(0, 1)] = 1 };
+            var after = new Dictionary<(int, int), long> { [(0, 0)] = 90, [(0, 1)] = 8, [(0, 2)] = 5 };
+            var owners = new[] { 0, 1, -2 };
+            Assert.That(AuthorFitContactCollider.AddedContactOwners(mesh, owners, 2, before, after), Is.EqualTo(new[] { 1 }));
+            Assert.That(AuthorFitContactCollider.AddedContactOwners(mesh, owners, 2, before, before), Is.Empty);
+        }
+
+        [Test]
         public void LocalRepairKeepsAuthoredPositionsAtCollapsedFrames()
         {
             var points = new[] { Vector3.zero, Vector3.right, Vector3.up,

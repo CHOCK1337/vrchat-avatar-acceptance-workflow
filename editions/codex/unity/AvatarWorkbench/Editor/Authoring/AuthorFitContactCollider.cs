@@ -233,6 +233,60 @@ namespace AvatarWorkbench.Authoring
             }
         }
 
+        internal static Transform[] AddedContactDrivers(GameObject avatar, SkinnedMeshRenderer layer,
+            IReadOnlyDictionary<(int Slot, int Triangle), long> before, IReadOnlyDictionary<(int Slot, int Triangle), long> after)
+        {
+            var boneType = WorkbenchGesturePreview.FindType(BoneType);
+            if (boneType == null || !layer.sharedMesh || !layer.sharedMesh.isReadable) return Array.Empty<Transform>();
+            var bones = layer.bones;
+            var drivers = avatar.GetComponentsInChildren(boneType, false).OfType<Behaviour>()
+                .Where(driver => driver.isActiveAndEnabled).ToArray();
+            var owners = Enumerable.Repeat(-1, bones.Length).ToArray();
+            for (int driver = 0; driver < drivers.Length; driver++)
+            {
+                var slots = DrivenSlots(drivers[driver], bones);
+                if (slots == null) continue;
+                for (int bone = 0; bone < bones.Length; bone++)
+                    if (slots[bone]) owners[bone] = owners[bone] == -1 ? driver : -2;
+            }
+            if (!owners.Any(owner => owner >= 0)) return Array.Empty<Transform>();
+            return AddedContactOwners(layer.sharedMesh, owners, drivers.Length, before, after)
+                .Select(i => RootOf(drivers[i])).Distinct().ToArray();
+        }
+
+        internal static int[] AddedContactOwners(Mesh mesh, int[] owners, int driverCount,
+            IReadOnlyDictionary<(int Slot, int Triangle), long> before, IReadOnlyDictionary<(int Slot, int Triangle), long> after)
+        {
+            var triangles = new int[mesh.subMeshCount][];
+            var spans = mesh.GetBonesPerVertex();
+            var offsets = WeightOffsets(spans);
+            var weights = mesh.GetAllBoneWeights();
+            var scores = new double[driverCount];
+            long added = 0;
+            foreach (var entry in after)
+            {
+                before.TryGetValue(entry.Key, out long previous);
+                long increase = entry.Value - previous;
+                if (increase <= 0) continue;
+                added += increase;
+                var slot = triangles[entry.Key.Slot] ??= mesh.GetTriangles(entry.Key.Slot);
+                for (int corner = 0; corner < 3; corner++)
+                {
+                    int vertex = slot[3 * entry.Key.Triangle + corner];
+                    for (int i = offsets[vertex]; i < offsets[vertex] + spans[vertex]; i++)
+                    {
+                        var weight = weights[i];
+                        int owner = owners[weight.boneIndex];
+                        if (owner >= 0) scores[owner] += increase * (double)weight.weight / 3d;
+                    }
+                }
+            }
+
+            // Skip ambiguous and lightly weighted chains. Existing contact contributes no votes.
+            return Enumerable.Range(0, scores.Length).Where(i => scores[i] > 0 && scores[i] >= added * .20d)
+                .OrderByDescending(i => scores[i]).ToArray();
+        }
+
         static DriverAddress AuthoredAddress(GameObject source, GameObject preview, Transform outfit,
             SkinnedMeshRenderer cloth, DriverAddress built, bool[] builtSlots)
         {

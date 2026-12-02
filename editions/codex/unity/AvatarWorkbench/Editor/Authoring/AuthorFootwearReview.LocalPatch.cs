@@ -179,6 +179,8 @@ namespace AvatarWorkbench.Authoring
             Bounds bounds;
             readonly AuthorSurfaceMotion[] replays;
             readonly List<FailedMotionFrame> failedFrames = new List<FailedMotionFrame>();
+            readonly HashSet<(Renderer Layer, int Motion)> inspectedContactLayers = new HashSet<(Renderer, int)>();
+            readonly List<string> contactDriverNotes = new List<string>();
             int motionBuilt, motionSample, failuresAtStart;
             string motionIssue, fxStatus, motionRollbackProgress;
             IEnumerator<(Vector3[] Points, int Restored)> motionRollback;
@@ -225,13 +227,14 @@ namespace AvatarWorkbench.Authoring
                 $" 保留了 {search.PreservedCollapsedFrames} 个收起衣片的形态帧。";
             string MotionRollbackSummary => search.RestoredMotionVertices > 0
                 ? $" 按失败帧局部回退了 {search.RestoredMotionVertices} 个顶点。" : "";
-            internal string Status => ended ?? (Ready
+            internal string Status => (ended ?? (Ready
                 ? $"{comparison}交面 {string.Join(" / ", Before)} → {string.Join(" / ", After)}。{(search.UsedSectionFit ? " 已按骨段截面调整衣片。" : "")}{Coverage}{FxCoverage}{RetainedFrames}{MotionRollbackSummary} 可另存后检查原材质覆盖。{(ComparedFrames > 0 ? $" 已复核 {ComparedFrames} 帧动骨。" : "")}"
                 : motionRollbackProgress ?? fxStatus ?? (!search.Finished
                     ? (search.Retrying
                         ? $"按 {failedFrames.Count} 个失败帧筛选其他修形 · {search.Attempt} / {search.Total}"
                         : $"正在试算{(fittingForefoot ? "闭合鞋头" : "局部修形")} {search.Attempt} / {search.Total}")
-                    : $"{(motionIssue == null ? "正在复测同一组动骨姿势" : "正在收集其他动作失败帧")} · {motionSample} / {MotionChecks} 次"));
+                    : $"{(motionIssue == null ? "正在复测同一组动骨姿势" : "正在收集其他动作失败帧")} · {motionSample} / {MotionChecks} 次"))) +
+                (contactDriverNotes.Count == 0 ? "" : " " + contactDriverNotes[0]);
 
             internal LocalPatchTrial(GameObject candidate, Hash128 expected, AuthorGarmentFitBuild.FitReport report,
                 AuthorGarmentFitBuild.PartReport part, int anchor, PatchView view, AuthorGarmentFitBuild.OriginalLayerContact originalLayer)
@@ -721,6 +724,7 @@ namespace AvatarWorkbench.Authoring
                         {
                             var path = AnimationUtility.CalculateTransformPath(opponent.transform, worker.copy.transform);
                             RememberFailure(motionIndex, frameIndex, stateIndex, false, path);
+                            RecordContactDrivers(opponent, motionIndex, frameIndex);
                         }
                         else
                         {
@@ -910,6 +914,19 @@ namespace AvatarWorkbench.Authoring
                 });
             }
 
+            void RecordContactDrivers(Renderer opponent, int motion, int frame)
+            {
+                if (!(opponent is SkinnedMeshRenderer layer) || !inspectedContactLayers.Add((opponent, motion))) return;
+                var before = AuthorSurfaceIntersection.ContactCountsByFace(layer, cloth);
+                Dictionary<(int Slot, int Triangle), long> after = null;
+                WithMesh(patched, () => after = AuthorSurfaceIntersection.ContactCountsByFace(layer, cloth));
+                var drivers = AuthorFitContactCollider.AddedContactDrivers(worker.copy, layer, before, after);
+                if (drivers.Length == 0) return;
+                var paths = drivers.Select(root => AnimationUtility.CalculateTransformPath(root, worker.copy.transform));
+                contactDriverNotes.Add($"{AuthorFitBuiltReview.PoseNames[motionPoses[motion]]}第 {frame + 1} 帧，" +
+                    $"「{layer.name}」新增交面涉及动骨 {string.Join("、", paths)}。");
+            }
+
             internal GameObject Save(bool manual = false)
             {
                 EnsureSource();
@@ -945,6 +962,7 @@ namespace AvatarWorkbench.Authoring
                     record.builtCorrection = !manual;
                     if (manual) record.needsReview = true;
                     else if (winningGrips != null) record.handChecks = winningGrips;
+                    next.notes.AddRange(contactDriverNotes);
                     next.status = "NeedsReview";
                 }, note);
             }
