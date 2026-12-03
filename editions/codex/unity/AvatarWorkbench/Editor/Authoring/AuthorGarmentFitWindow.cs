@@ -141,6 +141,9 @@ namespace AvatarWorkbench.Authoring
             int touchingOriginals = report.parts.Count(part => part.originalLayerContacts?.Length > 0);
             if (touchingOriginals > 0)
                 EditorGUILayout.HelpBox($"{touchingOriginals} 个衣片与当前穿搭中的原有部件有交线。展开逐衣片结果可定位具体部件。", MessageType.Warning);
+            int unresolvedSync = report.sourceWearRules?.Count(rule => rule?.bindingStatus == "NeedsReview") ?? 0;
+            if (unresolvedSync > 0)
+                EditorGUILayout.HelpBox($"{unresolvedSync} 条身体形态联动需要复核。展开装配说明查看衣片、原键和原因。", MessageType.Warning);
             if (!string.IsNullOrEmpty(reportMessage)) EditorGUILayout.HelpBox(reportMessage, MessageType.Warning);
             details = EditorGUILayout.Foldout(details, "查看逐衣片结果和装配说明", true);
             if (!details) return;

@@ -75,6 +75,7 @@ namespace AvatarWorkbench.Authoring
         [Serializable] internal sealed class WearRule
         {
             public string node, component, target, shape, localShape, operation;
+            public string bindingStatus, mappedTarget, mappedShape, bindingReason;
             public bool enabled, inverted;
             public float value;
         }
@@ -506,6 +507,7 @@ namespace AvatarWorkbench.Authoring
             report.notes.AddRange(plan.Warnings);
             CheckPhysics(src, dst, sourceGarment, outfit, report);
             for (int i = 0; i < outfitParts.Length; i++) fitted[i].Bind(outfitParts[i]);
+            RebindBodySync(src, dst, outfit, srcBody, dstBody, report);
             var clothingLayers = AuthorFitLayerClearance.VisibleLayers(outfit.transform);
             for (int i = 0; i < outfitParts.Length; i++)
             {
