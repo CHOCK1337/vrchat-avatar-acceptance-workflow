@@ -10,6 +10,44 @@ namespace AvatarWorkbench.Authoring
 {
     internal static partial class AuthorGarmentFitBuild
     {
+        static GameObject[] OwnedContactHosts(GameObject avatar, GameObject outfit, FitReport report)
+        {
+            var receiverType = AuthorBridge.Find("VRC.SDK3.Dynamics.Contact.Components.VRCContactReceiver");
+            var parameterType = AuthorBridge.Ma("ModularAvatarParameters");
+            if (receiverType == null || parameterType == null) return Array.Empty<GameObject>();
+            var receivers = outfit.GetComponentsInChildren(receiverType, true);
+            if (receivers.Length == 0) return Array.Empty<GameObject>();
+            var declarations = outfit.GetComponentsInChildren(parameterType, true).OfType<Behaviour>()
+                .Where(c => c.enabled).SelectMany(c =>
+                    (WorkbenchGesturePreview.Member(c, "parameters") as System.Collections.IEnumerable)?.Cast<object>()
+                    .Select(p => (Owner: c.transform, Entry: p)) ?? Enumerable.Empty<(Transform Owner, object Entry)>()).ToArray();
+            var activation = AuthoredActivationTargets(avatar, includeContacts: true);
+            var managed = new HashSet<GameObject>();
+            foreach (var receiver in receivers)
+            {
+                var node = receiver.transform;
+                string path = PathOf(node, avatar);
+                string parameter = WorkbenchGesturePreview.Member(receiver, "parameter") as string;
+                var matches = declarations.Where(row => !string.IsNullOrEmpty(parameter) && node.IsChildOf(row.Owner) &&
+                    string.Equals(WorkbenchGesturePreview.Member(row.Entry, "nameOrPrefix") as string, parameter,
+                        StringComparison.Ordinal)).ToArray();
+                var entry = matches.Length == 1 ? matches[0].Entry : null;
+                bool isPrivate = WorkbenchGesturePreview.Member(entry, "internalParameter") is true &&
+                    WorkbenchGesturePreview.Member(entry, "isPrefix") is false &&
+                    string.IsNullOrEmpty(WorkbenchGesturePreview.Member(entry, "remapTo") as string);
+                AuthorReviewLocations.Find(avatar.transform, path, out var match);
+                if (isPrivate && node != outfit.transform && match == ReviewLocationMatch.Exact &&
+                    !activation.Any(t => t.IsChildOf(node) || node.IsChildOf(t)) &&
+                    node.GetComponentsInChildren<Component>(true).All(c => c && (c is Transform || c == receiver)))
+                {
+                    managed.Add(node.gameObject);
+                    report.notes.Add("整衣开关已关联衣装私有接触器 " + path + "。");
+                }
+                else report.notes.Add("请在整衣关闭时复核接触器 " + path + " 的参数归属与原控制。");
+            }
+            return managed.ToArray();
+        }
+
         internal static GameObject[] OwnedPhysicsHosts(GameObject avatar, GameObject outfit, FitReport report)
         {
             var type = AuthorBridge.Find("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone");
@@ -157,7 +195,8 @@ namespace AvatarWorkbench.Authoring
             return false;
         }
 
-        static HashSet<Transform> AuthoredActivationTargets(GameObject avatar, bool includeAnimatorBindings = false)
+        static HashSet<Transform> AuthoredActivationTargets(GameObject avatar, bool includeAnimatorBindings = false,
+            bool includeContacts = false)
         {
             var targets = new HashSet<Transform>();
             var toggleType = AuthorBridge.Ma("ModularAvatarObjectToggle");
@@ -206,7 +245,8 @@ namespace AvatarWorkbench.Authoring
                     {
                         bool controlsComponent = binding.propertyName == "m_Enabled" &&
                             (binding.type.Name.StartsWith("VRCPhysBone", StringComparison.Ordinal) ||
-                                includeAnimatorBindings && binding.type == typeof(Animator));
+                                includeAnimatorBindings && binding.type == typeof(Animator) ||
+                                includeContacts && binding.type.Name == "VRCContactReceiver");
                         if (binding.propertyName != "m_IsActive" && !controlsComponent) continue;
                         var nodes = AuthorReviewLocations.Find(entry.mount, binding.path, out var match);
                         if (match != ReviewLocationMatch.NearestParent) foreach (var node in nodes) targets.Add(node);

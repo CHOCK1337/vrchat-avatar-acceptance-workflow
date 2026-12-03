@@ -8,7 +8,7 @@ namespace AvatarWorkbench.Authoring
 {
     internal static partial class AuthorGenericFit
     {
-        private static Part FitGeometry(Plan plan,SkinnedMeshRenderer skin)
+        private static Part FitGeometry(Plan plan,SkinnedMeshRenderer skin, bool preserveLocal)
         {
             var original=skin.sharedMesh;
             Mesh copy=null, readable=null;
@@ -38,7 +38,7 @@ namespace AvatarWorkbench.Authoring
                 var partToTarget=plan.Target.Transform.worldToLocalMatrix*fitToWorld;
                 if(!Invertible(partToTarget)) throw new ReviewException($"衣片 {skin.name} 的层级含零缩放。");
                 var targetToPart=partToTarget.inverse;
-                var targetBones=new Transform[bones.Length];
+                var targetBones=preserveLocal ? bones : new Transform[bones.Length];
                 var byBone=new Matrix4x4[bones.Length];
                 var resolved=new bool[bones.Length];
                 var transforms=new Matrix4x4[source.vertexCount];
@@ -57,6 +57,8 @@ namespace AvatarWorkbench.Authoring
                         int i=weight.boneIndex;
                         if(!Finite(weight.weight) || weight.weight<0 || (uint)i>=(uint)bones.Length || !bones[i])
                             throw new ReviewException($"衣片 {skin.name} 的顶点 {v} 引用了无效骨权重。");
+                        total+=weight.weight;
+                        if (preserveLocal) continue;
                         if(!resolved[i])
                         {
                             var binding=plan.Resolve(bones[i]);
@@ -68,9 +70,9 @@ namespace AvatarWorkbench.Authoring
                         var part=byBone[i];
                         for(int row=0;row<3;row++)
                             for(int col=0;col<4;col++) map[row,col]+=weight.weight*part[row,col];
-                        total+=weight.weight;
                     }
                     if(!Finite(total) || total<=0) throw new ReviewException($"衣片 {skin.name} 的顶点 {v} 没有有效骨权重。");
+                    if (preserveLocal) continue;
                     for(int row=0;row<3;row++)
                         for(int col=0;col<4;col++) map[row,col]/=total;
                     map.m33=1;
@@ -79,15 +81,17 @@ namespace AvatarWorkbench.Authoring
                     normalMaps[v]=map.inverse.transpose;
                 }
                 if(cursor!=weights.Length) throw new ReviewException($"衣片 {skin.name} 的权重数与逐点记录不一致。");
-                for(int i=0;i<bones.Length;i++)
-                    if(!resolved[i] && bones[i] && bones[i].IsChildOf(plan.Garment)) targetBones[i]=bones[i];
-                var root=plan.ResolveRoot(skin.rootBone);
+                if (!preserveLocal)
+                    for(int i=0;i<bones.Length;i++)
+                        if(!resolved[i] && bones[i] && bones[i].IsChildOf(plan.Garment)) targetBones[i]=bones[i];
+                var root=preserveLocal ? skin.rootBone : plan.ResolveRoot(skin.rootBone);
                 copy=Object.Instantiate(source);
                 copy.name=original.name;
-                MapGeometry(source, copy, transforms, normalMaps, skin.name);
+                if (!preserveLocal) MapGeometry(source, copy, transforms, normalMaps, skin.name);
                 var shapeWeights=new float[original.blendShapeCount];
                 for(int i=0;i<shapeWeights.Length;i++) shapeWeights[i]=skin.GetBlendShapeWeight(i);
-                var result=new Part {Mesh=copy,Bones=targetBones,RootBone=root,Owner=skin,ShapeWeights=shapeWeights,FitToWorld=fitToWorld};
+                var result=new Part {Mesh=copy,Bones=targetBones,RootBone=root,Owner=skin,ShapeWeights=shapeWeights,
+                    FitToWorld=fitToWorld,PreserveLocalSkin=preserveLocal};
                 copy=null;
                 return result;
             }

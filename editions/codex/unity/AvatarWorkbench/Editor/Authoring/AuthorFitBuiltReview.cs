@@ -141,7 +141,7 @@ namespace AvatarWorkbench.Authoring
             bool Visible(Renderer r) => r && r.enabled && r.gameObject.activeInHierarchy && !r.forceRenderingOff;
             if (ownedParts.Length == 0) throw new InvalidOperationException("构建后的衣装根没有独立可核对的蒙皮衣片。");
             if (!builtOutfit) report.notes.Add("构建重排了衣装层级，已按唯一网格引用定位全部衣片并检查换装。");
-            if (report.menuMode != "Manual" && graph.IsValid() && toggles != null)
+            if (report.menuMode != "Manual" && graph.IsValid() && toggles != null && built.parts.Values.All(part => part))
             {
                 var candidates = Enumerable.Range(0, toggles.Length).Where(i =>
                     string.IsNullOrEmpty(report.menuLabel) || toggles[i].Route.LastOrDefault() == report.menuLabel).ToArray();
@@ -195,7 +195,8 @@ namespace AvatarWorkbench.Authoring
 
             report.notes.Add("构建后检查 FX、站立、抬臂、屈膝。每个姿势先同步单源、全权重、全轴的 Unity 父约束，再测交面。动骨和 VRChat 约束请单独复核。");
             var clothingLayers = builtOutfit
-                ? AuthorFitLayerClearance.VisibleLayers(builtOutfit)
+                ? AuthorFitLayerClearance.VisibleLayers(builtOutfit).Concat(AuthorFitLayerClearance.VisibleLayers(
+                    ownedParts.Where(part => !part.transform.IsChildOf(builtOutfit)))).ToArray()
                 : AuthorFitLayerClearance.VisibleLayers(ownedParts);
             var authoredLayers = AuthorFitLayerClearance.VisibleLayers(outfit.transform);
             var editable = new Dictionary<string, (AuthorGarmentFitBuild.PartReport row, SkinnedMeshRenderer raw, SkinnedMeshRenderer part)>();

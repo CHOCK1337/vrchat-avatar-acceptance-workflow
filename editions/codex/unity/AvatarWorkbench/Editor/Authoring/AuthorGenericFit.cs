@@ -21,10 +21,17 @@ namespace AvatarWorkbench.Authoring
             internal SkinnedMeshRenderer Owner;
             internal float[] ShapeWeights;
             internal Matrix4x4 FitToWorld;
+            internal bool PreserveLocalSkin;
 
             internal void Bind(SkinnedMeshRenderer renderer)
             {
                 if (!renderer || renderer != Owner) throw new ReviewException("请将适配网格绑定回原候选衣片。");
+                if (PreserveLocalSkin)
+                {
+                    renderer.sharedMesh = Mesh;
+                    AuthorFitLimbClearance.RestoreWeights(renderer, ShapeWeights);
+                    return;
+                }
                 var current = renderer.transform.localToWorldMatrix;
                 if (!current.Equals(FitToWorld))
                 {
@@ -83,6 +90,7 @@ namespace AvatarWorkbench.Authoring
             private readonly HashSet<Transform> localMergeBones = new HashSet<Transform>();
             private readonly HashSet<HumanBodyBones> independentRoles = new HashSet<HumanBodyBones>();
             private readonly Dictionary<SkinnedMeshRenderer, Part> fittedParts = new Dictionary<SkinnedMeshRenderer, Part>();
+            private readonly Dictionary<Transform, Action> proxyPlacements = new Dictionary<Transform, Action>();
             private bool bound;
 
             internal Plan(Animator source, Animator target, Transform garment, SkinnedMeshRenderer sourceBody, SkinnedMeshRenderer targetBody)
@@ -119,9 +127,70 @@ namespace AvatarWorkbench.Authoring
             {
                 if (bound || !sourcePart || !sourcePart.transform.IsChildOf(Garment) || !sourcePart.sharedMesh)
                     throw new ReviewException("请在绑定前选择当前衣装副本中的蒙皮衣片。");
-                var part = FitGeometry(this, sourcePart);
+                var part = FitGeometry(this, sourcePart, KeepProxySkin(sourcePart));
                 fittedParts[sourcePart] = part;
                 return part;
+            }
+
+            bool KeepProxySkin(SkinnedMeshRenderer part)
+            {
+                var type = AuthorBridge.Ma("ModularAvatarBoneProxy");
+                if (type == null) return false;
+                var proxies = part.GetComponentsInParent(type, true).OfType<Behaviour>()
+                    .Where(c => c.enabled && c.transform.IsChildOf(Garment)).ToArray();
+                if (proxies.Length == 0) return false;
+                if (proxies.Length != 1)
+                    throw new ReviewException($"衣片 {part.name} 同时位于多个 MA Bone Proxy 下，请明确挂点。");
+                var proxy = proxies[0];
+                var mount = proxy.transform;
+                if (proxyPlacements.ContainsKey(mount)) return true;
+                if (mount == Garment || mount.GetComponents<Component>().Any(c => c is IConstraint ||
+                    c && (c.GetType().Namespace ?? "").StartsWith("VRC.SDK3.Dynamics.Constraint", StringComparison.Ordinal)))
+                    throw new ReviewException($"挂点 {mount.name} 与衣装根或另一个约束共用，请手动核对。");
+                if (mount.GetComponentsInChildren(type, true).OfType<Behaviour>().Any(c => c != proxy && c.enabled))
+                    throw new ReviewException($"挂点 {mount.name} 下还有第二个 MA Bone Proxy，请手动核对。");
+
+                var skins = Garment.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                bool Below(Transform node) => node && node.IsChildOf(mount);
+                foreach (var skin in skins)
+                {
+                    bool local = Below(skin.transform);
+                    if (skin.bones.Any(b => b && Below(b) != local) || skin.rootBone && Below(skin.rootBone) != local)
+                        throw new ReviewException($"蒙皮 {skin.name} 跨越挂点 {mount.name}，请先确认两侧骨骼的归属。");
+                }
+
+                if (!(WorkbenchGesturePreview.Member(proxy, "boneReference") is HumanBodyBones role) ||
+                    !Source.Human.TryGetValue(role, out var sourceBone) || !Target.Human.TryGetValue(role, out var targetBone))
+                    throw new ReviewException($"挂点 {mount.name} 在两套本体上缺少可确认的人形骨。");
+                var path = WorkbenchGesturePreview.Member(proxy, "subPath") as string;
+                if (!string.IsNullOrEmpty(path))
+                {
+                    Transform Find(Transform bone)
+                    {
+                        var matches = AuthorReviewLocations.Find(bone, path, out var result);
+                        return result == ReviewLocationMatch.Exact ? matches[0] : null;
+                    }
+                    sourceBone = Find(sourceBone);
+                    targetBone = Find(targetBone);
+                    if (!sourceBone || !targetBone)
+                        throw new ReviewException($"挂点 {mount.name} 的骨内路径 {path} 在两端无法唯一对应。");
+                }
+
+                string mode = WorkbenchGesturePreview.Member(proxy, "attachmentMode")?.ToString();
+                bool keepPosition = mode == "AsChildKeepWorldPose" || mode == "AsChildKeepPosition";
+                bool keepRotation = mode == "AsChildKeepWorldPose" || mode == "AsChildKeepRotation";
+                var originalPosition = Source.Transform.TransformPoint(Target.Transform.InverseTransformPoint(mount.position));
+                var originalRotation = Source.Transform.rotation * Quaternion.Inverse(Target.Transform.rotation) * mount.rotation;
+                var fromSource = Quaternion.Inverse(sourceBone.rotation);
+                var offset = fromSource * (originalPosition - sourceBone.position);
+                var rotation = fromSource * originalRotation;
+                proxyPlacements.Add(mount, () =>
+                {
+                    if (keepPosition) mount.position = targetBone.position + targetBone.rotation * offset;
+                    if (keepRotation) mount.rotation = targetBone.rotation * rotation;
+                });
+                Warnings.Add($"按作者的 MA Bone Proxy 将 {mount.name} 挂到目标 {role}，保留其独立网格和骨链。");
+                return true;
             }
 
             internal Binding Resolve(Transform bone)
@@ -409,6 +478,7 @@ namespace AvatarWorkbench.Authoring
                     Warnings.Add($"保留 {node.name} 下的衣装附加骨及原路径，锚定至目标 {target.name}。请复核动态摆动。");
                 }
                 foreach (var place in controls) place();
+                foreach (var place in proxyPlacements.Values) place();
                 bound = true;
             }
 
@@ -416,6 +486,7 @@ namespace AvatarWorkbench.Authoring
             {
                 if (!node || !node.IsChildOf(Garment))
                     throw new ReviewException("衣装动态组件的根不在衣装副本内，请手动确认绑定。");
+                if (proxyPlacements.Keys.Any(mount => node.IsChildOf(mount))) return;
                 var binding = Resolve(node);
                 if (binding.Bone == node) return;
                 if (!collider)

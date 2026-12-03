@@ -213,8 +213,24 @@ namespace AvatarWorkbench.Authoring
                 var root = roots[0];
                 if (body.transform.IsChildOf(root))
                     throw new InvalidOperationException("构建后衣装和身体的归属冲突，请在预览中指定实际部件。");
-                return (root, body, root.GetComponentsInChildren<SkinnedMeshRenderer>(true),
-                    originals.ToDictionary(part => part, part => At(root, AnimationUtility.CalculateTransformPath(part.transform, sourceOutfit))));
+                var byPath = originals.ToDictionary(part => part,
+                    part => At(root, AnimationUtility.CalculateTransformPath(part.transform, sourceOutfit)));
+                var moved = originals.Where(part => !byPath[part] && part.sharedMesh).ToArray();
+                if (moved.Length > 0)
+                {
+                    var sourceUsers = source.GetComponentsInChildren<SkinnedMeshRenderer>(true).ToLookup(part => part.sharedMesh);
+                    var candidateUsers = built.GetComponentsInChildren<SkinnedMeshRenderer>(true).ToLookup(part => part.sharedMesh);
+                    foreach (var part in moved)
+                    {
+                        var mesh = part.sharedMesh;
+                        if (sourceUsers[mesh].Count() != 1 || candidateUsers[mesh].Count() != 1) continue;
+                        var relocated = candidateUsers[mesh].Single();
+                        if (relocated != body && !byPath.ContainsValue(relocated)) byPath[part] = relocated;
+                    }
+                }
+                var owned = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+                    .Concat(byPath.Values.Where(part => part)).Distinct().ToArray();
+                return (root, body, owned, byPath);
             }
 
             // Some build plugins flatten the outfit. Exact mesh references must prove membership

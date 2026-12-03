@@ -185,6 +185,14 @@ namespace AvatarWorkbench.Authoring
                 throw new ArgumentException("选择工程中的目标本体和独立衣装 Prefab 或模型资产。");
             if (!manual && (!IsRootAsset(source) || source == garment))
                 throw new ArgumentException("请选择工程中该衣装原本适配的源本体。");
+            if (!manual)
+            {
+                var missing = garment.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => !r.sharedMesh)
+                    .Select(r => string.IsNullOrEmpty(PathOf(r, garment)) ? r.name : PathOf(r, garment)).ToArray();
+                if (missing.Length > 0)
+                    throw new InvalidOperationException("来源衣装缺少蒙皮网格：" + string.Join("、", missing) +
+                        "。请在源衣装副本中重新指派对应网格，或创建手动接手副本继续。");
+            }
             var report = new FitReport { sourceAvatar = AuthorAssets.AssetPath(source), targetAvatar = AuthorAssets.AssetPath(target),
                 sourceAvatarId = AuthorAssets.ObjectId(source), targetAvatarId = AuthorAssets.ObjectId(target), garmentId = AuthorAssets.ObjectId(garment),
                 garment = AuthorAssets.AssetPath(garment), sourceBody = PathOf(sourceBody, source), targetBody = PathOf(targetBody, target) };
@@ -441,7 +449,8 @@ namespace AvatarWorkbench.Authoring
             for (int suffix = 2; labels.Contains(report.menuLabel); suffix++) report.menuLabel = outfit.name + " (" + suffix + ")";
             var physicsHosts = OwnedPhysicsHosts(avatar, outfit, report);
             var animationHosts = OwnedAnimationHosts(avatar, outfit, physicsHosts, report);
-            AuthorBridge.InstallWardrobeToggle(outfit, report.menuLabel, physicsHosts.Concat(animationHosts));
+            var contactHosts = OwnedContactHosts(avatar, outfit, report);
+            AuthorBridge.InstallWardrobeToggle(outfit, report.menuLabel, physicsHosts.Concat(animationHosts).Concat(contactHosts));
             report.menuMode = "Generated";
             report.notes.Add("已添加整衣开关“" + report.menuLabel + "”，默认穿上。关闭时收起衣片，重新穿上沿用衣装各款式的设置。");
         }
@@ -503,13 +512,19 @@ namespace AvatarWorkbench.Authoring
                 var part = outfitParts[i];
                 var row = report.parts[i];
                 progress?.Invoke("检查衣片与目标身体 " + part.name, .35f + .55f * i / outfitParts.Length);
-                row.correctionBaseline = AuthorMeshFold.Capture(part.sharedMesh);
+                row.correctionBaseline = fitted[i].PreserveLocalSkin ? null : AuthorMeshFold.Capture(part.sharedMesh);
                 if (part.bones.Any(b => b && !b.IsChildOf(dst.transform)) || (part.rootBone && !part.rootBone.IsChildOf(dst.transform)))
                     throw new InvalidOperationException("衣片仍引用目标副本外的骨骼：" + row.path);
                 var bones = part.bones;
                 row.garmentBoneSlots = bones.Count(b => b && b.IsChildOf(outfit.transform));
                 row.targetBoneSlots = bones.Count(b => b) - row.garmentBoneSlots;
                 row.shapeCount = part.sharedMesh.blendShapeCount;
+                if (fitted[i].PreserveLocalSkin)
+                {
+                    row.needsReview = true;
+                    row.summary = "按作者挂点保留附件的基形、形态、骨权重和绑定矩阵。请在构建后检查挂点与实际控制。";
+                    continue;
+                }
                 if (dstBody)
                 {
                     Action checkpoint = null;
