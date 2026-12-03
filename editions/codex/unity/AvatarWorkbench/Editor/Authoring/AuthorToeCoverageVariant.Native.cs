@@ -57,6 +57,14 @@ namespace AvatarWorkbench.Authoring
             return Evaluate(previewPrefab, body, shoe, socks, closedToe, 0, outputFolder, null, progress, refineForefoot: true);
         }
 
+        internal static string BuildCurrentSoleInteractive(GameObject previewPrefab, SkinnedMeshRenderer body,
+            Renderer shoe, SkinnedMeshRenderer[] socks, bool closedToe, string outputFolder, Action<string, float> progress)
+        {
+            ValidateOutput(outputFolder);
+            return Evaluate(previewPrefab, body, shoe, socks, closedToe, 0, outputFolder, null, progress,
+                refineForefoot: true, refineHeel: true);
+        }
+
         internal static Overview PreviewNative(GameObject previewPrefab, SkinnedMeshRenderer body, Renderer shoe,
             SkinnedMeshRenderer[] socks, bool closedToe, string shape, float weight)
         {
@@ -211,7 +219,7 @@ namespace AvatarWorkbench.Authoring
         }
 
         static void CurrentForefootLayer(GameObject avatar, Renderer shoe, SkinnedMeshRenderer part, Renderer[] retained,
-            Record record, List<Mesh> owned, string menuLabel, Action<string, float> progress)
+            Record record, List<Mesh> owned, string menuLabel, Action<string, float> progress, bool refineHeel)
         {
             var source = part.sharedMesh;
             var originalWeights = AuthorFitLimbClearance.ShapeWeights(part);
@@ -227,12 +235,13 @@ namespace AvatarWorkbench.Authoring
                 string bodyPath = PathOf(part, avatar);
                 var state = review.SampleCurrentShoeSwitch(shoe, part, record.shoePath, bodyPath, menuLabel);
                 var result = review.RefineForefoot(avatar, part, shoe, retained, null, state,
-                    (delta, wornWeights) => !AuthorToeCoverageQuality.Check(mesh, delta, wornWeights).NeedsReview, progress);
+                    (delta, wornWeights) => !AuthorToeCoverageQuality.Check(mesh, delta, wornWeights).NeedsReview, progress, refineHeel);
                 var row = new LayerRecord { path = bodyPath, sourceMesh = AuthorAssets.ObjectId(source),
                     originalTriangles = mesh.triangles.Length / 3, summary = "沿用当前脚型。" };
                 var quality = AuthorToeCoverageQuality.Check(mesh, result.Delta, result.WornWeights);
                 InstallForefootLayer(avatar, shoe, part, null, (result.Delta, result.Before, result.After),
                     originalWeights, quality, row, owned);
+                row.summary += result.RearCoverage;
                 record.layers.Add(row);
             }
             finally { Object.DestroyImmediate(review); }

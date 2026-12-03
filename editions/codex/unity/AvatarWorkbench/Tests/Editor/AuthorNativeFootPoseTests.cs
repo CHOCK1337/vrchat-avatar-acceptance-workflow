@@ -43,6 +43,38 @@ namespace AvatarWorkbench.Authoring.Tests
             }
         }
 
+        [Test] public void HeelRefinementLeavesAnkleAndToesAndPreservesSoleThickness()
+        {
+            const float length = .10f;
+            Vector3 Fit(Vector3 point) => point + AuthorFootwearReview.NativeHeelDelta(point, length, .74f, .76f);
+            var ankle = new Vector3(.02f, 0f, .01f);
+            var toe = new Vector3(.02f, -.04f, .10f);
+            Assert.That(Fit(ankle), Is.EqualTo(ankle));
+            Assert.That(Fit(toe), Is.EqualTo(toe));
+            float previous = -.10f;
+            for (float y = -.08f; y < -.009f; y += .001f)
+            {
+                var p = new Vector3(.02f, y, -.02f);
+                var fitted = Fit(p);
+                Assert.That(fitted.y, Is.GreaterThan(previous));
+                Assert.That(fitted.y, Is.InRange(p.y, -.008f));
+                Assert.That(fitted.x, Is.InRange(0f, p.x));
+                Assert.That(fitted.z, Is.EqualTo(p.z));
+                previous = fitted.y;
+            }
+            Assert.That(NativeInstep(ankle), Is.EqualTo(ankle));
+            var tip = new Vector3(.02f, -.01f, .135f);
+            Assert.That(NativeInstep(tip), Is.EqualTo(tip));
+            Vector3 NativeInstep(Vector3 point) => point + AuthorFootwearReview.NativeInstepDelta(point, length, .64f);
+            previous = -.10f;
+            for (float y = -.08f; y <= .03f; y += .001f)
+            {
+                var fitted = NativeInstep(Fit(new Vector3(.02f, y, .06f)));
+                Assert.That(fitted.y, Is.GreaterThan(previous));
+                previous = fitted.y;
+            }
+        }
+
         [Test] public void UsesActualDisplacementEvenWhenNamesSuggestOtherwise()
         {
             var data = Enumerable.Range(0,9).Select(i => i<6 ? Vector3.forward : Vector3.zero).ToArray();

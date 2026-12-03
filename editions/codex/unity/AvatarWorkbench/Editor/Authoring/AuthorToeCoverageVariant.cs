@@ -304,7 +304,7 @@ namespace AvatarWorkbench.Authoring
 
         static string Evaluate(GameObject asset, SkinnedMeshRenderer body, Renderer shoe, SkinnedMeshRenderer[] socks,
             bool closed, float bias, string output, Overview overview, Action<string,float> progress = null,
-            string nativeShape = null, float weight = 0, bool refineForefoot = false)
+            string nativeShape = null, float weight = 0, bool refineForefoot = false, bool refineHeel = false)
         {
             if (!closed) throw new InvalidOperationException("开放鞋、凉鞋或需要露趾的款式请保留原状。请先确认闭合鞋头，再调整穿鞋脚型。");
             if (!AuthorAssets.Prefab(asset) || !AuthorBridge.IsAvatar(asset)) throw new ArgumentException("请选择完整、可重开的角色候选 Prefab。");
@@ -349,7 +349,7 @@ namespace AvatarWorkbench.Authoring
                     if (nativeShape != null || currentForefoot)
                     {
                         if (i == 0 && currentForefoot)
-                            CurrentForefootLayer(copy, foot, part, retained, record, owned, menuLabel, progress);
+                            CurrentForefootLayer(copy, foot, part, retained, record, owned, menuLabel, progress, refineHeel);
                         else if (i == 0)
                             NativeLayer(copy, rig, foot, part, nativeShape, weight, record, owned, overview,
                                 refineForefoot ? menuLabel : null, retained, progress);

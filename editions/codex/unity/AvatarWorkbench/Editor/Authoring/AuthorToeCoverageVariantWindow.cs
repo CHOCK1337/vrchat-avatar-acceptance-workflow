@@ -19,7 +19,7 @@ namespace AvatarWorkbench.Authoring
         [SerializeField] float bias;
         [SerializeField] bool closed;
         [SerializeField] bool useNative = true;
-        [SerializeField] bool refineNative, useCurrentForefoot;
+        [SerializeField] bool refineNative, useCurrentForefoot, refineHeel;
         [SerializeField] float strength = 100;
         List<AuthorNativeFootPose.Option> native;
         int nativeIndex;
@@ -58,7 +58,7 @@ namespace AvatarWorkbench.Authoring
         {
             ReleasePreview(); avatar = next; body = null; shoe = null; socks.Clear();
             native = null; nativeIndex = 0;
-            closed = false; saved = null; message = null; RefreshLists();
+            closed = false; refineHeel = false; saved = null; message = null; RefreshLists();
         }
 
         void RefreshLists()
@@ -86,7 +86,9 @@ namespace AvatarWorkbench.Authoring
             if (next != avatar) SetAvatar(next);
             EditorGUILayout.HelpBox("选择闭合鞋面、本体脚所在的网格及要同穿的袜层或短腿套。止于鞋头之前的短腿套会保留原形。镂空或露趾鞋请保留原状。", MessageType.Info);
             EditorGUI.BeginChangeCheck();
-            shoe = Pick("鞋面", shoe, renderers, rendererNames);
+            var nextShoe = Pick("鞋面", shoe, renderers, rendererNames);
+            if (shoe != nextShoe) refineHeel = false;
+            shoe = nextShoe;
             var nextBody = Pick("身体", body, skins, skinNames);
             if (body != nextBody) { body = nextBody; native = null; nativeIndex = 0; }
             for (int i = 0; i < socks.Count; i++)
@@ -102,7 +104,10 @@ namespace AvatarWorkbench.Authoring
             useNative = method == 0;
             useCurrentForefoot = method == 2;
             if (useCurrentForefoot)
+            {
+                refineHeel = closed && EditorGUILayout.ToggleLeft("鞋后跟也封闭，同时试修足弓、脚跟和脚背", refineHeel);
                 EditorGUILayout.HelpBox("原版使用当前脚姿时，可在穿鞋状态下试修前掌。工作台会比较鞋面、鞋口、鞋底和邻层。", MessageType.Info);
+            }
             else if (!useNative)
             {
                 bias = EditorGUILayout.Slider("鞋口边界（足长 %）", bias*100f, -20f, 20f) / 100f;
@@ -150,7 +155,8 @@ namespace AvatarWorkbench.Authoring
             folder = (DefaultAsset)EditorGUILayout.ObjectField("输出文件夹（可选）", folder, typeof(DefaultAsset), false);
             bool previewReady = overview != null && string.IsNullOrEmpty(overview.SwitchNotice);
             using (new EditorGUI.DisabledScope(!ready || (!useCurrentForefoot && !previewReady)))
-                if (GUILayout.Button(useCurrentForefoot ? "试修前掌、核实穿脱并另存" : "核实穿脱并另存完整角色候选"))
+                if (GUILayout.Button(useCurrentForefoot ? (refineHeel ? "试修鞋内脚型、核实穿脱并另存" : "试修前掌、核实穿脱并另存")
+                    : "核实穿脱并另存完整角色候选"))
                     try
                     {
                         string dest = folder ? AssetDatabase.GetAssetPath(folder) : AuthorToeCoverageVariant.DefaultFolder;
@@ -160,8 +166,9 @@ namespace AvatarWorkbench.Authoring
                         }
                         string path;
                         if (useCurrentForefoot)
-                            path = AuthorToeCoverageVariant.BuildCurrentForefootInteractive(avatar, body, shoe, socks.ToArray(),
-                                closed, dest, Progress);
+                            path = refineHeel
+                                ? AuthorToeCoverageVariant.BuildCurrentSoleInteractive(avatar, body, shoe, socks.ToArray(), closed, dest, Progress)
+                                : AuthorToeCoverageVariant.BuildCurrentForefootInteractive(avatar, body, shoe, socks.ToArray(), closed, dest, Progress);
                         else if (!useNative)
                             path = AuthorToeCoverageVariant.BuildInteractive(avatar, body, shoe, socks.ToArray(), closed, bias, dest, Progress);
                         else if (refineNative)
@@ -180,7 +187,7 @@ namespace AvatarWorkbench.Authoring
             if (!string.IsNullOrEmpty(message)) EditorGUILayout.HelpBox(message, MessageType.Warning);
             if (saved)
             {
-                EditorGUILayout.HelpBox("已验证脚趾形态穿鞋时有实际位移、脱鞋时恢复原权重。请用原材质对照站姿和抬腿姿势，检查鞋尖、鞋口和脚背。", MessageType.Info);
+                EditorGUILayout.HelpBox("已验证穿鞋时有实际位移、脱鞋时恢复原权重。请用原材质对照站姿和抬腿姿势，检查鞋尖、鞋口和鞋底。", MessageType.Info);
                 DrawLayerContacts();
                 using (new EditorGUILayout.HorizontalScope())
                 {
