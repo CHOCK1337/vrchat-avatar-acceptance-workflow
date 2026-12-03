@@ -105,24 +105,64 @@ namespace AvatarWorkbench.Authoring
             throw new InvalidOperationException($"构建后无法唯一定位{label}，请在候选预览中指定部件并核对实际穿脱。");
         }
 
-        internal (int Index, int Worn) VerifyToeCoverage(AuthorToeCoverageVariant.Record record, Renderer authoredShoe,
-            string label, Action<string,float> progress)
+        Renderer ResolveShoeForMenu(Renderer authoredShoe, string path, out string builtPath)
         {
             if (!copy || !graph.IsValid() || toggles == null)
                 throw new InvalidOperationException("构建后鞋部预览不可用：" + error);
-            var shoe = ResolveBuiltShoe(authoredShoe, copy.transform, record.shoePath);
-            var builtPath = AnimationUtility.CalculateTransformPath(shoe.transform, copy.transform);
+            var shoe = ResolveBuiltShoe(authoredShoe, copy.transform, path);
+            string shoePath = AnimationUtility.CalculateTransformPath(shoe.transform, copy.transform);
             var descriptor = copy.GetComponents<Component>().First(c => c && c.GetType().Name == "VRCAvatarDescriptor");
             var layers = WorkbenchGesturePreview.Member(descriptor, "baseAnimationLayers") as System.Collections.IEnumerable;
             var fxLayer = layers?.Cast<object>().FirstOrDefault(l => WorkbenchGesturePreview.Member(l, "type")?.ToString() == "FX");
             var fx = WorkbenchGesturePreview.Member(fxLayer, "animatorController") as RuntimeAnimatorController;
             if (fx && fx.animationClips.Distinct().Any(c => AnimationUtility.GetCurveBindings(c).Any(b =>
-                b.path == builtPath && typeof(Renderer).IsAssignableFrom(b.type) &&
+                b.path == shoePath && typeof(Renderer).IsAssignableFrom(b.type) &&
                 (b.propertyName == "m_Enabled" || b.propertyName == "m_ForceRenderingOff"))))
                 throw new InvalidOperationException("FX 另行控制鞋渲染器的可见性。无法保证脚型与每次穿脱同步，请保留原候选手动处理。");
+            builtPath = shoePath;
+            return shoe;
+        }
+
+        internal (int Index, int Worn) SampleCurrentShoeSwitch(Renderer authoredShoe, SkinnedMeshRenderer authoredBody,
+            string shoePath, string bodyPath, string label)
+        {
+            var shoe = ResolveShoeForMenu(authoredShoe, shoePath, out _);
+            var body = ResolveBuiltToePart(authoredBody, copy.transform, bodyPath, "身体");
+            var state = SampleShoeMenu(shoe, label, _ => (Shown(body), Shown(body) ? "身体可见" : "身体隐藏"), null,
+                "无法核实当前鞋的真实穿脱。可打开候选手动检查。");
+            return (state.Index, state.Worn);
+        }
+
+        internal (int Index, int Worn) VerifyToeCoverage(AuthorToeCoverageVariant.Record record, Renderer authoredShoe,
+            string label, Action<string,float> progress)
+        {
+            var shoe = ResolveShoeForMenu(authoredShoe, record.shoePath, out string builtPath);
             var rig=copy.GetComponent<Animator>();
             byte shoeSides=record.operation=="NativeShape.Set" ? AuthorToeCoverageGeometry.ShoeSides(rig,shoe) : (byte)0;
             var probes = ReadToeProbes(record, rig, shoeSides);
+            var state = SampleShoeMenu(shoe, label, worn =>
+            {
+                bool correct = probes[0].Part.enabled && probes[0].Part.gameObject.activeInHierarchy;
+                foreach (var probe in probes) if (!probe.Matches(worn)) correct = false;
+                return (correct, string.Join("/", probes.Select(p => p.Mismatch ?? (p.LastDistance * 1000f).ToString("0.###") + " mm")));
+            }, progress, "无法证实脚趾形态随穿鞋启用、脱鞋恢复原权重。");
+            var preserved = record.layers.Where(row => row.unchanged).ToArray();
+            if (record.operation == "ShapeChanger.Set" && preserved.Length > 0)
+            {
+                progress?.Invoke("复核保留袜层的相邻交面", .94f);
+                SampleToggle(state.Index, state.Worn);
+                VerifyPreservedToeLayers(preserved, probes, authoredShoe.transform.root, rig);
+            }
+            record.builtShoePath = builtPath;
+            record.menu = toggleNames[state.Index];
+            record.verification = state.Evidence;
+            record.verified = true;
+            return (state.Index, state.Worn);
+        }
+
+        (int Index, int Worn, string Evidence) SampleShoeMenu(Renderer shoe, string label,
+            Func<bool, (bool Correct, string Evidence)> check, Action<string,float> progress, string failure)
+        {
             string last = "构建菜单中没有同名衣装开关";
             for (int i = 0; i < toggles.Length; i++)
             {
@@ -134,32 +174,18 @@ namespace AvatarWorkbench.Authoring
                 {
                     progress?.Invoke("切换鞋菜单并测量实际脚趾形变", .75f + .07f * states.Count);
                     SampleToggle(i, value);
-                    bool worn = shoe.enabled && shoe.gameObject.activeInHierarchy && !shoe.forceRenderingOff;
+                    bool worn = Shown(shoe);
                     states.Add(worn);
-                    foreach (var probe in probes) if (!probe.Matches(worn)) correct = false;
-                    sampled.Add((worn ? "穿鞋 " : "脱鞋 ") + string.Join("/", probes.Select(p => p.Mismatch ?? (p.LastDistance * 1000f).ToString("0.###") + " mm")));
-                    if (!probes[0].Part.enabled || !probes[0].Part.gameObject.activeInHierarchy) correct = false;
+                    var result = check(worn);
+                    correct &= result.Correct;
+                    sampled.Add((worn ? "穿鞋 " : "脱鞋 ") + result.Evidence);
                 }
                 last = string.Join(" → ", sampled);
                 if (correct && states[0] != states[1] && states[0] == states[2])
-                {
-                    int wornValue = states[0] ? 1 : 2;
-                    var preserved = record.layers.Where(row => row.unchanged).ToArray();
-                    if (record.operation == "ShapeChanger.Set" && preserved.Length > 0)
-                    {
-                        progress?.Invoke("复核保留袜层的相邻交面", .94f);
-                        SampleToggle(i, wornValue);
-                        VerifyPreservedToeLayers(preserved, probes, authoredShoe.transform.root, rig);
-                    }
-                    record.builtShoePath = builtPath;
-                    record.menu = toggleNames[i];
-                    record.verification = last;
-                    record.verified = true;
-                    return (i, wornValue);
-                }
+                    return (i, states[0] ? 1 : 2, last);
                 SampleToggle(i, 0);
             }
-            throw new InvalidOperationException("无法证实脚趾形态随穿鞋启用、脱鞋恢复原权重。实际检查：" + last);
+            throw new InvalidOperationException(failure + "实际检查：" + last);
         }
 
         ToeShapeProbe[] ReadToeProbes(AuthorToeCoverageVariant.Record record, Animator rig, byte shoeSides)

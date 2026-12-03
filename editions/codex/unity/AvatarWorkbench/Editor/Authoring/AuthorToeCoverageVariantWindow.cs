@@ -19,7 +19,7 @@ namespace AvatarWorkbench.Authoring
         [SerializeField] float bias;
         [SerializeField] bool closed;
         [SerializeField] bool useNative = true;
-        [SerializeField] bool refineNative;
+        [SerializeField] bool refineNative, useCurrentForefoot;
         [SerializeField] float strength = 100;
         List<AuthorNativeFootPose.Option> native;
         int nativeIndex;
@@ -97,8 +97,13 @@ namespace AvatarWorkbench.Authoring
                 }
             if (GUILayout.Button("添加需要检查的袜层")) { socks.Add(null); GUI.changed = true; }
             closed = EditorGUILayout.ToggleLeft("我已确认是闭合鞋头", closed);
-            useNative = EditorGUILayout.Popup("修正方式", useNative ? 0 : 1, new[]{"使用本体已有脚型", "按鞋腔合成局部脚型"}) == 0;
-            if (!useNative)
+            int method = EditorGUILayout.Popup("修正方式", useCurrentForefoot ? 2 : useNative ? 0 : 1,
+                new[] { "使用本体已有脚型", "按鞋腔合成局部脚型", "沿用当前脚型试修前掌" });
+            useNative = method == 0;
+            useCurrentForefoot = method == 2;
+            if (useCurrentForefoot)
+                EditorGUILayout.HelpBox("原版使用当前脚姿时，可在穿鞋状态下试修前掌。工作台会比较鞋面、鞋口、鞋底和邻层。", MessageType.Info);
+            else if (!useNative)
             {
                 bias = EditorGUILayout.Slider("鞋口边界（足长 %）", bias*100f, -20f, 20f) / 100f;
                 EditorGUILayout.LabelField("正值缩小形变范围，更靠近脚尖。", EditorStyles.miniLabel);
@@ -121,7 +126,7 @@ namespace AvatarWorkbench.Authoring
                         {
                             ReleasePreview(); saved=null; message=null;
                             native=AuthorToeCoverageVariant.NativeOptions(avatar,body); nativeIndex=0;
-                            if(native.Count==0) message="身体上没有筛到合适的脚部形态，可选按鞋腔合成或建立手动副本。";
+                            if(native.Count==0) message="没有筛到合适的脚部形态。可沿用当前脚型试修前掌、按鞋腔合成，或建立手动副本。";
                         }
                         catch(Exception ex) { native=null; message=ex.GetBaseException().Message; }
                 using (new EditorGUI.DisabledScope(!avatar || !body || !shoe || !closed || NativeOption == null || socks.Any(r=>!r)))
@@ -129,14 +134,23 @@ namespace AvatarWorkbench.Authoring
                         try { AuthorFootwearReview.OpenExistingFootPose(avatar,body,shoe,socks.ToArray(),NativeOption.Name,NativeWeight); }
                         catch (Exception ex) { message=ex.GetBaseException().Message; }
             }
-            using (new EditorGUI.DisabledScope(!avatar || !body || !shoe || !closed || socks.Any(r => !r) || (useNative && NativeOption == null)))
-                if (GUILayout.Button("预览穿鞋脚型"))
+            bool ready = avatar && body && shoe && closed && socks.All(r => r) && (!useNative || NativeOption != null);
+            using (new EditorGUI.DisabledScope(!ready))
+            {
+                if (useCurrentForefoot)
+                {
+                    if (GUILayout.Button("构建后预览当前脚型"))
+                        GetWindow<AuthorFootwearReview>("衣装复核").Open(avatar, null, "当前脚型");
+                }
+                else if (GUILayout.Button("预览穿鞋脚型"))
                     try { ShowGeometry(); message = null; }
                     catch (Exception ex) { ReleasePreview(); message = ex.GetBaseException().Message; }
+            }
             if (overview != null) DrawArea();
             folder = (DefaultAsset)EditorGUILayout.ObjectField("输出文件夹（可选）", folder, typeof(DefaultAsset), false);
-            using (new EditorGUI.DisabledScope(overview == null || !string.IsNullOrEmpty(overview.SwitchNotice) || !closed))
-                if (GUILayout.Button("核实穿脱并另存完整角色候选"))
+            bool previewReady = overview != null && string.IsNullOrEmpty(overview.SwitchNotice);
+            using (new EditorGUI.DisabledScope(!ready || (!useCurrentForefoot && !previewReady)))
+                if (GUILayout.Button(useCurrentForefoot ? "试修前掌、核实穿脱并另存" : "核实穿脱并另存完整角色候选"))
                     try
                     {
                         string dest = folder ? AssetDatabase.GetAssetPath(folder) : AuthorToeCoverageVariant.DefaultFolder;
@@ -145,7 +159,10 @@ namespace AvatarWorkbench.Authoring
                             if (EditorUtility.DisplayCancelableProgressBar("核实闭合鞋头穿脱", step, value)) throw new OperationCanceledException();
                         }
                         string path;
-                        if (!useNative)
+                        if (useCurrentForefoot)
+                            path = AuthorToeCoverageVariant.BuildCurrentForefootInteractive(avatar, body, shoe, socks.ToArray(),
+                                closed, dest, Progress);
+                        else if (!useNative)
                             path = AuthorToeCoverageVariant.BuildInteractive(avatar, body, shoe, socks.ToArray(), closed, bias, dest, Progress);
                         else if (refineNative)
                             path = AuthorToeCoverageVariant.BuildNativeRefinedInteractive(avatar, body, shoe, socks.ToArray(),

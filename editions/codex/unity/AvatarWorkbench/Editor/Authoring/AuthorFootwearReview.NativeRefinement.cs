@@ -7,10 +7,10 @@ namespace AvatarWorkbench.Authoring
 {
     internal sealed partial class AuthorFootwearReview
     {
-        internal (Vector3[] Delta, int[] Before, int[] After) RefineNativeForefoot(
+        internal (Vector3[] Delta, int[] Before, int[] After, float[] WornWeights) RefineForefoot(
             GameObject authored, SkinnedMeshRenderer authoredBody, Renderer authoredShoe, Renderer[] authoredRetained,
             AuthorToeCoverageVariant.LayerRecord shape, (int Index, int Worn) switchState,
-            Func<Vector3[], bool> safeShape, Action<string, float> progress)
+            Func<Vector3[], float[], bool> safeShape, Action<string, float> progress)
         {
             SampleToggle(switchState.Index, switchState.Worn);
             string Relative(Component part) => UnityEditor.AnimationUtility.CalculateTransformPath(part.transform, authored.transform);
@@ -60,7 +60,7 @@ namespace AvatarWorkbench.Authoring
             var angles = new[] { new Vector2(-28, 18), new Vector2(31, 17), new Vector2(0, -26), new Vector2(-15, 54) };
             var buffer = new Texture2D(520, 490, TextureFormat.RGB24, false) { hideFlags = HideFlags.HideAndDontSave };
             var original = skin.sharedMesh;
-            int nativeKey = original.GetBlendShapeIndex(shape.shape);
+            int nativeKey = shape == null ? -1 : original.GetBlendShapeIndex(shape.shape);
             var trial = Instantiate(original);
             var weights = AuthorFitLimbClearance.ShapeWeights(skin);
             void Use(Mesh mesh)
@@ -87,7 +87,7 @@ namespace AvatarWorkbench.Authoring
                 {
                     var frame = new AuthorSurfaceIntersection.CountFrame(skin, layers);
                     var limits = AuthorFitLocalPatch.Read(frame.CaptureMoving(), layers.Length);
-                    if (retainedIndices.Length > 0)
+                    if (nativeKey >= 0 && retainedIndices.Length > 0)
                     {
                         skin.SetBlendShapeWeight(nativeKey, shape.originalWeight);
                         try
@@ -162,7 +162,7 @@ namespace AvatarWorkbench.Authoring
                     SetTrial(width, reach, height);
                     var pixels = Appearance();
                     if (pixels.Sum() < beforeTotal && !pixels.Where((v, i) => v > before[i]).Any() &&
-                        PreservesContacts(standing) && safeShape(delta))
+                        PreservesContacts(standing) && safeShape(delta, weights))
                         candidates.Add((width, reach, height, pixels));
                 }
                 if (candidates.Count == 0)
@@ -183,7 +183,7 @@ namespace AvatarWorkbench.Authoring
                         return PreservesContacts(contacts[i]);
                     }
                     if (Enumerable.Range(0, poses.Length).All(PreservesPose))
-                        return (delta, before, candidate.Pixels);
+                        return (delta, before, candidate.Pixels, weights);
                 }
                 throw new InvalidOperationException("站姿下可改善鞋头，但所有方案都在其他姿势增加了鞋或邻衣穿插。可换脚型或手动接手。");
             }

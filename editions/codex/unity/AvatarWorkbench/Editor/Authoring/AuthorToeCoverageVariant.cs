@@ -304,7 +304,7 @@ namespace AvatarWorkbench.Authoring
 
         static string Evaluate(GameObject asset, SkinnedMeshRenderer body, Renderer shoe, SkinnedMeshRenderer[] socks,
             bool closed, float bias, string output, Overview overview, Action<string,float> progress = null,
-            string nativeShape = null, float weight = 0, bool refineNative = false)
+            string nativeShape = null, float weight = 0, bool refineForefoot = false)
         {
             if (!closed) throw new InvalidOperationException("开放鞋、凉鞋或需要露趾的款式请保留原状。请先确认闭合鞋头，再调整穿鞋脚型。");
             if (!AuthorAssets.Prefab(asset) || !AuthorBridge.IsAvatar(asset)) throw new ArgumentException("请选择完整、可重开的角色候选 Prefab。");
@@ -338,17 +338,21 @@ namespace AvatarWorkbench.Authoring
                 }
                 var record = new Record { source = AssetDatabase.GetAssetPath(asset), sourceId = AuthorAssets.ObjectId(asset), shoePath = PathOf(foot, copy),
                     switchPath = control, closedToe = closed, openingBias = bias };
-                var retained = refineNative ? input.Skip(1).Select(part => Resolve(asset, copy, part)).ToArray() : Array.Empty<Renderer>();
+                var retained = refineForefoot ? input.Skip(1).Select(part => Resolve(asset, copy, part)).ToArray() : Array.Empty<Renderer>();
+                bool currentForefoot = refineForefoot && nativeShape == null;
                 if (nativeShape != null) record.operation = "NativeShape.Set";
                 if (overview != null) overview.Layers.Add(Surface(foot, copy, null));
                 for (int i = 0; i < input.Length; i++)
                 {
                     var part = (SkinnedMeshRenderer)Resolve(asset, copy, input[i]);
                     progress?.Invoke("计算 " + part.name + " 的局部脚趾形态", .04f + .46f * i / input.Length);
-                    if (nativeShape != null)
+                    if (nativeShape != null || currentForefoot)
                     {
-                        if (i == 0) NativeLayer(copy, rig, foot, part, nativeShape, weight, record, owned, overview,
-                            refineNative ? menuLabel : null, retained, progress);
+                        if (i == 0 && currentForefoot)
+                            CurrentForefootLayer(copy, foot, part, retained, record, owned, menuLabel, progress);
+                        else if (i == 0)
+                            NativeLayer(copy, rig, foot, part, nativeShape, weight, record, owned, overview,
+                                refineForefoot ? menuLabel : null, retained, progress);
                         else
                         {
                             record.layers.Add(new LayerRecord { path = PathOf(part,copy), unchanged = true,
