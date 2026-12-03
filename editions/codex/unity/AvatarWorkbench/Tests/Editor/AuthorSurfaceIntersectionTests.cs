@@ -85,6 +85,32 @@ namespace AvatarWorkbench.Authoring.Tests
         }
 
         [Test]
+        public void EditedLayerCountsAgreeWithFullScanAfterTheContactMoves()
+        {
+            var cloth = Part(Flat);
+            var body = Part(Cross);
+            var mesh = cloth.GetComponent<MeshFilter>().sharedMesh;
+            var offset = Vector3.right * 3;
+            mesh.vertices = Flat.Concat(Flat.Select(p => p + offset)).ToArray();
+            mesh.subMeshCount = 2;
+            mesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+            mesh.SetTriangles(new[] { 3, 4, 5 }, 1);
+            root.transform.SetPositionAndRotation(new Vector3(18, 4, -8), Quaternion.Euler(10, 20, 30));
+            var mask = new[] { new[] { false }, new[] { true } };
+
+            void Compare(long expected)
+            {
+                var all = AuthorSurfaceIntersection.ContactCountsByFace(cloth, body);
+                var edited = AuthorSurfaceIntersection.EditedLayerContacts(cloth, body, mask);
+                Assert.That(edited.Values.Sum(), Is.EqualTo(expected));
+                CollectionAssert.AreEquivalent(all.Where(face => mask[face.Key.Slot][face.Key.Triangle]), edited);
+            }
+            Compare(0);
+            body.transform.localPosition = offset;
+            Compare(1);
+        }
+
+        [Test]
         public void NearbyMotionCountsMatchSeparateSurfaceChecksInLayerOrder()
         {
             var cloth = Part(Flat);

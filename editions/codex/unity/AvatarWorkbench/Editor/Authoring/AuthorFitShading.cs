@@ -41,6 +41,39 @@ namespace AvatarWorkbench.Authoring
             return rotations;
         }
 
+        internal static void WriteShapeOffsets(Mesh source, Mesh edited, int shape, Vector3[] offsets, bool shading)
+        {
+            var points = source.vertices;
+            var normals = shading ? source.normals : Array.Empty<Vector3>();
+            var tangents = shading ? source.tangents : Array.Empty<Vector4>();
+            var faces = shading ? source.triangles : null;
+            float lastFrame = source.GetBlendShapeFrameWeight(shape, source.GetBlendShapeFrameCount(shape) - 1);
+            var delta = new Vector3[points.Length];
+            var normal = new Vector3[points.Length];
+            var tangent = new Vector3[points.Length];
+            edited.ClearBlendShapes();
+            for (int key = 0; key < source.blendShapeCount; key++)
+            for (int frame = 0; frame < source.GetBlendShapeFrameCount(key); frame++)
+            {
+                float weight = source.GetBlendShapeFrameWeight(key, frame);
+                source.GetBlendShapeFrameVertices(key, frame, delta, normal, tangent);
+                if (key == shape && weight > 0)
+                {
+                    var originalDelta = shading ? (Vector3[])delta.Clone() : null;
+                    for (int i = 0; i < delta.Length; i++) delta[i] += (weight / lastFrame) * offsets[i];
+                    if (shading)
+                    {
+                        var rotation = Rotations(points, points, faces, originalDelta, delta);
+                        for (int i = 0; i < normals.Length; i++)
+                            if (!rotation[i].Equals(Quaternion.identity)) normal[i] = rotation[i] * (normals[i] + normal[i]) - normals[i];
+                        for (int i = 0; i < tangents.Length; i++)
+                            if (!rotation[i].Equals(Quaternion.identity)) tangent[i] = rotation[i] * ((Vector3)tangents[i] + tangent[i]) - (Vector3)tangents[i];
+                    }
+                }
+                edited.AddBlendShapeFrame(source.GetBlendShapeName(key), weight, delta, normal, tangent);
+            }
+        }
+
         internal static void Transport(Mesh mesh, Vector3[] original, Vector3[] edited, int[] faces,
             AuthorFitCollapsedFrames collapsed = null)
         {

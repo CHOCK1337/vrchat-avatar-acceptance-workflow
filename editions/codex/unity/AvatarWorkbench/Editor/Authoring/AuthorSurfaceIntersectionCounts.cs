@@ -489,6 +489,29 @@ namespace AvatarWorkbench.Authoring
             return faces;
         }
 
+        // For fixed opponents, unedited triangles contribute the same count in both states.
+        internal static Dictionary<(int Slot, int Triangle), long> EditedLayerContacts(Renderer moving, Renderer opponent,
+            bool[][] edited)
+        {
+            var origin = moving.localToWorldMatrix.MultiplyPoint3x4(Vector3.zero);
+            var faces = AtOrigin(moving, origin, edited);
+            var low = Vector3.one * float.PositiveInfinity;
+            var high = Vector3.one * float.NegativeInfinity;
+            foreach (var face in faces)
+            {
+                low = Vector3.Min(low, face.Low);
+                high = Vector3.Max(high, face.High);
+            }
+            var result = new Dictionary<(int, int), long>();
+            if (faces.Length == 0) return result;
+            var opposing = InRegion(AtOrigin(opponent, origin), low, high);
+            if (opposing.Length == 0) return result;
+            var counts = new PreparedLayer(opposing).CountByMovingFace(faces, out _);
+            for (int i = 0; i < faces.Length; i++)
+                if (counts[i] > 0) result.Add((faces[i].Slot, faces[i].Triangle), counts[i]);
+            return result;
+        }
+
         sealed class PreparedLayer
         {
             readonly Face[] faces;

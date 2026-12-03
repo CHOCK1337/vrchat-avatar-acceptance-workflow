@@ -10,6 +10,53 @@ namespace AvatarWorkbench.Authoring.Tests
     public sealed class AuthorFitClearanceTests
     {
         [Test]
+        public void ShapeClearancePreservesNeutralAndUnrelatedFrames()
+        {
+            var source = new Mesh { vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 1, 2 } };
+            source.RecalculateNormals();
+            var target = Object.Instantiate(source);
+            try
+            {
+                var half = new[] { Vector3.zero, Vector3.zero, Vector3.forward * .125f };
+                var full = half.Select(v => v * 2).ToArray();
+                var zeros = new Vector3[3];
+                var unrelated = new[] { Vector3.up * .25f, Vector3.zero, Vector3.left * .25f };
+                var normals = new[] { Vector3.zero, Vector3.left * .125f, Vector3.zero };
+                var tangents = new[] { Vector3.zero, Vector3.zero, Vector3.up * .125f };
+                source.AddBlendShapeFrame("Driven", 50, half, zeros, zeros);
+                source.AddBlendShapeFrame("Driven", 100, full, zeros, zeros);
+                source.AddBlendShapeFrame("Unrelated", 100, unrelated, normals, tangents);
+                var offsets = new[] { Vector3.forward * .25f, Vector3.zero, Vector3.zero };
+
+                AuthorFitShading.WriteShapeOffsets(source, target, 0, offsets, true);
+
+                CollectionAssert.AreEqual(source.vertices, target.vertices);
+                CollectionAssert.AreEqual(source.normals, target.normals);
+                CollectionAssert.AreEqual(source.triangles, target.triangles);
+                Assert.That(target.GetBlendShapeName(1), Is.EqualTo("Unrelated"));
+                Assert.That(target.GetBlendShapeFrameCount(0), Is.EqualTo(2));
+                var d = new Vector3[3];
+                var n = new Vector3[3];
+                var t = new Vector3[3];
+                target.GetBlendShapeFrameVertices(0, 0, d, n, t);
+                Assert.That(target.GetBlendShapeFrameWeight(0, 0), Is.EqualTo(50));
+                CollectionAssert.AreEqual(half.Select((v, i) => v + offsets[i] * .5f), d);
+                target.GetBlendShapeFrameVertices(0, 1, d, n, t);
+                Assert.That(target.GetBlendShapeFrameWeight(0, 1), Is.EqualTo(100));
+                CollectionAssert.AreEqual(full.Select((v, i) => v + offsets[i]), d);
+                target.GetBlendShapeFrameVertices(1, 0, d, n, t);
+                CollectionAssert.AreEqual(unrelated, d);
+                CollectionAssert.AreEqual(normals, n);
+                CollectionAssert.AreEqual(tangents, t);
+            }
+            finally
+            {
+                Object.DestroyImmediate(target);
+                Object.DestroyImmediate(source);
+            }
+        }
+
+        [Test]
         public void SurfaceQueryUsesFaceInteriorAndAuthoredOutside()
         {
             var v = new[] { new Vector3(-1,-1,0), new Vector3(0,1,0), new Vector3(1,-1,0) };

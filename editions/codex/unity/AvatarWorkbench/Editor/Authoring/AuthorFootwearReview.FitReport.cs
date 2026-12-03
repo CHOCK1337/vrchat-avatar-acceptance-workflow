@@ -132,6 +132,9 @@ namespace AvatarWorkbench.Authoring
             fitReport = null;
             reportPart = null;
             reportPoseLabel = null;
+            linkedClearanceChoice = 0;
+            linkedClearanceMessage = null;
+            linkedClearanceCandidate = null;
             reportAxes = null;
             previewAxis = previewStop = 0;
             previewDriveLabel = null;
@@ -170,6 +173,7 @@ namespace AvatarWorkbench.Authoring
             DrawWornShape();
             if (!WornShapePreviewActive && reportGrip == 0)
             {
+                DrawLinkedClearance();
                 DrawDrivenNeighbor();
                 if (drivenTrial == null) DrawLocalPatch();
             }
