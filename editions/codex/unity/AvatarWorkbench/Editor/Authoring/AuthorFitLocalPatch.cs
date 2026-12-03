@@ -124,10 +124,12 @@ namespace AvatarWorkbench.Authoring
             var head = rig.GetBoneTransform(HumanBodyBones.Head).position;
             float reach = Vector3.Distance(hips, head);
             if (!(reach > 0) || !float.IsFinite(reach)) throw new InvalidOperationException("本体比例无法用于局部修形。");
+            Dictionary<int, Bounds> sectionAreas = null;
             if (visibility != null)
             {
                 var visual = visibility[anchor];
                 islandByVertex = AreasByIsland(vertices, faces, visual.ContactAreas, out var selected);
+                sectionAreas = selected;
                 SelectedIslands = selected.Count;
                 if (SelectedIslands > 1)
                     foreach (var island in selected)
@@ -167,8 +169,40 @@ namespace AvatarWorkbench.Authoring
             world = PosedVertices(cloth);
             inverses = AuthorFitClearance.SkinInverses(cloth);
             if (sectionBody)
+            {
                 sectionOptions = AuthorFitSectionClearance.Propose(rig, cloth, sectionBody, vertices, world, faces, seam, inverses);
+                if (sectionAreas != null)
+                    sectionOptions = FocusSections(sectionOptions, sectionAreas, reach);
+            }
             probe = Object.Instantiate(original);
+        }
+
+        Vector3[][] FocusSections(Vector3[][] proposals, Dictionary<int, Bounds> selected, float reach)
+        {
+            if (proposals.Length == 0) return proposals;
+            var areas = selected.ToDictionary(pair => pair.Key, pair =>
+                (Bounds: pair.Value, Fade: Mathf.Clamp(pair.Value.size.magnitude * .65f, reach * .035f, reach * .15f)));
+            var weights = new float[vertices.Length];
+            for (int i = 0; i < weights.Length; i++)
+            {
+                int root = seam[i];
+                if (!areas.TryGetValue(islandByVertex[root], out var area)) continue;
+                float distance = Mathf.Sqrt(area.Bounds.SqrDistance(world[root]));
+                weights[i] = 1f - Mathf.SmoothStep(0f, 1f, distance / area.Fade);
+            }
+
+            var focused = new List<Vector3[]>(proposals.Length);
+            foreach (var proposal in proposals)
+            {
+                bool moved = false;
+                for (int i = 0; i < proposal.Length; i++)
+                {
+                    proposal[i] = Vector3.LerpUnclamped(vertices[i], proposal[i], weights[i]);
+                    moved |= proposal[i] != vertices[i];
+                }
+                if (moved) focused.Add(proposal);
+            }
+            return focused.ToArray();
         }
 
         internal static int[] AreasByIsland(Vector3[] vertices, int[] faces,

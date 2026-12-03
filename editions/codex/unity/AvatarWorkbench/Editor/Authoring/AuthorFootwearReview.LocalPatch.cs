@@ -408,7 +408,7 @@ namespace AvatarWorkbench.Authoring
                     }
                     search = new AuthorFitLocalPatch(builtRig, cloth, layers, anchor, pose, visibility,
                         readAppearance, beforeAppearance, checkGrips, view?.ShoeSides ?? 0, parents, shapeStates, sourceContacts,
-                        view == null && opponent == body ? body : null);
+                        opponent == body ? body : null);
                 }
                 catch
                 {
