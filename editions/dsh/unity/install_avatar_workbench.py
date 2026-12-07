@@ -10,6 +10,8 @@ import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from workbench_payload import workbench_source
 
 
 def digest(path):
@@ -51,11 +53,12 @@ def main():
         relative = Path(name)
         if relative.is_absolute() or '..' in relative.parts:
             raise ValueError('INVALID_PACKAGE_PATH: ' + name)
-        source = HERE / 'AvatarWorkbench' / relative
+        source = workbench_source(HERE, name)
         dest = target / relative
         if not dest.resolve().is_relative_to(target.resolve()):
             raise ValueError('UNSAFE_INSTALL_DESTINATION: ' + name)
-        if digest(source) != expected:
+        data = source.read_bytes()
+        if hashlib.sha256(data).hexdigest() != expected:
             raise ValueError('PACKAGE_HASH_MISMATCH: ' + name)
         if dest.exists():
             if not dest.is_file():
@@ -68,7 +71,7 @@ def main():
             if digest(dest) not in allowed:
                 conflicts.append(name)
                 continue
-        planned.append((name, source, dest))
+        planned.append((name, data, dest))
     preview = {'status': 'PREVIEW_WITH_CONFLICTS' if conflicts else 'PREVIEW_ONLY',
                'target': str(target), 'files': [item[0] for item in planned],
                'local_merge_required': conflicts}
@@ -88,8 +91,8 @@ def main():
             atomic_write(rollback / name, data)
     written = set()
     try:
-        for _, source, dest in planned:
-            atomic_write(dest, source.read_bytes())
+        for _, data, dest in planned:
+            atomic_write(dest, data)
             written.add(dest)
     except Exception:
         for _, dest, data in old:

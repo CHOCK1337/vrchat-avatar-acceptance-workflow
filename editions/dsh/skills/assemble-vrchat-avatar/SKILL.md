@@ -2,7 +2,7 @@
 name: assemble-vrchat-avatar
 description: Use when assembling, fitting, recoloring, repairing, optimizing or publishing a VRChat avatar in an existing Unity project, especially clothing, accessories, author menus and visible assembly defects. Not for worlds, GUI development, new fitting algorithms or release audits.
 ---
-# VRChat 改模 — 0.3.4-dsh · DSH 任务与结果对齐
+# VRChat 改模 — 0.3.5-dsh · DSH 任务与结果对齐
 
 **Goal:** complete the requested edit with a correct visible result and minimal interruption. Use the existing Unity tools; this Skill does not implement a fitter or certify images. Respect host/project safety rules.
 
@@ -15,6 +15,8 @@ Verify the exact open Unity project/target, unsaved work and relevant compile st
 When running in DSH, read the core page [DeepSeek execution rules](../../DEEPSEEK_RULES.md) at task start/resume; its table names the one playbook to open for each symptom. Open [dsh-execution.md](references/dsh-execution.md) only for routing problems or MA exclusive-group probes. The rules cover actual garment geometry, source/processed/preview identity, body-hide restoration, real menu input and correctly framed visual evidence. Establish one visible working increment on a new preview/control path before expanding a batch; reuse already valid evidence. Select the exact session project/binding, preserve the latest effective requirements, and use original image pixels. For changed MA exclusive wardrobe/hair groups, use the bounded read-only probe once at the batch boundary, then validate actual controls and the normal default view. Source checks, provider output, operated controls, visual checks and SDK results are separate records; a tool receipt or addressed feedback is not acceptance.
 
 ## Routine route
+
+For a native or cross-body garment, open [cross-body-fit.md](references/cross-body-fit.md) when selecting the fitting route. The Unity author window can continue with a manual candidate after an official conversion stalls or when a matching Profile is missing.
 For DSH workbench preview/menu validation, use [the verified preview entry](references/dsh-preview-api.md). Keep your consumer lease active but **idle** throughout temporary preview, settling and image capture; **busy** is for persistent Avatar edits and blocks preview controls/animation. Check both nested executionSuccess and the entry's ok/error; use exact candidate identity and inspect the returned original PNG. Do not probe private APIs or clear logs repeatedly.
 
 1. Identify selected resources and their actual dependencies, not the whole project. For batches, preflight all selected resources, then install serially into one candidate. Keep the author's usable control source/menu. Read [routes.md](references/routes.md) only for the relevant operation.

@@ -32,10 +32,12 @@
 
 ```powershell
 python .\tools\prepare_runtime.py
-python .\pack.py --version AvatarWorkbench_DSH_Full_v0.3.7_Win64_20261112 --full
+python .\pack.py --version AvatarWorkbench_DSH_Full_v0.3.8_Win64 --full
 ```
 
 分发器使用允许清单，排除 local、个人 profile、任务/反馈、截图、模型和 Unity 缓存。ZIP 同时生成 manifest 与 `.sha256`，拒绝覆盖已有同名产物。重新测试后再发新版本，不把用户安装后目录直接压缩发布。
+
+DSH 与 Codex 共用衣装作者工具和 Editor 测试。更新 Codex 的 `unity/AvatarWorkbench/Editor/Authoring` 或 `Tests/Editor` 时，同步更新两版 `unity/AVATAR_WORKBENCH_MANIFEST.json` 中对应的文件 SHA-256。DSH 打包会把这些文件收入 ZIP，解压安装可直接使用。
 
 运行测试不会自动安装到真实 DSH profile：
 

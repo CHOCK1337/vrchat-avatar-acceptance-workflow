@@ -16,6 +16,7 @@ namespace AvatarWorkbench
     internal sealed class WorkbenchMenuControl
     {
         public string Name, Parameter, Type, Path;
+        public string[] Route;
         public float Value;
         public readonly List<KeyValuePair<string, float>> Parents = new List<KeyValuePair<string, float>>();
     }
@@ -34,26 +35,32 @@ namespace AvatarWorkbench
         public static List<WorkbenchMenuControl> ReadMenu(GameObject source)
         {
             var controls = new List<WorkbenchMenuControl>();
-            var visited = new HashSet<Object>();
-            Action<object, string, List<KeyValuePair<string, float>>, int> read = null;
+            var ancestors = new HashSet<Object>();
+            Action<object, string[], List<KeyValuePair<string, float>>, int> read = null;
             read = (menu, path, parents, depth) =>
             {
-                if (!(menu is Object asset) || !asset || depth > 12 || !visited.Add(asset) || controls.Count >= 400) return;
-                if (!(Member(menu, "controls") is IEnumerable items)) return;
+                if (!(menu is Object asset) || !asset || depth > 12 || controls.Count >= 400) return;
+                if (!(Member(menu, "controls") is IEnumerable items) || !ancestors.Add(asset)) return;
                 foreach (var item in items)
                 {
+                    if (controls.Count >= 400) break;
                     string name = Plain(Member(item, "name") as string);
                     string kind = Member(item, "type")?.ToString();
                     string parameter = Member(Member(item, "parameter"), "name") as string ?? "";
                     float value = Convert.ToSingle(Member(item, "value") ?? 0f);
-                    var control = new WorkbenchMenuControl { Name = name, Path = path, Type = kind, Parameter = parameter, Value = value };
+                    var route = path.Concat(new[] { name }).ToArray();
+                    var control = new WorkbenchMenuControl {
+                        Name = name, Path = path.Length == 0 ? "" : "/" + string.Join("/", path),
+                        Route = route, Type = kind, Parameter = parameter, Value = value
+                    };
                     control.Parents.AddRange(parents); controls.Add(control);
                     var nextParents = new List<KeyValuePair<string, float>>(parents);
                     if (kind == "SubMenu" && !string.IsNullOrEmpty(parameter)) nextParents.Add(new KeyValuePair<string, float>(parameter, value));
-                    read(Member(item, "subMenu"), path + "/" + name, nextParents, depth + 1);
+                    read(Member(item, "subMenu"), route, nextParents, depth + 1);
                 }
+                ancestors.Remove(asset);
             };
-            read(Member(Descriptor(source), "expressionsMenu"), "", new List<KeyValuePair<string, float>>(), 0);
+            read(Member(Descriptor(source), "expressionsMenu"), Array.Empty<string>(), new List<KeyValuePair<string, float>>(), 0);
             return controls;
         }
 

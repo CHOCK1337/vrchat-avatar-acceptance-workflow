@@ -8,9 +8,13 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / 'unity'))
+from workbench_payload import is_shared_authoring, workbench_source
+
 ALLOWED = {'adapter', 'skills', 'unity', 'dependencies', 'licenses', 'verification', 'tools', 'docs', 'examples', 'config'}
 ROOT_FILES = {'README.md','START_HERE.md','开始使用.txt','AGENTS.md','DEEPSEEK_RULES.md','LICENSE',
               'THIRD_PARTY_NOTICES.md','MIGRATION.md','PREREQUISITES.md','DSH_CONNECT.md',
@@ -42,6 +46,12 @@ def payload(full=False):
         if len(rel.parts)>1 and rel.parts[0] not in ALLOWED:
             continue
         yield path, rel
+    unity = ROOT / 'unity'
+    manifest = json.loads((unity / 'AVATAR_WORKBENCH_MANIFEST.json').read_text(encoding='utf-8'))
+    for name in manifest['payload_files']:
+        rel = Path('unity/AvatarWorkbench') / name
+        if is_shared_authoring(name) and not (ROOT / rel).is_file():
+            yield workbench_source(unity, name), rel
     if full:
         for component in ('node','python','unity-mcp','setup'):
             base=ROOT/'runtime'/component
@@ -63,7 +73,7 @@ def main():
     out = ROOT.parent / 'deliverables'
     out.mkdir(exist_ok=True)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--version', default='AvatarWorkbench_DSH_Full_v0.3.7_Win64_20261112')
+    parser.add_argument('--version', default='AvatarWorkbench_DSH_Full_v0.3.8_Win64')
     parser.add_argument('--full',action='store_true',help='Include pinned portable Win64 runtimes and compiled MCP')
     args = parser.parse_args()
     version = args.version
@@ -74,8 +84,8 @@ def main():
         raise ValueError('Clean export already exists; inspect before replacing.')
     clean.mkdir()
     manifest = {'format': 'avatar-workbench-dsh-full-v2' if args.full else 'avatar-workbench-dsh-source-v2',
-                'created': datetime.now().astimezone().isoformat(timespec='seconds'), 'distribution_version':'0.3.7',
-                'workflow': '0.3.4-dsh', 'workbench': '0.2.17-dsh', 'adapter': '0.2.2',
+                'created': datetime.now().astimezone().isoformat(timespec='seconds'), 'distribution_version':'0.3.8',
+                'workflow': '0.3.5-dsh', 'workbench': '0.2.18-dsh', 'adapter': '0.2.2',
                 'platform':'win32-x64' if args.full else 'source', 'dsh_desktop_included':False,
                 'model_assembly_acceptance':'See docs/EXAMPLES.md; historical supervised case, not a new-user guarantee',
                 'excluded': ['private local configuration', 'credentials', 'sessions', 'task and feedback data',
@@ -126,6 +136,5 @@ def main():
     print(json.dumps({'source': str(clean), 'zip': str(archive), 'bytes': archive.stat().st_size, 'sha256': sha, 'zip_integrity': 'passed'}, ensure_ascii=False, indent=2))
 
 if __name__=='__main__':
-    import sys
     sys.stdout.reconfigure(encoding='utf-8')
     main()

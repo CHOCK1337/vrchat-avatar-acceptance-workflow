@@ -287,6 +287,7 @@ namespace AvatarWorkbench
                         TryAction(() => { WorkbenchData.ReleaseStoppedWriter(binding, writer); UpdateLabels(); });
                 });
             menu.AddItem(new GUIContent("怎么用（4 步）"), false, ShowHowTo);
+            menu.AddItem(new GUIContent("衣装作者工具…"), false, Authoring.AuthorWindow.Open);
             menu.AddSeparator("");
             if (docked) menu.AddItem(new GUIContent(maximized ? "恢复停靠布局" : "最大化停靠区"), false, () => maximized = !maximized);
             else menu.AddDisabledItem(new GUIContent("最大化停靠区（浮动窗口可拖动边框放大）"));

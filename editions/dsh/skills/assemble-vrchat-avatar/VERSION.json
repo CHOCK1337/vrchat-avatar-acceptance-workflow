@@ -1,10 +1,10 @@
 {
   "package": "vrchat-workflow-streamlined",
-  "version": "0.3.4-dsh",
-  "date": "2026-11-12",
-  "base": "installed 0.3.1-local1 with additive conservative final optimization",
+  "version": "0.3.5-dsh",
+  "date": "2026-12-07",
+  "base": "0.3.4-dsh",
   "live_upstream_commit": null,
-  "status": "Manual handoff and current-candidate recheck on the DSH Workbench",
+  "status": "Native and cross-body garment authoring with built preview and manual handoff",
   "git_commit": false,
   "git_push": false
 }

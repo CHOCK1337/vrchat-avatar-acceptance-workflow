@@ -21,7 +21,7 @@ namespace AvatarWorkbench
         readonly List<Component> bodies = new List<Component>();
         readonly List<Component> colliders = new List<Component>();
         readonly HashSet<Component> registeredBodies = new HashSet<Component>();
-        readonly HashSet<Component> initializedLegacyBodies = new HashSet<Component>();
+        readonly HashSet<Component> startedBodies = new HashSet<Component>();
         readonly HashSet<Component> registeredColliders = new HashSet<Component>();
         readonly List<Component> removed = new List<Component>();
         FieldInfo instance, isSDK, hasInit, fixedTime, realTime, fullFrameTime, timingOverride, globalPendingShapes;
@@ -34,7 +34,7 @@ namespace AvatarWorkbench
         object defaultJob;
         float elapsed;
         int chainCount;
-        bool disposed, compatible, legacy3101;
+        bool disposed, compatible, usesStartLifecycle;
 
         public bool Running { get; private set; }
         public bool Simulated { get; private set; }
@@ -92,7 +92,10 @@ namespace AvatarWorkbench
             // Audited SDK 3.10.1 initializes a PhysBone in Start and updates only the
             // owned manager's CollisionScene. It has no global pending-shape queue.
             // Do not infer the same lifecycle for an unknown SDK with a missing field.
-            legacy3101 = UnityEditor.PackageManager.PackageInfo.FindForAssembly(managerType.Assembly)?.version == "3.10.1";
+            var sdkVersion = UnityEditor.PackageManager.PackageInfo.FindForAssembly(managerType.Assembly)?.version;
+            bool legacy3101 = sdkVersion == "3.10.1";
+            // SDK 3.10.4 retains the collider queue and uses Start/OnEnable for bodies.
+            usesStartLifecycle = legacy3101 || sdkVersion == "3.10.4";
             if (globalPendingShapes == null && !legacy3101)
                 throw new InvalidOperationException("当前 SDK 的 PhysBone 接口不兼容（CollidersPendingShapeUpdate）。");
             isSDK = Field(managerType, "IsSDK"); hasInit = Field(managerType, "hasInit");
@@ -112,8 +115,8 @@ namespace AvatarWorkbench
             definitionTransform = definitionType.GetProperty("Transform", InstanceFlags);
             if (definitionTransform == null || definitionTransform.PropertyType != typeof(Transform))
                 throw new InvalidOperationException("当前 SDK 的物理根接口不兼容。");
-            bodyInit = Method(bodyType, legacy3101 ? "Start" : "Init");
-            if (legacy3101) bodyEnable = Method(bodyType, "OnEnable");
+            bodyInit = Method(bodyType, usesStartLifecycle ? "Start" : "Init");
+            if (usesStartLifecycle) bodyEnable = Method(bodyType, "OnEnable");
             bodyReestablish = Method(bodyType, "ReEstablishPhysBoneRoot");
             colliderEnable = Method(colliderType, "OnEnable");
             removeBody = Method(managerType, "RemovePhysBone", bodyType);
@@ -143,7 +146,9 @@ namespace AvatarWorkbench
             }
         }
 
-        void RequireOwned(object reference)
+        void RequireOwned(object reference) => RequireOwned(root, reference);
+
+        static void RequireOwned(GameObject root, object reference)
         {
             if (reference == null) return;
             if (reference is Object asset && !asset) return;
@@ -156,12 +161,17 @@ namespace AvatarWorkbench
 
         void CheckReferences(FieldInfo field, object owner)
         {
-            var value = field.GetValue(owner);
-            if (value is IEnumerable list)
+            CheckReferenceValue(root, field.GetValue(owner));
+        }
+
+        internal static void CheckReferenceValue(GameObject root, object value)
+        {
+            // Transform implements IEnumerable over its children, including when it represents a missing SDK root.
+            if (!(value is Object) && value is IEnumerable list)
             {
-                foreach (var item in list) RequireOwned(item);
+                foreach (var item in list) RequireOwned(root, item);
             }
-            else RequireOwned(value);
+            else RequireOwned(root, value);
         }
 
         void CheckDefinition(object definition)
@@ -283,8 +293,8 @@ namespace AvatarWorkbench
                 if (!(bool)hasBody.Invoke(manager, new object[] { body }) &&
                     !ContainsComponent(pendingBodies.GetValue(manager), body))
                 {
-                    if (legacy3101 && initializedLegacyBodies.Contains(body)) bodyEnable.Invoke(body, null);
-                    else { bodyInit.Invoke(body, null); if (legacy3101) initializedLegacyBodies.Add(body); }
+                    if (usesStartLifecycle && startedBodies.Contains(body)) bodyEnable.Invoke(body, null);
+                    else { bodyInit.Invoke(body, null); if (usesStartLifecycle) startedBodies.Add(body); }
                 }
                 bodyReestablish.Invoke(body, null); registeredBodies.Add(body);
             }
@@ -343,7 +353,7 @@ namespace AvatarWorkbench
             Running = false; disposed = true;
             // Every step completed its own job synchronously. The Gesture Manager
             // adapter owns and destroys the manager and temporary scene afterwards.
-            registeredBodies.Clear(); registeredColliders.Clear(); initializedLegacyBodies.Clear(); removed.Clear();
+            registeredBodies.Clear(); registeredColliders.Clear(); startedBodies.Clear(); removed.Clear();
             bodies.Clear(); colliders.Clear();
         }
     }
