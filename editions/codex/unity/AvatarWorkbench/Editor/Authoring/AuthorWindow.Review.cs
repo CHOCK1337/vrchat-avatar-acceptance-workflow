@@ -87,6 +87,8 @@ namespace AvatarWorkbench.Authoring
             var savedOutfit = AuthorService.Output(project,t);
             using (new EditorGUI.DisabledScope(!t.body || !savedOutfit))
             {
+                if (GUILayout.Button("构建后穿搭复核 · 已保存衣装"))
+                    Act(() => AuthorFootwearReview.OpenFitting(t.body,savedOutfit,"已保存衣装 · "+t.body.name));
                 if (GUILayout.Button("鞋尖复核 · 已保存衣装")) AuthorFootwearReview.OpenSaved(t.body,savedOutfit);
                 if (GUILayout.Button("制作封闭靴遮挡变体")) AuthorFootCoverageWindow.Open(t.body,savedOutfit);
             }
@@ -103,8 +105,13 @@ namespace AvatarWorkbench.Authoring
             }
 
             var report=AuthorUpdateReview.Get(project,t);
-            if(report?.pending==true && !string.IsNullOrEmpty(report.candidateId) && GUILayout.Button("鞋尖复核 · 本次候选"))
-                Act(()=>{ job=AuthorFootwearReview.RequestCandidate(project,t,report); openAfter=false; compareUpdate=true; });
+            if(report?.pending==true && !string.IsNullOrEmpty(report.candidateId))
+            {
+                if (GUILayout.Button("构建后穿搭复核 · 本次候选"))
+                    Act(() => { job=AuthorFootwearReview.RequestFitCandidate(project,t,report); openAfter=false; compareUpdate=true; });
+                if (GUILayout.Button("鞋尖复核 · 本次候选"))
+                    Act(() => { job=AuthorFootwearReview.RequestCandidate(project,t,report); openAfter=false; compareUpdate=true; });
+            }
             var conflicts=AuthorService.Conflicts(t);
             if(shownReport!=report){Array.Clear(reviewPages,0,reviewPages.Length);shownReport=report;}
             if(report==null&&conflicts.Count==0)return;

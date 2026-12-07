@@ -22,6 +22,24 @@ namespace AvatarWorkbench.Authoring
         [MenuItem("Tools/Avatar Workbench/作者/跨本体衣装适配（无 MochiFitter）")]
         internal static void ShowWindow() => GetWindow<AuthorGarmentFitWindow>("跨本体衣装适配").Show();
 
+        internal static AuthorGarmentFitWindow OpenWithInputs(GameObject source, GameObject target, GameObject outfit)
+        {
+            var window = GetWindow<AuthorGarmentFitWindow>("跨本体衣装适配");
+            if (window.sourceAvatar != source) window.sourceBody = null;
+            if (window.targetAvatar != target) window.targetBody = null;
+            if (window.sourceAvatar != source || window.targetAvatar != target || window.garment != outfit)
+            {
+                window.saved = null;
+                window.LoadReport();
+            }
+            window.sourceAvatar = source;
+            window.targetAvatar = target;
+            window.garment = outfit;
+            window.message = null;
+            window.Show();
+            return window;
+        }
+
         void OnEnable() => LoadReport();
 
         void OnGUI()
@@ -132,8 +150,8 @@ namespace AvatarWorkbench.Authoring
                 ready ? "候选已生成，可打开预览并核对实际穿着效果。" : "候选已生成，仍有部位需要复核。可直接打开 Prefab 继续调整。";
             EditorGUILayout.HelpBox(state, ready ? MessageType.Info : MessageType.Warning);
             if (GUILayout.Button("打开预览并手动调整")) PrefabStageUtility.OpenPrefab(AssetDatabase.GetAssetPath(saved));
-            if (report.status != "Manual" && GUILayout.Button("打开构建后菜单与衣片预览"))
-                GetWindow<AuthorFootwearReview>("衣装复核").Open(saved, null, saved.name);
+            if (report.status != "Manual" && GUILayout.Button("打开构建后穿搭复核"))
+                AuthorFootwearReview.OpenFitting(saved, null, "无 MochiFitter · " + saved.name);
             if (GUILayout.Button("调整闭合鞋头")) AuthorToeCoverageVariantWindow.Open(saved);
             if (!string.IsNullOrWhiteSpace(report.menuLabel)) EditorGUILayout.LabelField("整衣开关",
                 report.menuLabel + (report.parts.Any(part => part.recheckPose) ? "（打开当前姿势时复核）" :

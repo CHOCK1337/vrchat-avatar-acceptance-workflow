@@ -63,6 +63,7 @@ namespace AvatarWorkbench.Authoring
             if (!requested || requested.waiting != job) return;
             var window = requested;
             var previous = window.expected;
+            bool fitting = window.requestedFitGuide;
             window.Clear();
             if (previous.input != report.input || previous.outputStamp != report.outputStamp || previous.fastMaterial != report.fastMaterial)
             {
@@ -71,6 +72,7 @@ namespace AvatarWorkbench.Authoring
             }
             window.Open(job.target.body, candidate, "本次候选 · " + job.project.productName + " / " + job.target.body.name +
                 " · " + report.candidateId.Substring(0,8), true);
+            if (fitting) window.EnableFittingGuide(job.target.body);
         }
 
         void Update()
@@ -225,7 +227,7 @@ namespace AvatarWorkbench.Authoring
             error = null;
             if (!ReviewingReport && mode != 0 && !roles.Contains(mode))
             {
-                error = mode == 1 ? "请先把对应部件标为「脚／袜」。" : "请先把对应部件标为「鞋靴」。";
+                error = "请先把对应部件标为「" + (fittingGuide ? FitRoles : Roles)[mode] + "」。";
                 return;
             }
             for (int i = 0; i < parts.Length; i++)
@@ -237,7 +239,7 @@ namespace AvatarWorkbench.Authoring
                 error = "这个显示组合没有可见部件。可以切换菜单，或重新选择鞋靴。";
                 return;
             }
-            if (!ReviewingReport && feet.Length == 0)
+            if (!ReviewingReport && !fittingGuide && feet.Length == 0)
             {
                 var chosen = parts.Where((r,i) => roles[i] == 2).ToArray();
                 if (chosen.Length == 0) { error = "本体缺少足部骨骼映射。请在部件列表中指定鞋靴以确定机位。"; return; }
@@ -251,8 +253,9 @@ namespace AvatarWorkbench.Authoring
         void SetCamera()
         {
             if (surfaceMarker != null && surfaceMarker.WorldPoint != center) surfaceMarker = null;
-            float yaw = angle == 0 ? 0 : angle == 1 ? 58f : ReviewingReport ? (angle == 2 ? -58f : 180f) : 22f;
-            float pitch = !ReviewingReport && angle == 2 ? 56f : -7f;
+            bool bodyView = ReviewingReport || fittingGuide;
+            float yaw = angle == 0 ? 0 : angle == 1 ? 58f : bodyView ? (angle == 2 ? -58f : 180f) : 22f;
+            float pitch = !bodyView && angle == 2 ? 56f : -7f;
             if (preview.Pivot != center || !Mathf.Approximately(preview.Distance,distance*zoom) || !Mathf.Approximately(preview.Yaw,yaw) || !Mathf.Approximately(preview.Pitch,pitch))
                 InvalidateComparison(true);
             preview.Pivot = center;
@@ -318,27 +321,34 @@ namespace AvatarWorkbench.Authoring
                 {
                     int index = EditorGUILayout.Popup("开关", selectedToggle, toggleNames);
                     int value = GUILayout.Toolbar(selectedValue, new[]{"菜单默认","关","开"});
-                    if (index != selectedToggle || value != selectedValue) SampleToggle(index, index != selectedToggle ? 0 : value);
+                    if (index != selectedToggle || value != selectedValue)
+                    {
+                        int sample = index != selectedToggle ? 0 : value;
+                        if (fittingGuide) SampleFittingToggle(index, sample);
+                        else SampleToggle(index, sample);
+                    }
                 }
             }
             if (ReviewingReport) DrawReportControls();
             else
             {
+                if (fittingGuide) DrawFittingGuide();
                 EditorGUI.BeginChangeCheck();
-                DrawTrialState();
-                mode = GUILayout.Toolbar(mode, Modes);
-                using (new EditorGUI.DisabledScope(feet.Length == 0)) flex = EditorGUILayout.ToggleLeft("双踝上弯 24°", flex);
+                if (!fittingGuide) DrawTrialState();
+                mode = GUILayout.Toolbar(mode, fittingGuide ? FitModes : Modes);
+                if (!fittingGuide)
+                    using (new EditorGUI.DisabledScope(feet.Length == 0)) flex = EditorGUILayout.ToggleLeft("双踝上弯 24°", flex);
                 if (EditorGUI.EndChangeCheck()) RefreshFrame();
             }
             EditorGUI.BeginChangeCheck();
-            angle = GUILayout.Toolbar(angle, ReviewingReport ? ReportViews : Views);
+            angle = GUILayout.Toolbar(angle, ReviewingReport || fittingGuide ? ReportViews : Views);
             zoom = EditorGUILayout.Slider("镜头距离", zoom, .45f, 2.5f);
             if (EditorGUI.EndChangeCheck()) SetCamera();
             if (!string.IsNullOrEmpty(error)) EditorGUILayout.HelpBox(error, MessageType.Info);
             var rect = GUILayoutUtility.GetRect(140, 200, GUILayout.ExpandWidth(true), GUILayout.Height(Mathf.Clamp(position.height * .43f, 110, 500)));
             DrawComparisonFrame(rect);
             DrawSurfaceMarker(rect);
-            if (GUILayout.Button(ReviewingReport ? "定位两层之间的交线" : "检查此预览的两层网格"))
+            if (GUILayout.Button(ReviewingReport ? "定位两层之间的交线" : fittingGuide ? "打开穿模、形态和动骨复核" : "检查此预览的两层网格"))
             {
                 if (ReviewingReport) OpenReportIntersection();
                 else OpenSurfaceReview();
@@ -353,8 +363,8 @@ namespace AvatarWorkbench.Authoring
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     EditorGUILayout.LabelField(string.IsNullOrEmpty(paths[i]) ? copy.name : paths[i], EditorStyles.wordWrappedMiniLabel);
-                    int next = EditorGUILayout.Popup(roles[i], Roles, GUILayout.Width(85));
-                    if (next != roles[i]) { roles[i] = next; RefreshFrame(); }
+                    int next = EditorGUILayout.Popup(roles[i], fittingGuide ? FitRoles : Roles, GUILayout.Width(85));
+                    if (next != roles[i]) { roles[i] = next; fittedMenuCheck = null; RefreshFrame(); }
                 }
             }
             EditorGUILayout.EndScrollView();
@@ -370,6 +380,7 @@ namespace AvatarWorkbench.Authoring
             waiting = null; expected = null; surfaceMarker = null;
             ForgetTrial();
             ForgetReport();
+            ClearFittingGuide();
             if (graph.IsValid()) graph.Destroy();
             toggles = Array.Empty<WorkbenchMenuControl>(); parameters = null; defaults = null;
             preview.Dispose();

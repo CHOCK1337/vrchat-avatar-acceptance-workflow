@@ -10,10 +10,18 @@ namespace AvatarWorkbench.Authoring
 
         void OpenSurfaceReview()
         {
+            if (fittingGuide && mode != 0) { mode = 0; RefreshFrame(); }
             var check = AuthorSurfaceIntersectionWindow.OpenPreview(copy, parts, FocusIntersection);
             check.ShapeLinks = shapeLinks;
             check.FrameMotionSurface = FrameMotionSurface;
             check.ShowContactArea = PreviewContactArea;
+            if (fittingGuide)
+            {
+                var cloth = System.Array.IndexOf(roles, 2);
+                var layer = System.Array.IndexOf(roles, 1);
+                if (cloth >= 0 && layer >= 0 && Shown(parts[cloth]) && Shown(parts[layer]))
+                    check.BeginFocused(parts[cloth], parts[layer]);
+            }
         }
 
         void PreviewContactArea(Renderer renderer, (int Slot, int Triangle)[] faces)
