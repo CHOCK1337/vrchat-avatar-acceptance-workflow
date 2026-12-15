@@ -14,12 +14,14 @@ import sys
 import tempfile
 import time
 import threading
+from uuid import uuid4
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workflow_context import WorkflowContext
 from inbox_notifications import InboxNotifications
 
 
-WORKFLOW_VERSION = "0.3.4-codex"
+WORKFLOW_VERSION = "0.3.5-codex"
+ANTIGRAVITY_FORMAT = "avatar-workbench-antigravity-connection-v1"
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('feedback', ROOT / 'unity/AvatarWorkbench/Tools/codex_feedback.py')
@@ -40,6 +42,9 @@ def schema(properties=None, required=None):
     return {'type': 'object', 'properties': properties or {}, 'required': required or [], 'additionalProperties': False}
 
 STRING = {'type': 'string'}
+OBSERVATION = schema({'status': {'type': 'string', 'enum': list(feedback.OBSERVATION_STATUSES)},
+                      'note': {'type': 'string', 'minLength': 1, 'maxLength': 2000}}, ['status', 'note'])
+OBSERVATIONS = schema({'menu': OBSERVATION, 'appearance': OBSERVATION})
 TOOLS = [
     ('context_select', 'Select the explicitly requested Unity project and its saved Workbench binding for THIS MCP process only. Optional explicit binding/storage root. Never rewrites profiles, tasks or feedback; re-read after switching.', schema({'project': STRING, 'binding': STRING, 'storage_root': STRING}, ['project'])),
     ('feedback_image', 'Return the original frozen PNG/JPEG pixels of already-read feedback, verifying its recorded SHA-256 and unchanged receipt. Does not acknowledge or approve the image.', schema({'id': STRING}, ['id'])),
@@ -48,7 +53,7 @@ TOOLS = [
     ('catalog_cover', 'Read an existing indexed local cover by item id. Returns pixels only if the file is an image. Explicit request only; this sends image content to the calling model.', schema({'source_id': STRING, 'item_id': STRING}, ['source_id', 'item_id'])),
     ('task_read', 'Read current QuickTask or legacy task without converting or changing it.', schema()),
     ('feedback_read', 'Read original frozen feedback once on task start/resume/resource completion. Reading does NOT acknowledge. Preserve its target/candidate/image identity.', schema({'id': STRING, 'include_addressed': {'type': 'boolean'}})),
-    ('feedback_ack', 'Acknowledge only feedback read through this process; requires unchanged content and the actual Codex session id. waiting_user hands editing back to the user and releases your lease. Include the candidate, manual step and how to resume. addressed means replied, NOT avatar accepted.', schema({'id': STRING, 'session': STRING, 'status': {'type': 'string', 'enum': list(feedback.ACK_STATUSES)}, 'note': STRING}, ['id', 'session', 'status', 'note'])),
+    ('feedback_ack', 'Acknowledge only feedback read through this process; requires unchanged content and the actual Codex session id. waiting_user hands editing back to the user and releases your lease. Include the candidate, manual step and how to resume. addressed means replied, NOT avatar accepted. Optionally record observations with addressed or waiting_user on this feedback candidate: actual menu inputs and results, or inspected view/pose and results; NOT_RUN records a reason.', schema({'id': STRING, 'session': STRING, 'status': {'type': 'string', 'enum': list(feedback.ACK_STATUSES)}, 'note': STRING, 'observations': OBSERVATIONS}, ['id', 'session', 'status', 'note'])),
     ('consumer_lease', 'Connect/renew/busy/release the existing consumer lease. Reject another active consumer. Use busy for persistent Avatar writes. BEFORE temporary preview/menu controls set YOUR lease idle: active ownership remains, while busy would block controls and pause animation. Keep idle during settling/capture, disconnect at completion. No automatic polling or wakeup.', schema({'session': STRING, 'action': {'type': 'string', 'enum': ['connect', 'busy', 'idle', 'disconnect']}, 'seconds': {'type': 'integer', 'minimum': 10, 'maximum': 3600}}, ['session', 'action'])),
 ]
 
@@ -56,7 +61,10 @@ class Bridge:
     def __init__(self, config):
         self.state_lock = threading.RLock()
         self.config = load(config)
-        self.context = WorkflowContext(self.config)
+        self.antigravity = self.config.get('format') == ANTIGRAVITY_FORMAT
+        self.session = 'antigravity-' + uuid4().hex if self.antigravity else None
+        self.context = (WorkflowContext.select(self.config, self.config['project'])
+                        if self.antigravity else WorkflowContext(self.config))
         self.activate_context()
 
     def activate_context(self):
@@ -65,7 +73,7 @@ class Bridge:
         self.space = feedback.location(self.binding, self.context.storage)
         self.index = self.context.index
         self.read_hashes = {}
-        self.notification_baseline = {p.stem for p in (self.space / 'feedback').glob('*.json')}
+        self.notification_baseline = set() if self.antigravity else {p.stem for p in (self.space / 'feedback').glob('*.json')}
 
     def notification_snapshot(self):
         with self.state_lock:
@@ -78,6 +86,22 @@ class Bridge:
         if not re.fullmatch(r'[a-f0-9]{32}', identifier):
             raise ValueError('INVALID_FEEDBACK_ID')
         return self.space / 'feedback' / (identifier + '.json')
+
+    def can_handle(self, entry):
+        route = entry.get('model_route')
+        routed = isinstance(route, dict) and route.get('type') == 'antigravity'
+        return routed == self.antigravity
+
+    def visible_feedback(self, entry):
+        if not self.can_handle(entry):
+            raise ValueError('FEEDBACK_HOST_MISMATCH: use the host recorded on this request')
+        return entry
+
+    def tools(self):
+        if not self.antigravity:
+            return TOOLS
+        return [(name, desc.replace('the actual Codex session id', 'consumer_session from workbench_status'), shape)
+                for name, desc, shape in TOOLS]
 
     def records(self):
         if not self.index or not self.index.is_file():
@@ -94,10 +118,22 @@ class Bridge:
 
     def call_locked(self, name, args):
         if name == 'context_select':
+            if self.antigravity:
+                if Path(args['project']).resolve() != self.context.project:
+                    raise ValueError('ANTIGRAVITY_PROJECT_MISMATCH: open the requested Unity project in Antigravity')
+                if args.get('storage_root') and Path(os.path.abspath(args['storage_root'])) != self.context.storage:
+                    raise ValueError('ANTIGRAVITY_STORAGE_MISMATCH: use the installed storage root')
             next_context = WorkflowContext.select(self.config, args['project'], args.get('binding'), args.get('storage_root'))
+            if self.antigravity and next_context.context_id == self.context.context_id:
+                self.context = next_context
+                return text_result(dict(self.context.status(), read_cache_cleared=False))
             lease_file = self.space / 'consumer.json'
             if lease_file.is_file():
                 lease = feedback.read(lease_file)
+                if self.antigravity and lease.get('active') and lease.get('session') == self.session:
+                    expiry = feedback.lease_expiry(lease)
+                    if expiry and expiry > datetime.now(timezone.utc):
+                        raise ValueError('DISCONNECT_LEASE_BEFORE_CONTEXT_SWITCH')
                 if lease.get('active') and lease.get('busy'):
                     expiry = datetime.fromisoformat(lease.get('expires_at', '').replace('Z', '+00:00'))
                     if expiry > datetime.now(timezone.utc):
@@ -106,7 +142,7 @@ class Bridge:
             self.activate_context()
             return text_result(dict(self.context.status(), read_cache_cleared=True))
         if name == 'workbench_status':
-            return text_result(dict(self.context.status(),
+            status = dict(self.context.status(),
                 feedback_directory=str(self.space / 'feedback'), user_editing=feedback.user_editing(self.space),
                 manual_handoff_guide=str(self.project / 'Assets/AvatarWorkbench/Tools/finish-check.md'),
                 workflow=str(self.config.get('skill_path') or ROOT / 'skills/assemble-vrchat-avatar/SKILL.md'),
@@ -117,7 +153,18 @@ class Bridge:
                 optimization=str(ROOT / 'skills/assemble-vrchat-avatar/scripts/optimization.py'),
                 ma_probe=str(ROOT / 'skills/assemble-vrchat-avatar/scripts/emit_ma_probe.py'),
                 unity_state='Call mcp__unityMCP__list_unity_instances and match this exact project. Not checked here.',
-                inbox_notifications='advisory_only', automatic_wakeup=False, upload_authorized=False, build_and_test_authorized=False))
+                inbox_notifications='advisory_only', automatic_wakeup=False, upload_authorized=False, build_and_test_authorized=False)
+            if self.antigravity:
+                skill = Path(self.config['skill_path'])
+                version_file = skill.with_name('VERSION.json')
+                version = load(version_file).get('version') if version_file.is_file() else None
+                status.update(host='antigravity', consumer_session=self.session, inbox_notifications='none',
+                              workflow_version=version, bundled_workflow_version=version,
+                              quickflow=str(skill.parent / 'scripts/quickflow.py'),
+                              optimization=str(skill.parent / 'scripts/optimization.py'),
+                              ma_probe=str(skill.parent / 'scripts/emit_ma_probe.py'),
+                              unity_state='Call awb_unity list_unity_instances and match this exact project.')
+            return text_result(status)
         if name == 'task_read':
             return text_result({'binding': str(self.binding), 'task': load(self.binding, 4 * 1024 * 1024) if self.binding.is_file() else None})
         if name == 'catalog_search':
@@ -161,7 +208,11 @@ class Bridge:
             raise ValueError('NO_EXISTING_LOCAL_PNG_JPEG_COVER: no download or rescan performed')
         if name == 'feedback_read':
             identifier = args.get('id')
-            entries = [feedback.read(self.feedback_path(identifier))] if identifier else feedback.load_entries(self.space / 'feedback', bool(args.get('include_addressed')))
+            if identifier:
+                entries = [self.visible_feedback(feedback.read(self.feedback_path(identifier)))]
+            else:
+                entries = [entry for entry in feedback.load_entries(self.space / 'feedback', bool(args.get('include_addressed')))
+                           if self.can_handle(entry)]
             for entry in entries:
                 path = self.feedback_path(str(entry.get('id', '')))
                 self.read_hashes[entry['id']] = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -171,7 +222,7 @@ class Bridge:
             actual = hashlib.sha256(path.read_bytes()).hexdigest()
             if self.read_hashes.get(args['id']) != actual:
                 raise ValueError('READ_FEEDBACK_FIRST_OR_CHANGED_SINCE_READ')
-            entry = feedback.read(path)
+            entry = self.visible_feedback(feedback.read(path))
             image = entry.get('image')
             if not isinstance(image, dict) or not image.get('path'):
                 raise ValueError('NO_FROZEN_FEEDBACK_IMAGE')
@@ -194,6 +245,8 @@ class Bridge:
             return {'content': [{'type': 'text', 'text': json.dumps(metadata, ensure_ascii=False)},
                 {'type': 'image', 'mimeType': mime, 'data': base64.b64encode(data).decode('ascii')}]}
         if name in ('feedback_ack', 'consumer_lease'):
+            if self.antigravity and args['session'] != self.session:
+                raise ValueError('INVALID_ANTIGRAVITY_SESSION: use consumer_session from workbench_status')
             # A disconnect remains available after drift so the old lease can always be released.
             if name != 'consumer_lease' or args.get('action') != 'disconnect':
                 self.context.guard_write()
@@ -205,8 +258,8 @@ class Bridge:
                     actual = hashlib.sha256(path.read_bytes()).hexdigest()
                     if self.read_hashes.get(args['id']) != actual:
                         raise ValueError('READ_FEEDBACK_FIRST_OR_CHANGED_SINCE_READ')
-                    entry = feedback.save_ack(self.space, path, feedback.read(path), args['status'],
-                                              args['note'], args['session'], current)
+                    entry = feedback.save_ack(self.space, path, self.visible_feedback(feedback.read(path)), args['status'],
+                                              args['note'], args['session'], current, args.get('observations'))
                     self.read_hashes[args['id']] = hashlib.sha256(path.read_bytes()).hexdigest()
                     return text_result(entry)
                 lease = feedback.save_lease(self.space, current, args['session'], args['action'], int(args.get('seconds', 300)))
@@ -239,7 +292,8 @@ def serve(bridge):
                 pass
             time.sleep(3)
 
-    threading.Thread(target=watch_inbox, daemon=True).start()
+    if not bridge.antigravity:
+        threading.Thread(target=watch_inbox, daemon=True).start()
 
     for line in sys.stdin.buffer:
         request = None
@@ -252,10 +306,13 @@ def serve(bridge):
             method = request.get('method')
             if method == 'initialize':
                 result = {'protocolVersion': '2024-11-05', 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'avatar-workbench', 'version': '0.2.3-codex'}}
+                if bridge.antigravity:
+                    result['instructions'] = ('Use this MCP in the configured Unity project and only for Antigravity-routed requests. '
+                                              'Call workbench_status for the consumer_session. Verify the exact Unity instance via awb_unity.')
             elif method == 'ping':
                 result = {}
             elif method == 'tools/list':
-                result = {'tools': [{'name': n, 'description': d, 'inputSchema': s} for n, d, s in TOOLS]}
+                result = {'tools': [{'name': n, 'description': d, 'inputSchema': s} for n, d, s in bridge.tools()]}
             elif method == 'tools/call':
                 try:
                     result = bridge.call(request['params']['name'], request['params'].get('arguments') or {})

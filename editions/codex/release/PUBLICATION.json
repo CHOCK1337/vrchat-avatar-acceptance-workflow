@@ -1,41 +1,50 @@
 {
   "edition": "Codex",
-  "tag": "codex-v0.1.8",
+  "tag": "codex-v0.1.9",
   "repo_url": "https://github.com/CHOCK1337/vrchat-avatar-acceptance-workflow",
-  "source": "Built from this edition directory at the tagged commit with pinned portable runtimes; release records and git metadata are not part of the ZIP.",
+  "source": "Built from the corresponding edition source with pinned portable runtimes. Release records and git metadata are excluded from the ZIP.",
   "full_package": {
-    "file": "AvatarWorkbench_Codex_Full_v0.1.8_Win64_20261112.zip",
-    "sha256": "2e48edf9435cbe8356db0eeadd26024840c3d12dda7136e41940479a202ba632",
-    "bytes": 57002120,
-    "manifest_files": 5743
+    "file": "AvatarWorkbench_Codex_Full_v0.1.9_Win64_20261215.zip",
+    "sha256": "a0628114a7b10ad9a20a668e88e91f4fc28c037ea9f1a290957568773e20b329",
+    "bytes": 57665958,
+    "manifest_files": 6020
   },
-  "workbench_version": "0.2.18-codex",
-  "source_files_tracked": 302,
+  "workbench_version": "0.2.19-codex",
+  "workflow_version": "0.3.5-codex",
   "secret_pattern_findings": 0,
-  "exclusions": [
-    "portable runtime binaries and installed node_modules from git",
-    "private local configs, credentials, tasks, feedback, and avatar assets from both Git and clean installation ZIP"
-  ],
-  "evidence_boundary": "Package integrity and isolated tests do not certify every avatar or model service.",
+  "reviewed_third_party_files": 13,
+  "evidence_boundary": "The editor tests use controlled fixtures. The read-only MCP check uses an empty Unity registry. Neither is a VRChat client test.",
   "fresh_verification": {
-    "date": "2026-11-12",
-    "isolated_tests": 59,
+    "date": "2026-12-15",
+    "isolated_tests": 68,
     "result": "PASS",
     "command": "runtime/python/python.exe -X utf8 -B -m unittest discover -s verification -p \"test_*.py\"",
     "package_crc_and_manifest_hashes": "PASS",
-    "tests_run_from": "Extracted corresponding full distribution, with its bundled runtime",
-    "model_inference": "NOT_RUN",
-    "avatar_edit_build_upload": "NOT_RUN",
-    "unity_manual_handoff": "PASS: Unity 2022.3.22f1 isolated project, real workbench controls, test lease sessions and a placeholder other-body package",
-    "previous_installer_upgrade": {
-      "previous": "codex-v0.1.7",
-      "method": "new installer planned against the previous release's workbench files in an isolated project",
-      "workbench_files_updated": 9,
-      "user_file": "PRESERVED"
+    "tests_run_from": "Fresh extraction using the bundled runtime",
+    "unity_editor": "2022.3.22f1",
+    "vrchat_sdk": "3.10.4",
+    "editmode_passed": 256,
+    "editmode_shared_with": "Antigravity",
+    "mcp_discovery": {
+      "avatarWorkbench": {
+        "tool": "workbench_status",
+        "listed": 9,
+        "version": "0.3.5-codex",
+        "pass": true
+      },
+      "unityMCP": {
+        "tool": "list_unity_instances",
+        "listed": 9,
+        "pass": true
+      }
     },
+    "model_inference": "NOT_RUN",
+    "vrchat_client_T10": "SKIPPED",
+    "avatar_upload": "NOT_RUN",
+    "installer_check": "Updated from 0.1.8, preserved user settings, GUID and project Skill. Verified explicit -Skill switch and repeat install.",
     "pinned_runtime_files_unchanged": 5444
   },
-  "previous_release": "codex-v0.1.7",
+  "previous_release": "codex-v0.1.8",
   "edition_directory": "editions/codex",
-  "publication_scope": "Public source, installer, documentation and full package plus checksum; private screenshots and avatar source assets are not included."
+  "publication_scope": "Windows x64 full package and checksum. No avatar source, personal configuration, user screenshots or videos."
 }

@@ -28,6 +28,9 @@ namespace AvatarWorkbench
             var menu = new GenericMenu();
             menu.AddItem(new GUIContent("需求模型/当前 Codex（原改模流程）"), WorkbenchModels.Active == WorkbenchModels.CodexHost, () => { WorkbenchModels.Select(WorkbenchModels.CodexHost); RefreshModelChoice(); });
             menu.AddItem(new GUIContent("需求模型/当前 DSH（本机收件箱，不自动唤醒）"), WorkbenchModels.Active == WorkbenchModels.DshHost, () => { WorkbenchModels.Select(WorkbenchModels.DshHost); RefreshModelChoice(); });
+            if (WorkbenchModels.AntigravityInstalled)
+                menu.AddItem(new GUIContent("需求模型/当前 Antigravity"), WorkbenchModels.Active == WorkbenchModels.AntigravityHost,
+                    () => { WorkbenchModels.Select(WorkbenchModels.AntigravityHost); RefreshModelChoice(); });
             foreach (var profile in WorkbenchModels.Profiles())
             {
                 string id = (string)profile["id"], label = WorkbenchModels.Label(id).Replace('/', '／');
@@ -41,6 +44,12 @@ namespace AvatarWorkbench
         void ConnectSelectedModel()
         {
             if (WorkbenchModels.Active == WorkbenchModels.DshHost) { ShowDshHelp(); return; }
+            if (WorkbenchModels.Active == WorkbenchModels.AntigravityHost) {
+                EditorUtility.DisplayDialog("Antigravity 接入",
+                    "在 Antigravity 打开这个 Unity 工程。点“发送给 Antigravity”，再把接手指令粘贴到聊天中。通过“看回复”查看进度。\n\n工程：" + WorkbenchData.Project,
+                    "知道了");
+                return;
+            }
             if (WorkbenchModels.Active == WorkbenchModels.CodexHost) ReconnectCodex(); else WorkbenchModelSettingsWindow.Open();
         }
         // Explains how DSH reads the inbox. Connects nothing, wakes nothing, starts no second client.
@@ -63,11 +72,12 @@ namespace AvatarWorkbench
             connectionBox?.EnableInClassList("aw-connected", active == WorkbenchModels.CodexHost && codexLink != null);
             connectionBox?.EnableInClassList("aw-connection-neutral", active != WorkbenchModels.CodexHost);
             if (modelChoice != null) { modelChoice.text = "发送到：" + WorkbenchUiRules.Short(WorkbenchModels.Label(active), 23) + " ▾"; modelChoice.tooltip = "选择需求发给谁：" + WorkbenchModels.Label(active); modelChoice.SetEnabled(!sendingCodex); }
-            if (active == WorkbenchModels.DshHost)
+            if (WorkbenchModels.IsInboxHost(active))
             {
-                connectionLabel.text = sendingCodex ? "正在保存本次请求" : "发给 DSH";
-                connectionHelp.text = "点“发送给 DSH”后接手指令会自动复制，切到 DSH 按 Ctrl+V；读取和回复会显示在这里。";
-                helpButton.text = "DSH 说明"; helpButton.SetEnabled(!sendingCodex);
+                string host = WorkbenchModels.HostName(active);
+                connectionLabel.text = "发给 " + host;
+                connectionHelp.text = "发送后接手指令会自动复制。切到 " + host + " 粘贴并发送。";
+                helpButton.text = host + " 说明"; helpButton.SetEnabled(!sendingCodex);
                 return;
             }
             if (active == WorkbenchModels.CodexHost) return;
@@ -147,6 +157,9 @@ namespace AvatarWorkbench
             var menu = new GenericMenu();
             menu.AddItem(new GUIContent("交给当前 Codex（原改模流程）"), false, () => TryAction(() => StartApiContinuation(binding, previous, WorkbenchModels.CodexHost)));
             menu.AddItem(new GUIContent("交给当前 DSH（本机收件箱，不自动唤醒）"), false, () => TryAction(() => StartApiContinuation(binding, previous, WorkbenchModels.DshHost)));
+            if (WorkbenchModels.AntigravityInstalled)
+                menu.AddItem(new GUIContent("交给当前 Antigravity"), false,
+                    () => TryAction(() => StartApiContinuation(binding, previous, WorkbenchModels.AntigravityHost)));
             menu.ShowAsContext();
         }
         void StartApiContinuation(string binding, JObject previous, string host)

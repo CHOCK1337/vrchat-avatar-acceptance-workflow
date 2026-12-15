@@ -1,7 +1,9 @@
-> **已发布版本见 [Release v0.3.7](https://github.com/CHOCK1337/vrchat-avatar-acceptance-workflow/releases/tag/dsh-v0.3.7)。** 本分支提供 0.3.8 源码。使用对应的完整安装包，解压后运行 `Verify-Package.cmd`，再按 `START_HERE.md` 使用 `Setup.cmd`。
+> **下载安装请前往 [Release v0.3.8](https://github.com/CHOCK1337/vrchat-avatar-acceptance-workflow/releases/tag/dsh-v0.3.8)。** 下载 Windows x64 完整安装包，解压后运行 `Verify-Package.cmd`，再按 `START_HERE.md` 使用 `Setup.cmd`。
 > 本仓库保留对应发行版本的源码、Unity 插件、MCP、配置模板、用户文档和 Agent 文档；GitHub 自动生成的 Source code ZIP 不包含便携 Node/Python 和编译后的 MCP 运行环境，不能代替 Full 安装包。
 
 # DSH 改模完整工具包 · Windows x64 · 0.3.8
+
+在 Unity 打开 **Tools → Avatar Workbench → 作者工具**。本版支持原生衣装、MochiFitter 转换和无 MochiFitter 的候选适配。参见[跨本体适配与接手](skills/assemble-vrchat-avatar/references/cross-body-fit.md)。
 
 让已经安装 DSH 的用户，把 Unity 工作台、两个 MCP 和改模 Skill 一起接通。包内提供便携 Node/Python、编译好的 MCP、配置生成器、安装记录、回滚和操作文档。正常安装不需要 npm、pip、Codex 或管理员权限。
 

@@ -132,7 +132,7 @@ class DistributionTests(unittest.TestCase):
         self.put(path,original)
         self.apply()
         self.assertTrue(path.read_bytes().startswith(original))
-        value=tomllib.loads(path.read_text())
+        value=tomllib.loads(path.read_text(encoding='utf-8'))
         self.assertEqual('user-choice',value['model'])
         self.assertEqual('on-request',value['approval_policy'])
         self.assertEqual(3,len(value['mcp_servers']))
@@ -166,7 +166,7 @@ class DistributionTests(unittest.TestCase):
             with self.subTest(existing=before):
                 self.put(path,before)
                 report=self.apply()
-                text=(self.project/'.codex/config.toml').read_text()
+                text=(self.project/'.codex/config.toml').read_text(encoding='utf-8')
                 self.assertIn('[mcp_servers.unityMCPVRC]',text)
                 self.assertNotIn('[mcp_servers.unityMCP]',text)
                 self.assertEqual(before,path.read_bytes())
@@ -184,7 +184,7 @@ class DistributionTests(unittest.TestCase):
         self.put(self.profile/'config.toml',data.encode())
         report=self.apply()
         self.assertIn('unityMCP',report['reused_mcp'])
-        self.assertNotIn('[mcp_servers.unityMCP]',(self.project/'.codex/config.toml').read_text())
+        self.assertNotIn('[mcp_servers.unityMCP]',(self.project/'.codex/config.toml').read_text(encoding='utf-8'))
         self.assertEqual('PASS',check(report['config'])['status'])
     def test_duplicate_mcp_rejected(self):
         self.put(self.profile/'config.toml',b'[mcp_servers.unityMCP]\ncommand="unknown"\n')
@@ -220,12 +220,12 @@ class DistributionTests(unittest.TestCase):
     def test_managed_block_user_edit_refused(self):
         self.apply()
         path=self.project/'.codex/config.toml'
-        path.write_text(path.read_text().replace('tool_timeout_sec = 300','tool_timeout_sec = 450'),encoding='utf-8')
+        path.write_text(path.read_text(encoding='utf-8').replace('tool_timeout_sec = 300','tool_timeout_sec = 450'),encoding='utf-8')
         with self.assertRaisesRegex(ValueError,'MANAGED_MCP_EDITED'): self.plan()
     def test_doctor_detects_changed_registration(self):
         report=self.apply()
         path=self.project/'.codex/config.toml'
-        path.write_text(path.read_text().replace('startup_timeout_sec = 30','enabled = false\nstartup_timeout_sec = 30'),encoding='utf-8')
+        path.write_text(path.read_text(encoding='utf-8').replace('startup_timeout_sec = 30','enabled = false\nstartup_timeout_sec = 30'),encoding='utf-8')
         with self.assertRaisesRegex(ValueError,'MCP_DISABLED'): check(report['config'])
     def test_invalid_project_refused(self):
         self.args.project=self.base/'not-a-project'
@@ -237,16 +237,16 @@ class DistributionTests(unittest.TestCase):
         original=b'\xef\xbb\xbf# original\r\nmodel="kept"\r\n'
         self.put(cfg,original)
         report=self.apply()
-        result=subprocess.run([sys.executable,str(ROOT/'tools/rollback.py'),'--receipt',report['rollback'],'--apply'],capture_output=True,text=True)
+        result=subprocess.run([sys.executable,str(ROOT/'tools/rollback.py'),'--receipt',report['rollback'],'--apply'],capture_output=True)
         self.assertEqual(0,result.returncode,result.stderr)
         self.assertEqual(original,cfg.read_bytes())
         self.assertFalse((self.project/'Assets/AvatarWorkbench/Editor/WorkbenchModels.cs').exists())
     def test_rollback_refuses_later_edits_without_partial_restore(self):
         report=self.apply()
         cfg=self.project/'.codex/config.toml'
-        cfg.write_text(cfg.read_text()+'# user later change\n',encoding='utf-8')
+        cfg.write_text(cfg.read_text(encoding='utf-8')+'# user later change\n',encoding='utf-8')
         before=cfg.read_bytes()
-        result=subprocess.run([sys.executable,str(ROOT/'tools/rollback.py'),'--receipt',report['rollback'],'--apply'],capture_output=True,text=True)
+        result=subprocess.run([sys.executable,str(ROOT/'tools/rollback.py'),'--receipt',report['rollback'],'--apply'],capture_output=True)
         self.assertEqual(2,result.returncode)
         self.assertEqual(before,cfg.read_bytes())
         self.assertTrue((self.project/'Assets/AvatarWorkbench/Editor/WorkbenchModels.cs').exists())

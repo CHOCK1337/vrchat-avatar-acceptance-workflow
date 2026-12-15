@@ -1,4 +1,8 @@
-# DSH 0.3.8 验证记录
+# DSH 0.3.8 发行复核
+
+2026-12-15，在 Windows 隔离环境重新运行 DSH 源码测试，49 项通过。完整包包含作者工具的共享文件，不依赖另一份已安装的 Codex 包。逐包校验、升级和 Unity EditMode 结果见 [本轮发布记录](https://github.com/CHOCK1337/vrchat-avatar-acceptance-workflow/blob/dsh-v0.3.8/editions/RELEASE_20261215.md)。
+
+## DSH 0.3.8 验证记录
 
 2026-12-07，Unity Workbench 0.2.18-dsh。用 Unity 2022.3.22f1 和 VRChat SDK 3.10.4 检查完整包对应的 Editor 代码。
 

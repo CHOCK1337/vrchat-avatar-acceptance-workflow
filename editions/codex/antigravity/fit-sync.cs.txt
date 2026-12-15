@@ -1,0 +1,115 @@
+// Substitute the base64-encoded UTF-8 JSON request, then run through execute_editor_command.
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using Newtonsoft.Json.Linq;
+using UnityEditor;
+using UnityEngine;
+
+public static class EditorCommand
+{
+    static SkinnedMeshRenderer RequireKey(GameObject avatar, string path, string shape)
+    {
+        var part = avatar.transform.Find(path);
+        var skin = part ? part.GetComponent<SkinnedMeshRenderer>() : null;
+        if (!skin || !skin.sharedMesh || string.IsNullOrEmpty(shape) || skin.sharedMesh.GetBlendShapeIndex(shape) < 0)
+            throw new InvalidOperationException("MISSING_SHAPE: " + path + " / " + shape);
+        return skin;
+    }
+
+    static Type RequireType(string name) => AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType(name)).First(t => t != null);
+
+    static void GuardWriting(JObject guard)
+    {
+        var inspect = new JObject { ["action"] = "inspect", ["project"] = guard["project"] };
+        var api = RequireType("AvatarWorkbench.WorkbenchWindow").GetMethod("RunPreviewCommand");
+        var state = JObject.Parse((string)api.Invoke(null, new object[] { inspect.ToString() }));
+        if ((bool?)state["ok"] != true) throw new InvalidOperationException((string)state["error"]);
+        var userEditing = RequireType("AvatarWorkbench.WorkbenchData").GetMethod("UserEditing");
+        if ((bool)userEditing.Invoke(null, new object[] { (string)state["binding"] })) throw new InvalidOperationException("USER_EDITING");
+        if ((string)state["asset_path"] != (string)guard["expected_asset_path"] ||
+            (string)state["dependency_hash"] != (string)guard["expected_dependency_hash"]) throw new InvalidOperationException("CANDIDATE_CHANGED");
+        var lease = state["consumer"];
+        if (string.IsNullOrEmpty((string)guard["session"]) || (string)lease?["session"] != (string)guard["session"] ||
+            (bool?)lease?["active"] != true || (bool?)lease?["busy"] != true) throw new InvalidOperationException("AUTHORING_BUSY_LEASE_REQUIRED");
+        if (EditorApplication.isUpdating || EditorApplication.isCompiling || EditorApplication.isPlayingOrWillChangePlaymode)
+            throw new InvalidOperationException("EDITOR_BUSY");
+    }
+
+    static bool Bind(GameObject avatar, SkinnedMeshRenderer body, SkinnedMeshRenderer cloth, string remote, string local)
+    {
+        var type = RequireType("nadena.dev.modular_avatar.core.ModularAvatarBlendshapeSync");
+        var sync = cloth.GetComponent(type) ?? cloth.gameObject.AddComponent(type);
+        var obj = new SerializedObject(sync);
+        var links = obj.FindProperty("Bindings");
+        if (links == null || !links.isArray) throw new InvalidOperationException("MA_BINDING_SCHEMA_UNAVAILABLE");
+        int matching = 0;
+        for (int i = 0; i < links.arraySize; i++) {
+            var item = links.GetArrayElementAtIndex(i);
+            string existing = item.FindPropertyRelative("Blendshape").stringValue;
+            string destination = item.FindPropertyRelative("LocalBlendshape").stringValue;
+            if ((string.IsNullOrEmpty(destination) ? existing : destination) != local) continue;
+            var reference = item.FindPropertyRelative("ReferenceMesh");
+            var referenced = reference.FindPropertyRelative("targetObject")?.objectReferenceValue as GameObject;
+            if (!referenced || !referenced.transform.IsChildOf(avatar.transform)) {
+                var found = avatar.transform.Find(reference.FindPropertyRelative("referencePath").stringValue);
+                referenced = found ? found.gameObject : null;
+            }
+            if (++matching != 1 || referenced != body.gameObject || existing != remote)
+                throw new InvalidOperationException("EXISTING_MAPPING_CONFLICT: " + local);
+        }
+        if (matching == 1) return false;
+        int slot = links.arraySize++;
+        var entry = links.GetArrayElementAtIndex(slot);
+        var source = entry.FindPropertyRelative("ReferenceMesh");
+        source.FindPropertyRelative("referencePath").stringValue = AnimationUtility.CalculateTransformPath(body.transform, avatar.transform);
+        var target = source.FindPropertyRelative("targetObject");
+        if (target != null) target.objectReferenceValue = body.gameObject;
+        entry.FindPropertyRelative("Blendshape").stringValue = remote;
+        entry.FindPropertyRelative("LocalBlendshape").stringValue = local;
+        entry.FindPropertyRelative("RemapCurve").animationCurveValue = AnimationCurve.Linear(0, 0, 100, 100);
+        entry.FindPropertyRelative("RemapCurveIsValid").boolValue = true;
+        obj.ApplyModifiedPropertiesWithoutUndo();
+        if (PrefabUtility.IsPartOfPrefabInstance(sync)) PrefabUtility.RecordPrefabInstancePropertyModifications(sync);
+        return true;
+    }
+
+    public static object Execute()
+    {
+        var request = JObject.Parse(Encoding.UTF8.GetString(Convert.FromBase64String("__FIT_REPAIR_JSON__")));
+        var guard = (JObject)request["guard"].DeepClone();
+        GuardWriting(guard);
+        string input = (string)request["authoring"], output = (string)request["new_prefab"];
+        if (string.IsNullOrEmpty(input) || !input.StartsWith("Assets/", StringComparison.Ordinal) ||
+            !input.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) || !AssetDatabase.LoadAssetAtPath<GameObject>(input) ||
+            AssetDatabase.GetAssetDependencyHash(input).ToString() != (string)request["authoring_hash"])
+            throw new InvalidOperationException("AUTHORING_CANDIDATE_CHANGED");
+        if (string.IsNullOrEmpty(output) || !output.StartsWith("Assets/", StringComparison.Ordinal) ||
+            output.Contains("\\") || output.Split('/').Any(p => p == "" || p == "." || p == ".." || p.Contains(":")) ||
+            !output.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) || !Directory.Exists(Path.GetDirectoryName(output)) ||
+            File.Exists(output) || File.Exists(output + ".meta") || AssetDatabase.LoadMainAssetAtPath(output))
+            throw new InvalidOperationException("NEW_PREFAB_PATH_REQUIRED");
+        var pairs = request["pairs"] as JArray;
+        if (pairs == null || pairs.Count == 0) throw new ArgumentException("NO_REVIEWED_PAIRS");
+        var avatar = PrefabUtility.LoadPrefabContents(input);
+        try
+        {
+            int added = 0;
+            foreach (var pair in pairs)
+            {
+                string remote = (string)pair["body_key"], local = (string)pair["cloth_key"];
+                var body = RequireKey(avatar, (string)pair["body"], remote);
+                var cloth = RequireKey(avatar, (string)pair["cloth"], local);
+                if (cloth == body) throw new ArgumentException("SAME_RENDERER");
+                if (Bind(avatar, body, cloth, remote, local)) added++;
+            }
+            if (added == 0) return new { status = "ALREADY_BOUND", added };
+            GuardWriting(guard);
+            var prefab = PrefabUtility.SaveAsPrefabAsset(avatar, output, out bool saved);
+            if (!saved || !prefab) throw new IOException("PREFAB_SAVE_FAILED");
+            return new { status = "SAVED_FOR_REBAKE", added, output, hash = AssetDatabase.GetAssetDependencyHash(output).ToString() };
+        }
+        finally { PrefabUtility.UnloadPrefabContents(avatar); }
+    }
+}

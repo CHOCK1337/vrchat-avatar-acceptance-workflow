@@ -374,6 +374,84 @@ with feedback.operation_lock(Path(sys.argv[2])):
         self.assertEqual(self.candidate,addressed["candidate"])
         self.assertEqual("PASS",addressed["finish_check"]["status"])
         self.assertNotIn("visual_checked",addressed)
+        self.assertNotIn("observations", addressed)
+
+    def test_scoped_operator_checks_via_mcp_and_cli(self):
+        self.select()
+        self.read()
+        args = {"id": self.id, "session": "fixture-session", "status": "addressed",
+                "note": "未运行收尾检查：Unity 未连接",
+                "observations": {"menu": {"status": "PASS", "note": "Clicked 0, 3, 4, 0; only the selected outfit showed."}}}
+        addressed = value(self.bridge.call("feedback_ack", args))
+        self.assertEqual("NOT_RUN", addressed["finish_check"]["status"])
+        self.assertEqual(self.candidate, addressed["candidate"])
+        reports = addressed["observations"]
+        self.assertEqual({"menu"}, set(reports))
+        self.assertEqual("fixture-session", reports["menu"]["session"])
+        self.assertEqual("PASS", reports["menu"]["status"])
+        self.assertEqual(args["observations"]["menu"]["note"], reports["menu"]["note"])
+        cli = [sys.executable, str(ROOT / "unity/AvatarWorkbench/Tools/codex_feedback.py"),
+               "ack", "--task", str(self.tasks[0]), "--storage", str(self.storage), "--id", self.id,
+               "--session", "fixture-session", "--status", "addressed", "--note", args["note"]]
+        done = subprocess.run(cli + ["--appearance-check", "FAIL", "Bent elbow: forearm sleeve ends above the elbow."],
+                              capture_output=True)
+        self.assertEqual(0, done.returncode, done.stderr)
+        current = feedback.read(self.bridge.feedback_path(self.id))
+        self.assertEqual("FAIL", current["observations"]["appearance"]["status"])
+        self.assertEqual(reports["menu"], current["observations"]["menu"])
+        self.assertEqual(self.candidate, current["candidate"])
+        other = feedback.location(self.tasks[1], self.storage) / "feedback" / (self.id + ".json")
+        self.assertNotIn("observations", feedback.read(other))
+        self.read()
+        handoff = value(self.ack("waiting_user"))
+        self.assertEqual("waiting_user", handoff["status"])
+        self.assertNotIn("observations", handoff)
+
+    def test_handoff_can_keep_menu_and_failed_appearance_and_releases_control(self):
+        self.select()
+        self.read()
+        self.lease("busy")
+        observations = {"appearance": {"status": "FAIL", "note": "Skin crosses the sleeve at both inner elbows."},
+                        "menu": {"status": "PASS", "note": "Switched back to the default outfit."}}
+        receipt = value(self.bridge.call("feedback_ack", {"id": self.id, "session": "fixture-session",
+                        "status": "waiting_user", "note": "Edit the saved sleeve candidate and hand it back.",
+                        "observations": observations}))
+        self.assertEqual("waiting_user", receipt["status"])
+        self.assertFalse(receipt["execution_started"])
+        self.assertEqual("FAIL", receipt["observations"]["appearance"]["status"])
+        self.assertEqual("PASS", receipt["observations"]["menu"]["status"])
+        self.assertFalse(json.loads((self.bridge.space/"consumer.json").read_text(encoding="utf8"))["active"])
+
+    def test_invalid_optional_handoff_observation_does_not_hold_the_lease(self):
+        self.select()
+        self.read()
+        self.lease("busy")
+        receipt = value(self.bridge.call("feedback_ack", {"id": self.id, "session": "fixture-session",
+                        "status": "waiting_user", "note": "The editor is yours.",
+                        "observations": {"menu": {"status": "UNKNOWN", "note": "inconclusive"}}}))
+        self.assertEqual("waiting_user", receipt["status"])
+        self.assertIn("INVALID_OBSERVATION", receipt["observation_warning"])
+        self.assertNotIn("observations", receipt)
+        lease = json.loads((self.bridge.space/"consumer.json").read_text(encoding="utf8"))
+        self.assertFalse(lease["active"] or lease["busy"])
+
+    def test_invalid_observations_cannot_overwrite_receipt(self):
+        self.select()
+        self.read()
+        path = self.bridge.feedback_path(self.id)
+        before = path.read_bytes()
+        args = {"id": self.id, "session": "fixture-session", "status": "addressed",
+                "note": "未运行收尾检查：Unity 未连接"}
+        for observation in ({"status": "PASS", "note": "  "}, {"status": "UNKNOWN", "note": "guess"}):
+            with self.assertRaisesRegex(ValueError, "INVALID_OBSERVATION"):
+                self.bridge.call("feedback_ack", dict(args, observations={"menu": observation}))
+            self.assertEqual(before, path.read_bytes())
+        reason = {"appearance": {"status": "NOT_RUN", "note": "No candidate view for this request."}}
+        with self.assertRaisesRegex(ValueError, "OBSERVATIONS_REQUIRE_ADDRESSED"):
+            self.bridge.call("feedback_ack", dict(args, status="processing_feedback", observations=reason))
+        self.assertEqual(before, path.read_bytes())
+        addressed = value(self.bridge.call("feedback_ack", dict(args, observations=reason)))
+        self.assertEqual("NOT_RUN", addressed["observations"]["appearance"]["status"])
 
     def test_explicit_storage_root_uses_its_own_namespace(self):
         other=self.base/"other-storage"

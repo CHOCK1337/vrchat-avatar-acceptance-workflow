@@ -23,7 +23,14 @@ namespace AvatarWorkbench
         internal const string CodexHost = "codex";
         internal const string DshHost = "dsh";
         internal const string DshSkillHint = "请在“AI 与模型设置”里选择 DSH 包内的 skills/assemble-vrchat-avatar/SKILL.md。不会改读 Codex 的全局 Skill，也不会全盘搜索磁盘。";
-        internal static bool IsHost(string id) => id == CodexHost || id == DshHost;
+        internal const string AntigravityHost = "antigravity";
+        internal const string AntigravitySkillName = "assemble-vrchat-avatar-antigravity";
+        internal static bool IsHost(string id) => id == CodexHost || id == DshHost || id == AntigravityHost;
+        internal static bool IsInboxHost(string id) => id == DshHost || id == AntigravityHost;
+        static string AntigravityPlugin => Path.Combine(WorkbenchData.Project, ".agents", "plugins", "vrchat-avatar-workbench");
+        internal static string AntigravitySkillPath => Path.Combine(AntigravityPlugin, "skills", AntigravitySkillName, "SKILL.md");
+        internal static bool AntigravityInstalled => File.Exists(Path.Combine(AntigravityPlugin, "plugin.json")) && File.Exists(AntigravitySkillPath);
+        static string DefaultHost => AntigravityInstalled ? AntigravityHost : CodexHost;
         internal static string DefaultSkill
         {
             get
@@ -66,7 +73,7 @@ namespace AvatarWorkbench
             string path = SettingsFile;
             var info = new FileInfo(path);
             if (!info.Exists) return new JObject {
-                ["format"] = "avatar-workbench-model-services-v1", ["active"] = "codex", ["vision"] = "", ["skill_path"] = DefaultSkill, ["dsh_skill_path"] = "", ["profiles"] = new JArray() };
+                ["format"] = "avatar-workbench-model-services-v1", ["active"] = DefaultHost, ["vision"] = "", ["skill_path"] = DefaultSkill, ["dsh_skill_path"] = "", ["profiles"] = new JArray() };
             if (path != readPath || info.LastWriteTimeUtc != readStamp || info.Length != readLength || readRecord == null)
             {
                 readRecord = WorkbenchData.Read(path);
@@ -76,11 +83,18 @@ namespace AvatarWorkbench
         }
         internal static List<JObject> Profiles() => (Read()["profiles"] as JArray ?? new JArray()).OfType<JObject>().ToList();
         internal static JObject Find(string id) => Profiles().FirstOrDefault(x => (string)x["id"] == id);
-        internal static string Active => (string)Read()["active"] ?? "codex";
+        internal static string Active
+        {
+            get
+            {
+                string saved = (string)Read()["active"] ?? DefaultHost;
+                return saved == AntigravityHost && !AntigravityInstalled ? CodexHost : saved;
+            }
+        }
         internal static string Label(string id)
         {
             if (id == CodexHost) return "当前 Codex";
-            if (id == DshHost) return "当前 DSH";
+            if (IsInboxHost(id)) return "当前 " + HostName(id);
             var p = Find(id); return p == null ? "接口已移除" : (string)p["name"] + " · " + (string)p["model"];
         }
         internal static JObject PublicProfile(JObject profile)
@@ -93,7 +107,7 @@ namespace AvatarWorkbench
         internal static JObject HostRoute(string host)
         {
             if (!IsHost(host)) throw new ArgumentException("未知执行宿主，未发送请求。");
-            return new JObject { ["type"] = host, ["name"] = Label(host), ["workflow"] = "assemble-vrchat-avatar" };
+            return new JObject { ["type"] = host, ["name"] = Label(host), ["workflow"] = host == AntigravityHost ? AntigravitySkillName : "assemble-vrchat-avatar" };
         }
         internal static void SaveDshSkill(string value)
         {
@@ -112,20 +126,23 @@ namespace AvatarWorkbench
             if (IsHost(Active)) return HostRoute(Active);
             return PublicProfile(Find(Active)) ?? throw new InvalidOperationException("选中的 API 配置已移除，请重新选择模型。");
         }
-        // Short host name for status text; taken from the recorded route, never re-resolved.
+        internal static string HostName(string id)
+        {
+            if (id == AntigravityHost) return "Antigravity";
+            return id == DshHost ? "DSH" : "Codex";
+        }
+        // Short host name for status text; taken from the recorded route.
         internal static string RouteName(JObject route)
         {
             string type = (string)route?["type"];
-            if (type == DshHost) return "DSH";
-            if (type == CodexHost) return "Codex";
-            return WorkbenchData.Text(route?["name"], "未知宿主");
+            return IsHost(type) ? HostName(type) : WorkbenchData.Text(route?["name"], "未知宿主");
         }
         internal static string ReplyPrefix(JObject route) => RouteName(route) + "：";
-        internal static string SendLabel(string id) => id == DshHost ? "发送给 DSH" : id == CodexHost ? "发送给 Codex" : "发送给 API";
+        internal static string SendLabel(string id) => "发送给 " + (IsHost(id) ? HostName(id) : "API");
         internal static string RetryLabel(JObject route)
         {
             string type = (string)route?["type"];
-            return type == "api" ? "重试此 API 请求" : type == DshHost ? "重新发送给 DSH" : "重新发送给 Codex";
+            return type == "api" ? "重试此 API 请求" : "重新发送给 " + HostName(type);
         }
         internal static void Select(string id, bool vision = false)
         {
@@ -191,11 +208,17 @@ namespace AvatarWorkbench
         // API profile is selected (the pre-existing behaviour, kept unchanged).
         internal static string ExecutionHost => IsHost(Active) ? Active : CodexHost;
         internal static string Workflow() => Workflow(ExecutionHost);
+        internal static string SkillPath(string host)
+        {
+            if (host == AntigravityHost) return AntigravitySkillPath;
+            return host == DshHost ? DshSkillPath : CodexSkillPath;
+        }
         internal static string Workflow(string host)
         {
             bool dsh = host == DshHost;
-            string path = dsh ? DshSkillPath : (string)Read()["skill_path"];
-            if (string.IsNullOrWhiteSpace(path)) path = dsh ? "" : DefaultSkill;
+            string path = SkillPath(host);
+            if (host == AntigravityHost && !AntigravityInstalled)
+                throw new IOException("请先为当前工程运行 Antigravity 版 Setup。");
             if (dsh && string.IsNullOrWhiteSpace(path))
                 throw new IOException("尚未指定 DSH 自己的改模 Skill。" + DshSkillHint);
             if (string.IsNullOrWhiteSpace(path) || Path.GetFileName(path) != "SKILL.md" || !File.Exists(path) || new FileInfo(path).Length > 32 * 1024)

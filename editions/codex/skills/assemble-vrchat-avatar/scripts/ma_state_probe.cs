@@ -103,9 +103,14 @@ public class EditorCommand {
             if(!string.IsNullOrEmpty(MenuRootPath) && (row.path==TargetPath+"/"+MenuRootPath || row.path.StartsWith(TargetPath+"/"+MenuRootPath+"/",StringComparison.Ordinal))
                 && row.type=="SubMenu" && serialized.FindProperty("MenuSource")!=null
                 && serialized.FindProperty("MenuSource").intValue==1
-                && (serialized.FindProperty("menuSource_otherObjectChildren")==null || serialized.FindProperty("menuSource_otherObjectChildren").objectReferenceValue==null)
-                && c.transform.childCount==0)
-                issues.Add(Issue("EMPTY_CHILDREN_SUBMENU",row.path,"Children mode has no children; inspect intended parent/child placement."));
+                && !c.GetComponentsInParent<Transform>(true).Any(t=>t.CompareTag("EditorOnly"))) {
+                var sourceProperty=serialized.FindProperty("menuSource_otherObjectChildren");
+                var target=sourceProperty==null?null:sourceProperty.objectReferenceValue as GameObject;
+                var container=target!=null?target.transform:c.transform;
+                if(!container.Cast<Transform>().Where(t=>!t.CompareTag("EditorOnly")).Any(t=>t.GetComponents<Component>().Any(
+                    component=>component!=null && component.GetType().GetInterfaces().Any(i=>i.FullName=="nadena.dev.modular_avatar.core.menu.MenuSource"))))
+                    issues.Add(Issue("EMPTY_CHILDREN_SUBMENU",row.path,"Children mode has no direct menu sources at "+P(container)+". Compare a working slot and inspect the static finish-check paths."));
+            }
         }
         var groups=new List<object>();
         foreach(var name in ExclusiveParameters) {

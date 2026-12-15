@@ -20,9 +20,11 @@ CHECK_FILES = {'test_workflow.py','test_notifications.py','test_distribution.py'
 SKIP_DIRS = {'local', 'runtime', 'node_modules', '__pycache__', '.git', 'Library', 'Temp', 'tests'}
 SKIP_FILES = {'LOCAL_UPDATE.json', 'MANIFEST.sha256', 'LOCAL_CONTEXT.md', 'MANIFEST.json'}
 
-def payload(full=False):
+def payload(full=False, antigravity=False):
     paths = [ROOT/name for name in sorted(ROOT_FILES)]
-    for name in sorted(ALLOWED):
+    allowed = ALLOWED | ({'antigravity'} if antigravity else set())
+    checks = CHECK_FILES | ({'test_antigravity.py'} if antigravity else set())
+    for name in sorted(allowed):
         for folder, directories, filenames in os.walk(ROOT / name, followlinks=False):
             directories[:] = [d for d in directories if d not in SKIP_DIRS]
             paths.extend(Path(folder) / f for f in filenames)
@@ -30,7 +32,7 @@ def payload(full=False):
         rel = path.relative_to(ROOT)
         if any(part in SKIP_DIRS for part in rel.parts) or path.name in SKIP_FILES:
             continue
-        if rel.parts[0] == 'verification' and path.name not in CHECK_FILES:
+        if rel.parts[0] == 'verification' and path.name not in checks:
             continue
         if rel.parts[0] == 'adapter' and path.name not in {'workbench_mcp.py','workflow_context.py','inbox_notifications.py'}:
             continue
@@ -38,7 +40,7 @@ def payload(full=False):
             continue
         if not path.is_file() or path.suffix.lower() in {'.pyc', '.png', '.jpg', '.jpeg', '.zstd', '.zip'}:
             continue
-        if len(rel.parts)>1 and rel.parts[0] not in ALLOWED:
+        if len(rel.parts)>1 and rel.parts[0] not in allowed:
             continue
         yield path, rel
     if full:
@@ -62,7 +64,8 @@ def main():
     out = ROOT.parent / 'deliverables'
     out.mkdir(exist_ok=True)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--version', default='AvatarWorkbench_Codex_Full_v0.1.8_Win64_20261112')
+    parser.add_argument('--version', help='Override the export directory and ZIP name')
+    parser.add_argument('--antigravity', action='store_true', help='Export the Google Antigravity host instead of the Codex entry points')
     parser.add_argument('--full',action='store_true',help='Include pinned portable Win64 runtimes and compiled MCP')
     args = parser.parse_args()
     for required in ['README.md','START_HERE.md','Setup.cmd','Setup.ps1','Doctor.cmd','Rollback.cmd',
@@ -70,7 +73,9 @@ def main():
                      'docs/USER_GUIDE.md','docs/AGENT_GUIDE.md','docs/EXAMPLES.md',
                      'verification/DISTRIBUTION_VERIFIED.md']:
         if not (ROOT/required).is_file(): raise ValueError('REQUIRED_RELEASE_FILE_MISSING: '+required)
-    version = args.version
+    ag_version = json.loads((ROOT/'antigravity/plugin.json').read_text(encoding='utf-8'))['version'] if args.antigravity else None
+    default_name = f'AvatarWorkbench_Antigravity_Full_v{ag_version}_Win64_{datetime.now():%Y%m%d}' if ag_version else 'AvatarWorkbench_Codex_Full_v0.1.9_Win64_20261215'
+    version = args.version or default_name
     if not re.fullmatch(r'[A-Za-z0-9_.-]{1,100}', version) or version in {'.', '..'}:
         raise ValueError('Invalid package name')
     clean = out / version
@@ -78,13 +83,24 @@ def main():
         raise ValueError('Clean export already exists; inspect before replacing.')
     clean.mkdir()
     manifest = {'format': 'avatar-workbench-codex-full-v1' if args.full else 'avatar-workbench-codex-source-v1',
-                'created': datetime.now().astimezone().isoformat(timespec='seconds'), 'distribution_version':'0.1.8',
-                'workflow': '0.3.4-codex', 'workbench': '0.2.18-codex', 'adapter': '0.2.3-codex',
+                'created': datetime.now().astimezone().isoformat(timespec='seconds'), 'distribution_version':'0.1.9',
+                'workflow': '0.3.5-codex', 'workbench': '0.2.19-codex', 'adapter': '0.2.3-codex',
                 'platform':'win32-x64' if args.full else 'source', 'codex_desktop_included':False,
                 'model_assembly_acceptance':'NOT_RUN: package connection tests do not certify avatar appearance',
                 'excluded': ['private local configuration', 'credentials', 'sessions', 'task and feedback data',
                              'private images', 'paid models', 'Library/Temp'], 'files': {}}
-    for source, rel in payload(args.full):
+    overlays = {}
+    if args.antigravity:
+        manifest.update(format='avatar-workbench-antigravity-full-v1' if args.full else 'avatar-workbench-antigravity-source-v1',
+                        distribution_version=ag_version, workflow=ag_version, host='antigravity')
+        manifest.pop('codex_desktop_included')
+        manifest['antigravity_app_included'] = False
+        overlays = {'START_HERE.md': 'START_HERE.md', 'README.md': 'START_HERE.md', '开始使用.txt': 'START_HERE.md',
+                    'Setup.ps1': 'Setup.ps1', 'Doctor.cmd': 'Doctor.cmd', 'Rollback.ps1': 'Rollback.ps1'}
+    for source, rel in payload(args.full, args.antigravity):
+        replacement = overlays.get(rel.as_posix())
+        if replacement:
+            source = ROOT/'antigravity'/replacement
         data = source.read_bytes()
         public_npmrc = rel.as_posix() == 'runtime/node/node_modules/npm/.npmrc'
         if public_npmrc and re.search(rb'(?:_auth|token|password)\s*=', data, re.I):

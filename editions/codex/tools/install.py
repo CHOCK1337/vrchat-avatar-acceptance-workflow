@@ -12,7 +12,7 @@ import tempfile
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '0.1.8'
+VERSION = '0.1.9'
 BEGIN = '# BEGIN AvatarWorkbench Codex managed MCP\n'
 END = '# END AvatarWorkbench Codex managed MCP\n'
 
@@ -172,6 +172,16 @@ def skill_gaps(skill, root):
     return sorted(p.relative_to(packaged).as_posix() for p in packaged.rglob('*')
                   if p.is_file() and '__pycache__' not in p.parts and p.suffix!='.pyc' and not (skill.parent/p.relative_to(packaged)).is_file())
 
+def validate_project(project, config_folders):
+    project = project.resolve()
+    if not (project/'Assets').is_dir() or not (project/'ProjectSettings/ProjectVersion.txt').is_file():
+        raise ValueError('UNITY_PROJECT_REQUIRED: select the folder containing Assets and ProjectSettings')
+    for folder in ('Assets', 'Packages', *config_folders):
+        if not (project/folder).resolve().is_relative_to(project):
+            raise ValueError('PROJECT_FOLDER_ESCAPES: '+folder)
+    return project
+
+
 EMBEDDED_BRIDGE = Path('Packages/com.claude.unity-mcp/Editor/UnityMCPConnection.cs')
 LEGACY_BRIDGE_SHA = 'd1d9caecae71632bdd042f9bd8c620f2c2289796e6dd82967215dec35c499be0'
 
@@ -213,17 +223,7 @@ def unity_mcp_action(project, files, existing):
     return 'EMBEDDED_UPDATE' if project/EMBEDDED_BRIDGE in files else 'EXISTING_REUSED'
 
 
-def plan(args, root=ROOT):
-    root,project=root.resolve(),args.project.resolve()
-    if not (project/'Assets').is_dir() or not (project/'ProjectSettings/ProjectVersion.txt').is_file():
-        raise ValueError('UNITY_PROJECT_REQUIRED: select the folder containing Assets and ProjectSettings')
-    for folder in ('Assets','Packages','.codex','.agents','.avatar-workbench-codex'):
-        if not (project/folder).resolve().is_relative_to(project): raise ValueError('PROJECT_FOLDER_ESCAPES: '+folder)
-    node=(args.node or root/'runtime/node/node.exe').resolve()
-    python=(root/'runtime/python/python.exe').resolve()
-    unity_mcp=(args.unity_mcp or root/'runtime/unity-mcp/build/index.js').resolve()
-    for p in (node,python,unity_mcp,root/'adapter/workbench_mcp.py'):
-        if not p.is_file(): raise ValueError('OFFLINE_RUNTIME_MISSING: '+str(p))
+def plan_unity_payload(root, project):
     files={}; conflicts=[]
     manifest=read(root/'unity/AVATAR_WORKBENCH_MANIFEST.json')
     target=owned_path(project,'Assets/AvatarWorkbench')
@@ -262,6 +262,18 @@ def plan(args, root=ROOT):
             if dst.exists() and dst.read_bytes()!=src.read_bytes(): conflicts.append(str(dst))
             elif not dst.exists(): files[dst]=src.read_bytes()
     if conflicts: raise ValueError('LOCAL_EDIT_CONFLICT: '+', '.join(conflicts[:8]))
+    return files, manifest, existing
+
+
+def plan(args, root=ROOT):
+    root = root.resolve()
+    project = validate_project(args.project, ('.codex', '.agents', '.avatar-workbench-codex'))
+    node=(args.node or root/'runtime/node/node.exe').resolve()
+    python=(root/'runtime/python/python.exe').resolve()
+    unity_mcp=(args.unity_mcp or root/'runtime/unity-mcp/build/index.js').resolve()
+    for p in (node,python,unity_mcp,root/'adapter/workbench_mcp.py'):
+        if not p.is_file(): raise ValueError('OFFLINE_RUNTIME_MISSING: '+str(p))
+    files, manifest, existing = plan_unity_payload(root, project)
     codex_home=args.codex_home.resolve()
     skill_name='assemble-vrchat-avatar'
     skill_target=owned_path(project,'.agents/skills/'+skill_name)
@@ -332,7 +344,7 @@ def plan(args, root=ROOT):
             str(root/'skills'/skill_name/'SKILL.md')+'"。')
     return files,report
 
-def apply_files(files,report,root=ROOT):
+def apply_files(files,report,root=ROOT,*,state_dir=".avatar-workbench-codex",expected=None):
     if not files: return dict(report,status='UNCHANGED')
     project=Path(report['project'])
     lock=project/'Temp/UnityLockfile'
@@ -340,10 +352,10 @@ def apply_files(files,report,root=ROOT):
         try:
             with lock.open('r+b'): pass
         except OSError: raise ValueError('UNITY_IS_OPEN: save and close this project before installation') from None
-    backup=owned_path(project,'.avatar-workbench-codex/rollback/'+datetime.now().strftime('%Y%m%d-%H%M%S-%f'))
+    backup=owned_path(project,state_dir+'/rollback/'+datetime.now().strftime('%Y%m%d-%H%M%S-%f'))
     receipt=dict(report,status='INSTALLED_NOT_UNITY_VERIFIED',rollback=str(backup/'restore.json'))
     files=dict(files)
-    files[project/'.avatar-workbench-codex/install-receipt.json']=encoded(receipt)
+    files[owned_path(project,state_dir+'/install-receipt.json')]=encoded(receipt)
     bridge = project/EMBEDDED_BRIDGE
     if bridge in files and bridge.resolve() != bridge: raise ValueError('FILE_CHANGED_DURING_INSTALL: '+str(bridge))
     old={p:p.read_bytes() if p.exists() else None for p in files}
@@ -351,6 +363,9 @@ def apply_files(files,report,root=ROOT):
         expected_hash = LEGACY_BRIDGE_SHA if report.get('unity_mcp') == 'EMBEDDED_UPDATE' else None
         if (sha(old[bridge]) if old[bridge] is not None else None) != expected_hash:
             raise ValueError('FILE_CHANGED_DURING_INSTALL: '+str(bridge))
+    for path, original in (expected or {}).items():
+        if path in old and old[path] != original:
+            raise ValueError('FILE_CHANGED_DURING_INSTALL: '+str(path))
     backup.mkdir(parents=True)
     records=[]
     for i,(p,data) in enumerate(old.items()):

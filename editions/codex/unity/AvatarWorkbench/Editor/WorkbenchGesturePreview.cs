@@ -15,7 +15,7 @@ namespace AvatarWorkbench
 {
     internal sealed class WorkbenchMenuControl
     {
-        public string Name, Parameter, Type, Path;
+        public string Name, Parameter, Type, Path, SubParameter;
         public string[] Route;
         public float Value;
         public readonly List<KeyValuePair<string, float>> Parents = new List<KeyValuePair<string, float>>();
@@ -35,12 +35,12 @@ namespace AvatarWorkbench
         public static List<WorkbenchMenuControl> ReadMenu(GameObject source)
         {
             var controls = new List<WorkbenchMenuControl>();
-            var ancestors = new HashSet<Object>();
+            var visited = new HashSet<Object>();
             Action<object, string[], List<KeyValuePair<string, float>>, int> read = null;
             read = (menu, path, parents, depth) =>
             {
-                if (!(menu is Object asset) || !asset || depth > 12 || controls.Count >= 400) return;
-                if (!(Member(menu, "controls") is IEnumerable items) || !ancestors.Add(asset)) return;
+                if (!(menu is Object asset) || !asset || depth > 12 || !visited.Add(asset) || controls.Count >= 400) return;
+                if (!(Member(menu, "controls") is IEnumerable items)) return;
                 foreach (var item in items)
                 {
                     if (controls.Count >= 400) break;
@@ -49,16 +49,15 @@ namespace AvatarWorkbench
                     string parameter = Member(Member(item, "parameter"), "name") as string ?? "";
                     float value = Convert.ToSingle(Member(item, "value") ?? 0f);
                     var route = path.Concat(new[] { name }).ToArray();
-                    var control = new WorkbenchMenuControl {
-                        Name = name, Path = path.Length == 0 ? "" : "/" + string.Join("/", path),
-                        Route = route, Type = kind, Parameter = parameter, Value = value
-                    };
+                    var sub = (Member(item, "subParameters") as IEnumerable)?.Cast<object>().FirstOrDefault();
+                    var control = new WorkbenchMenuControl { Name = name, Path = path.Length == 0 ? "" : "/" + string.Join("/", path),
+                        Route = route, Type = kind, Parameter = parameter, Value = value, SubParameter = Member(sub, "name") as string ?? "" };
                     control.Parents.AddRange(parents); controls.Add(control);
                     var nextParents = new List<KeyValuePair<string, float>>(parents);
                     if (kind == "SubMenu" && !string.IsNullOrEmpty(parameter)) nextParents.Add(new KeyValuePair<string, float>(parameter, value));
                     read(Member(item, "subMenu"), route, nextParents, depth + 1);
                 }
-                ancestors.Remove(asset);
+                visited.Remove(asset);
             };
             read(Member(Descriptor(source), "expressionsMenu"), Array.Empty<string>(), new List<KeyValuePair<string, float>>(), 0);
             return controls;
@@ -70,7 +69,7 @@ namespace AvatarWorkbench
             // A random body/face toggle or a shoe component is not an outfit.
             var groups = controls.Where(c => c.Type == "Toggle" && !string.IsNullOrEmpty(c.Parameter))
                 .GroupBy(c => c.Parameter)
-                .Where(g => g.Select(c => c.Value).Distinct().Count() >= 2 && g.Any(c => Regex.IsMatch(c.Path + "/" + c.Parameter, "衣服|服装|穿搭|衣装|コーデ|outfit|wardrobe|clothes", RegexOptions.IgnoreCase)))
+                .Where(g => g.Select(c => c.Value).Distinct().Count() >= 2 && g.Any(c => Regex.IsMatch(c.Path + "/" + c.Parameter, "衣柜|衣櫃|衣服|服装|穿搭|衣装|コーデ|outfit|wardrobe|clothes", RegexOptions.IgnoreCase)))
                 .OrderByDescending(g => g.Count()).ToList();
             return groups.Count == 0 ? new List<WorkbenchMenuControl>() : groups[0].GroupBy(c => c.Value).Select(g => g.First()).Take(32).ToList();
         }
@@ -391,6 +390,7 @@ namespace AvatarWorkbench
                 if (!manager) throw new InvalidOperationException("其他 Unity 预览正在使用 PhysBone 管理器。请先结束那个预览，再开启本工作台的物理预览。");
                 physics = new WorkbenchPhysicsPreview(previewRoot, manager);
             }
+            if (!running) shakeRemaining = 0;
             physics?.SetRunning(running);
             if (running && !string.IsNullOrEmpty(physics?.Error)) throw new InvalidOperationException(physics.Error);
             lastTick = EditorApplication.timeSinceStartup;
@@ -441,7 +441,7 @@ namespace AvatarWorkbench
                 ["physics_simulated"] = false, ["physics_running"] = false,
                 ["note"] = "使用现有 Gesture Manager 动画图与 Unity SDK 原生 PhysBone；临时预览不写回角色，非最终构建。" };
             if (physics != null) foreach (var pair in physics.State()) state[pair.Key] = pair.Value.DeepClone();
-            state["physics_stimulus"] = shakeRemaining > 0 ? "temporary_root_sway" : "none";
+            state["physics_stimulus"] = PhysicsRunning && shakeRemaining > 0 ? "temporary_root_sway" : "none";
             return state;
         }
         public void Dispose()

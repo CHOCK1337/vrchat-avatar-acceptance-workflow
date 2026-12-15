@@ -4,6 +4,8 @@
 
 绑定已有任务用工作台的 public `Open()`、实例 `BindTask(string)` 与 `SetTarget(GameObject)`；之后以 inspect 的实际 binding/source_kind/asset_path 为准。MCP context_select 只选择 MCP 会话上下文，不会替 Unity 窗口绑定任务。任务文件更新会重载预览，建议在一组操作结束后更新，再正常开启下一组预览。
 
+对于某件衣片，先在 `inspect` 指定准确的 `root_path`，再比较 `source_part.skins` 与已启动预览的 `preview_part.native.skins`、`preview_part.rendered.skins`。每个 Renderer 的 `submeshes` 和 `shared_material_slots` 分别保留子网格与共享材质槽顺序；`has_property_block` 提示可能存在属性覆盖。用同一候选的原图判读最终外观。
+
 ## 先分清两种状态
 
 - **持久化修改**：本会话 `consumer_lease busy`，暂停预览，防止现场同时写入。

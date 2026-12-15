@@ -1,4 +1,10 @@
-# Codex 0.1.8 验证记录
+# Codex 0.1.9 与 Antigravity 0.1.0-preview.5
+
+2026-12-15，两版共用 Unity 工作台 0.2.19-codex。Windows 隔离环境运行源码测试，根目录验收工作流 116 项、Codex 与 Antigravity 82 项均通过。回归覆盖安装与重复安装、用户接管、工作区 MCP 配置、形态联动与 PhysBone 复核记录。两个客户端的入口与工作流分别打包。
+
+逐包校验、升级和 Unity EditMode 结果见 [本轮发布记录](https://github.com/CHOCK1337/vrchat-avatar-acceptance-workflow/blob/codex-v0.1.9/editions/RELEASE_20261215.md)。未执行 VRChat 客户端实测或上传。
+
+## Codex 0.1.8 验证记录
 
 2026-11-12，工作台 0.2.18-codex。本次回归覆盖重新编译后保留体型选择、接管时占用缩短为 60 秒、旧版空锁自动清理、损坏的占用记录、短暂写入争用，以及从 0.1.7 升级。
 
