@@ -212,14 +212,14 @@ namespace AvatarWorkbench
             string activeModel = WorkbenchModels.Active;
             UpdateStepGuide(target || draft != null ? label : null, selectedCount, WorkbenchModels.SendLabel(activeModel));
             // Hosts cannot act on a request while the user holds the binding, so sending hands it back.
-            bool returnsControl = (activeModel == WorkbenchModels.CodexHost || activeModel == WorkbenchModels.DshHost) && WorkbenchData.UserEditing(BindingPath);
+            bool returnsControl = WorkbenchModels.IsHost(activeModel) && WorkbenchData.UserEditing(BindingPath);
             submitButton.text = sendingCodex ? "读取 / 发送中…" : returnsControl ? "交回 AI 并发送" : WorkbenchModels.SendLabel(activeModel);
             submitButton.tooltip = activeModel == WorkbenchModels.CodexHost ? "将本次需求交给当前 Codex，沿用原改模流程"
-                : activeModel == WorkbenchModels.DshHost ? "发到 DSH 收件箱，并自动复制接手指令；切到 DSH 按 Ctrl+V 后开始处理，回复显示在“看回复”"
+                : WorkbenchModels.IsInboxHost(activeModel) ? "保存需求并复制接手指令。切到 " + WorkbenchModels.HostName(activeModel) + " 粘贴并发送，回复显示在“看回复”"
                 : "发送到 " + WorkbenchModels.Label(activeModel);
             submitButton.SetEnabled(!sendingCodex && !connectingCodex && !string.IsNullOrWhiteSpace(message) && message.Length <= 5000 && (target || draft != null || !string.IsNullOrEmpty(taskPath)));
             submitButton.tooltip += activeModel == WorkbenchModels.CodexHost ? "。先保存原始请求，Ctrl+Enter 发送；Codex 回复不代表修复通过。"
-                : activeModel == WorkbenchModels.DshHost ? "。也可以按 Ctrl+Enter 发送。"
+                : WorkbenchModels.IsInboxHost(activeModel) ? "。也可以按 Ctrl+Enter 发送。"
                 : "。先保存原始请求，Ctrl+Enter 发送；API 回复只代表建议。";
             if (returnsControl) submitButton.tooltip = "你正在手动操作。发送后 AI 才能动手，所以会同时把操作权交回 AI。\n" + submitButton.tooltip;
         }
@@ -286,6 +286,7 @@ namespace AvatarWorkbench
                     if (EditorUtility.DisplayDialog("释放已停止的写入", "请先停止正在操作此候选的 AI 或关闭对应宿主。确认该写入已结束后，工作台会交还操作。", "写入已停止，接管", "继续等待"))
                         TryAction(() => { WorkbenchData.ReleaseStoppedWriter(binding, writer); UpdateLabels(); });
                 });
+            menu.AddItem(new GUIContent("作者工具…"), false, Authoring.AuthorWindow.Open);
             menu.AddItem(new GUIContent("怎么用（4 步）"), false, ShowHowTo);
             menu.AddSeparator("");
             if (docked) menu.AddItem(new GUIContent(maximized ? "恢复停靠布局" : "最大化停靠区"), false, () => maximized = !maximized);
@@ -307,8 +308,9 @@ namespace AvatarWorkbench
             + "2. 挑素材（可跳过）：在“挑素材”勾选衣服、头发等，点“加入需求”。只想改颜色、修问题可以直接写需求。\n"
             + (WorkbenchModels.Active == WorkbenchModels.CodexHost
                 ? "3. 写需求并发送：在底部写一句话，点“发送给 Codex”，会直接发到已连接的 Codex 会话。\n"
-                : WorkbenchModels.Active == WorkbenchModels.DshHost
-                ? "3. 写需求并发送：在底部写一句话，点“发送给 DSH”。接手指令会自动复制，切到 DSH 按 Ctrl+V 发送。\n"
+                : WorkbenchModels.IsInboxHost(WorkbenchModels.Active)
+                ? "3. 写需求并发送：在底部写一句话，点“" + WorkbenchModels.SendLabel(WorkbenchModels.Active)
+                    + "”。接手指令会自动复制，切到 " + WorkbenchModels.HostName(WorkbenchModels.Active) + " 粘贴并发送。\n"
                 : "3. 写需求并发送：在底部写一句话，点发送按钮。API 只给答复和建议，不会修改模型。\n")
             + "4. 看结果：进度和回复在“看回复”。回复不等于已经改好，请在预览里试穿确认；有问题点“截图圈问题”。\n\n"
             + "试穿和换姿势只作用于临时副本，不会改动你的模型。", "知道了");

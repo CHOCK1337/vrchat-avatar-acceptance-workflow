@@ -1,0 +1,50 @@
+{
+  "edition": "Antigravity",
+  "tag": "antigravity-v0.1.0-preview.5",
+  "repo_url": "https://github.com/CHOCK1337/vrchat-avatar-acceptance-workflow",
+  "source": "Built from the corresponding edition source with pinned portable runtimes. Release records and git metadata are excluded from the ZIP.",
+  "full_package": {
+    "file": "AvatarWorkbench_Antigravity_Full_v0.1.0-preview.5_Win64_20261215.zip",
+    "sha256": "2b7a4c8f812d2557a8102db187fbe4d97eaad8b31b3da2243547bc6bfce7a5c8",
+    "bytes": 57696784,
+    "manifest_files": 6033
+  },
+  "workbench_version": "0.2.19-codex",
+  "workflow_version": "0.1.0-preview.5",
+  "secret_pattern_findings": 0,
+  "reviewed_third_party_files": 13,
+  "evidence_boundary": "The editor tests use controlled fixtures. The read-only MCP check uses an empty Unity registry. Neither is a VRChat client test.",
+  "fresh_verification": {
+    "date": "2026-12-15",
+    "isolated_tests": 82,
+    "result": "PASS",
+    "command": "runtime/python/python.exe -X utf8 -B -m unittest discover -s verification -p \"test_*.py\"",
+    "package_crc_and_manifest_hashes": "PASS",
+    "tests_run_from": "Fresh extraction using the bundled runtime",
+    "unity_editor": "2022.3.22f1",
+    "vrchat_sdk": "3.10.4",
+    "editmode_passed": 256,
+    "editmode_shared_with": "Codex",
+    "mcp_discovery": {
+      "awb_workbench": {
+        "tool": "workbench_status",
+        "listed": 9,
+        "version": "0.1.0-preview.5",
+        "pass": true
+      },
+      "awb_unity": {
+        "tool": "list_unity_instances",
+        "listed": 9,
+        "pass": true
+      }
+    },
+    "model_inference": "NOT_RUN",
+    "vrchat_client_T10": "SKIPPED",
+    "avatar_upload": "NOT_RUN",
+    "installer_check": "Preview, install, check-config, repeat install and existing MCP plus workspace rules preservation.",
+    "pinned_runtime_files_unchanged": 5444
+  },
+  "previous_release": null,
+  "edition_directory": "editions/codex",
+  "publication_scope": "Windows x64 full package and checksum. No avatar source, personal configuration, user screenshots or videos."
+}

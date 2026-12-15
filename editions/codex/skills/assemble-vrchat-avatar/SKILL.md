@@ -2,7 +2,7 @@
 name: assemble-vrchat-avatar
 description: Use when assembling, fitting, recoloring, repairing, optimizing or publishing a VRChat avatar in an existing Unity project, especially clothing, accessories, author menus and visible assembly defects. Not for worlds, GUI development, new fitting algorithms or release audits.
 ---
-# VRChat 改模 — 0.3.4-codex · Codex 工程与可见结果对齐
+# VRChat 改模 — 0.3.5-codex · Codex 工程与可见结果对齐
 
 **Goal:** complete the requested edit with a correct visible result and minimal interruption. Use the existing Unity tools; this Skill does not implement a fitter or certify images. Respect host/project safety rules.
 
@@ -17,6 +17,8 @@ Read [codex-execution.md](references/codex-execution.md) at task start/resume. U
 Establish one visible working increment on a new preview/control path before expanding a batch. Verify actual garment meshes and source/processed/displayed candidate identity, restore only the body-hide values affected by the edit, and exercise real menu controls. Select the exact project/binding and preserve the latest effective requirements. For changed MA exclusive groups use the bounded probe, then check the actual controls and normal default view. Tool success and addressed feedback are not visual acceptance.
 
 ## Routine route
+
+For cross-body clothing, choose the fitting method and verify garment binding, motion and menu targets with [跨本体衣装适配](references/cross-body-fit.md).
 For workbench preview/menu validation, use [the verified preview entry](references/preview-api.md). Keep your consumer lease active but **idle** throughout temporary preview, settling and image capture; **busy** is for persistent Avatar edits and blocks preview controls/animation. Check both nested executionSuccess and the entry's ok/error; use exact candidate identity and inspect the returned original PNG. Do not probe private APIs or clear logs repeatedly.
 
 1. Identify selected resources and their actual dependencies, not the whole project. For batches, preflight all selected resources, then install serially into one candidate. Keep the author's usable control source/menu. Read [routes.md](references/routes.md) only for the relevant operation.

@@ -1,0 +1,88 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using Newtonsoft.Json.Linq;
+using UnityEngine;
+
+public class EditorCommand
+{
+    public static object Execute()
+    {
+        var config = JObject.Parse(Encoding.UTF8.GetString(Convert.FromBase64String("__FIT_ELBOW_JSON__")));
+        var guard = (JObject)config["guard"];
+        var body = (string)config["body"];
+        var outfit = (string)config["outfit"];
+        var sides = config["sides"]?.Values<string>().Distinct().ToArray() ?? new[] { "left", "right" };
+        if (string.IsNullOrWhiteSpace(body) || string.IsNullOrWhiteSpace(outfit) || sides.Length == 0
+            || sides.Any(side => side != "left" && side != "right"))
+            throw new ArgumentException("Specify the selected outfit, exact body renderer and covered sleeve sides.");
+
+        var type = AppDomain.CurrentDomain.GetAssemblies()
+            .Select(assembly => assembly.GetType("AvatarWorkbench.WorkbenchWindow")).First(t => t != null);
+        var run = type.GetMethod("RunPreviewCommand", BindingFlags.Static | BindingFlags.Public);
+        var check = (JObject)guard.DeepClone();
+        check["action"] = "fit_sample";
+        check["renderers"] = new JArray(body);
+        var state = JObject.Parse((string)run.Invoke(null, new object[] { check.ToString() }));
+        if ((bool?)state["ok"] != true || (string)state["controls"]?["outfit"] != outfit
+            || (bool?)state["controls"]?["settled"] != true)
+            throw new InvalidOperationException("Outfit is not ready: " + state["error"]);
+
+        var views = new JArray();
+        foreach (var side in sides)
+        foreach (int yaw in new[] { -30, 30 })
+        {
+            var args = (JObject)guard.DeepClone();
+            args["action"] = "capture";
+            args["stress_pose"] = "elbow_" + side;
+            args["focus"] = "上身";
+            args["focus_bone"] = side == "left" ? "LeftLowerArm" : "RightLowerArm";
+            args["distance"] = (float?)config["distance"] ?? 0.52f;
+            args["yaw"] = yaw;
+            args["diagnostic_hide_renderer"] = body;
+            var item = JObject.Parse((string)run.Invoke(null, new object[] { args.ToString() }));
+            if ((bool?)item["ok"] != true || (string)item["controls"]?["outfit"] != outfit)
+                return new JObject { ["ok"] = false, ["error"] = item["error"] ?? "OUTFIT_CHANGED", ["views"] = views }.ToString();
+            string normal = (string)item["image"], hidden = (string)item["diagnostic"]?["image"];
+            views.Add(new JObject {
+                ["side"] = side, ["yaw"] = yaw, ["receipt"] = Path.ChangeExtension(normal, ".json"),
+                ["original"] = normal, ["body_hidden"] = hidden, ["difference"] = Difference(normal, hidden)
+            });
+        }
+        return new JObject { ["ok"] = true, ["views"] = views }.ToString();
+    }
+
+    static string Difference(string original, string hidden)
+    {
+        var normal = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+        var diagnostic = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+        try
+        {
+            if (!normal.LoadImage(File.ReadAllBytes(original)) || !diagnostic.LoadImage(File.ReadAllBytes(hidden))
+                || normal.width != diagnostic.width || normal.height != diagnostic.height)
+                throw new InvalidDataException("Paired frames have different sizes or cannot be decoded.");
+            var pixels = normal.GetPixels32();
+            var alternate = diagnostic.GetPixels32();
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                var first = pixels[i];
+                var other = alternate[i];
+                int delta = Math.Max(Math.Abs(first.r - other.r), Math.Max(Math.Abs(first.g - other.g), Math.Abs(first.b - other.b)));
+                pixels[i] = delta > 60 ? new Color32(255, 42, 160, 255) :
+                    new Color32((byte)(first.r / 2), (byte)(first.g / 2), (byte)(first.b / 2), 255);
+            }
+            normal.SetPixels32(pixels);
+            normal.Apply();
+            var path = Path.Combine(Path.GetDirectoryName(original), Path.GetFileNameWithoutExtension(original) + "-difference.png");
+            File.WriteAllBytes(path, normal.EncodeToPNG());
+            return path;
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(normal);
+            UnityEngine.Object.DestroyImmediate(diagnostic);
+        }
+    }
+}

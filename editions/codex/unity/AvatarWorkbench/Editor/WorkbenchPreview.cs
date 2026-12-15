@@ -29,6 +29,67 @@ namespace AvatarWorkbench
             ["native"] = WorkbenchWindow.PreviewPart(simulationRoot, path),
             ["rendered"] = WorkbenchWindow.PreviewPart(clone, path)
         };
+        internal JObject FitSample(JObject request) => WorkbenchWindow.ReadFitSample(simulationRoot, request, gesture.State());
+        internal void AnchorFeet()
+        {
+            var animator = simulationRoot ? simulationRoot.GetComponent<Animator>() : null;
+            if (!animator || !animator.isHuman) throw new InvalidOperationException("FOOT_ANCHOR_UNAVAILABLE");
+            var joints = new[] { HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot, HumanBodyBones.LeftToes, HumanBodyBones.RightToes }
+                .Select(b => animator.GetBoneTransform(b)).Where(t => t).ToArray();
+            if (joints.Length < 2) throw new InvalidOperationException("FOOT_ANCHOR_UNAVAILABLE");
+            Pivot = joints.Aggregate(Vector3.zero, (sum, t) => sum + t.position) / joints.Length;
+        }
+        Transform RenderJoint(HumanBodyBones joint)
+        {
+            var animator = simulationRoot ? simulationRoot.GetComponent<Animator>() : null;
+            var t = animator && animator.isHuman ? animator.GetBoneTransform(joint) : null;
+            if (!t || !bones.TryGetValue(t, out var copy)) throw new InvalidOperationException("HUMANOID_JOINT_UNAVAILABLE: " + joint);
+            return copy;
+        }
+
+        void AimJoint(HumanBodyBones from, HumanBodyBones to, Vector3 direction)
+        {
+            var joint = RenderJoint(from);
+            joint.rotation = Quaternion.FromToRotation(RenderJoint(to).position - joint.position, clone.transform.TransformDirection(direction)) * joint.rotation;
+        }
+
+        internal void PrepareFitView(string stress, string anchor, float? distance)
+        {
+            if (!string.IsNullOrEmpty(stress))
+            {
+                if (stress == "elbow_left" || stress == "elbow_right") {
+                    bool left = stress == "elbow_left";
+                    var upper = left ? HumanBodyBones.LeftUpperArm : HumanBodyBones.RightUpperArm;
+                    var lower = left ? HumanBodyBones.LeftLowerArm : HumanBodyBones.RightLowerArm;
+                    float side = Mathf.Sign(clone.transform.InverseTransformDirection(RenderJoint(lower).position - RenderJoint(upper).position).x);
+                    AimJoint(upper, lower, new Vector3(.65f * side, .32f, .45f));
+                    AimJoint(lower, left ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand, new Vector3(.12f * side, .90f, .43f));
+                }
+                else if (stress == "seated") {
+                    AimJoint(HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, new Vector3(.08f, -.25f, .97f));
+                    AimJoint(HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, new Vector3(-.08f, -.25f, .97f));
+                    AimJoint(HumanBodyBones.LeftLowerLeg, HumanBodyBones.LeftFoot, new Vector3(0, -.99f, -.12f));
+                    AimJoint(HumanBodyBones.RightLowerLeg, HumanBodyBones.RightFoot, new Vector3(0, -.99f, -.12f));
+                }
+                else throw new ArgumentException("UNKNOWN_STRESS_POSE: elbow_left, elbow_right or seated.");
+                Dirty = true;
+            }
+            if (anchor == null && !distance.HasValue) return;
+            if (!Enum.TryParse(anchor, out HumanBodyBones joint) || joint == HumanBodyBones.LastBone || !Enum.IsDefined(typeof(HumanBodyBones), joint)
+                || !distance.HasValue || !(distance.Value >= .1f && distance.Value <= 4))
+                throw new ArgumentException("FIT_CAMERA: supply a humanoid focus_bone and distance in [0.1,4] metres.");
+            Pivot = RenderJoint(joint).position; Distance = distance.Value; autoFrame = false; Dirty = true;
+        }
+
+        internal Texture2D CaptureWithoutSkin(string path, Rect rect)
+        {
+            var part = clone.transform.Find(path);
+            var skin = part ? part.GetComponent<SkinnedMeshRenderer>() : null;
+            if (!skin || !skin.enabled || !skin.gameObject.activeInHierarchy) throw new InvalidOperationException("DIAGNOSTIC_RENDERER_NOT_VISIBLE: " + path);
+            try { skin.enabled = false; Dirty = true; Render(rect); return Capture(); }
+            finally { skin.enabled = true; Dirty = true; }
+        }
+
         Scene simulationScene;
         GameObject simulationRoot;
         readonly List<KeyValuePair<Renderer, Renderer>> liveRenderers = new List<KeyValuePair<Renderer, Renderer>>();

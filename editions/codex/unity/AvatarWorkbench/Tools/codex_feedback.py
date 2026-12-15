@@ -189,12 +189,43 @@ def save_lease(space, current, session, action, seconds):
 ACK_STATUSES = ("seen", "processing_feedback", "waiting_user", "addressed")
 
 
-def save_ack(space, path, entry, status, note, session, current):
+OBSERVATION_STATUSES = ("PASS", "FAIL", "NOT_RUN")
+
+
+def record_observations(entry, observations, session):
+    if not isinstance(observations, dict) or not set(observations) <= {"menu", "appearance"}:
+        raise ValueError("INVALID_OBSERVATIONS: use menu and/or appearance")
+    reports = dict(entry.get("observations") or {})
+    for key, observation in observations.items():
+        if not isinstance(observation, dict) or set(observation) != {"status", "note"}:
+            raise ValueError("INVALID_OBSERVATION: supply status and note for " + key)
+        state, note = observation["status"], observation["note"]
+        if not isinstance(state, str) or state not in OBSERVATION_STATUSES or not isinstance(note, str) or not 0 < len(note.strip()) <= 2000:
+            raise ValueError("INVALID_OBSERVATION: use PASS, FAIL or NOT_RUN and a 1–2000 character observation or reason")
+        if state != "NOT_RUN" and not (entry.get("candidate") or entry.get("target")):
+            raise ValueError("OBSERVATION_CANDIDATE_REQUIRED: this request has no recorded candidate or target")
+        reports[key] = {"status": state, "note": note.strip(), "session": session, "recorded_at": stamp()}
+    return reports
+
+
+def save_ack(space, path, entry, status, note, session, current, observations=None):
     if status not in ACK_STATUSES:
         raise ValueError("INVALID_STATUS")
     if status == "processing_feedback" and user_editing(space):
         raise ValueError("USER_EDITING: wait for the user to return control")
     gate = finish_gate(space, entry, status, note)
+    if observations is not None:
+        if status not in ("addressed", "waiting_user"):
+            raise ValueError("OBSERVATIONS_REQUIRE_ADDRESSED_OR_WAITING_USER")
+        # A new handoff may include fresh evidence after a previous closeout.
+        source = dict(entry, observations={}) if entry.get("status") == "addressed" and status == "waiting_user" else entry
+        try:
+            gate["observations"] = record_observations(source, observations, session)
+        except (TypeError, ValueError) as error:
+            if status != "waiting_user":
+                raise
+            # Optional evidence must never prevent the user from taking the editor.
+            gate["observation_warning"] = str(error)
     if status == "waiting_user":
         if not note.strip():
             raise ValueError("HANDOFF_NOTE_REQUIRED: name the candidate, next manual step and how to resume")
@@ -203,6 +234,11 @@ def save_ack(space, path, entry, status, note, session, current):
         if current.get("session") == session and current.get("active"):
             current.update(active=False, busy=False, updated_at=stamp())
             write(space / "consumer.json", current)
+    if entry.get("status") == "addressed" and status != "addressed":
+        # New work on the request invalidates conclusions about its previous state.
+        entry.pop("observations", None)
+        entry.pop("finish_check", None)
+    entry.pop("observation_warning", None)
     entry.update(status=status, reply=note, consumer_session=session,
                  execution_started=status == "processing_feedback", updated_at=stamp(), **gate)
     write(path, entry)
@@ -305,6 +341,10 @@ def main():
     parser.add_argument("--id")
     parser.add_argument("--status", choices=ACK_STATUSES)
     parser.add_argument("--note", default="")
+    parser.add_argument("--menu-check", nargs=2, metavar=("STATUS", "NOTE"),
+                        help="Record the menu operation and observation on this request's candidate (PASS/FAIL/NOT_RUN)")
+    parser.add_argument("--appearance-check", nargs=2, metavar=("STATUS", "NOTE"),
+                        help="Record the inspected view and observation on this request's candidate (PASS/FAIL/NOT_RUN)")
     parser.add_argument("--session")
     parser.add_argument("--lease", type=int, default=120)
     parser.add_argument("--value", choices=["true", "false"], default="true")
@@ -312,6 +352,8 @@ def main():
     parser.add_argument("--output", type=Path)
     parser.add_argument("--legacy-writers-stopped", action="store_true", help="Confirm all older writers on this binding have exited")
     args = parser.parse_args()
+    if (args.menu_check or args.appearance_check) and args.command != "ack":
+        parser.error("--menu-check and --appearance-check belong to ack")
     space = location(args.binding, args.storage)
     inbox = space / "feedback"
     if args.command == "path":
@@ -340,7 +382,9 @@ def main():
             if not args.id or not re.fullmatch(r"[a-f0-9]{32}", args.id) or not args.status:
                 parser.error("ack 需要真实 --id 与 --status")
             path = inbox / (args.id + ".json")
-            entry = save_ack(space, path, read(path), args.status, args.note, args.session, consumer)
+            observations = {key: {"status": pair[0], "note": pair[1]}
+                            for key, pair in (("menu", args.menu_check), ("appearance", args.appearance_check)) if pair}
+            entry = save_ack(space, path, read(path), args.status, args.note, args.session, consumer, observations or None)
             print(json.dumps(entry, ensure_ascii=False, indent=2))
             return
         if args.command == "busy" and consumer.get("session") != args.session:

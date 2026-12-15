@@ -23,6 +23,12 @@ class DistributionTests(unittest.TestCase):
         self.storage=base/'storage'
         for name in ('unity','dependencies/UnityMCP-VRC/UnityMCPPlugin','runtime/setup','tools'):
             shutil.copytree(SOURCE/name,self.root/name,ignore=shutil.ignore_patterns('__pycache__'))
+        manifest = installer.read(SOURCE/'unity/AVATAR_WORKBENCH_MANIFEST.json')
+        for name in manifest['payload_files']:
+            dest = self.root/'unity/AvatarWorkbench'/name
+            if not dest.is_file():
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(installer.workbench_source(SOURCE/'unity', name), dest)
         (self.project/'Assets').mkdir(parents=True)
         (self.project/'ProjectSettings').mkdir()
         (self.project/'ProjectSettings/ProjectVersion.txt').write_text('m_EditorVersion: 2022.3.22f1')
@@ -57,6 +63,19 @@ class DistributionTests(unittest.TestCase):
         files,report=self.plan()
         self.assertEqual(files,{})
         self.assertEqual(report['unity_mcp'],'EXISTING_REUSED')
+    def test_standalone_package_installs_author_routes_and_tests(self):
+        preview = subprocess.run([str(SOURCE/'runtime/python/python.exe'),
+                                  str(self.root/'unity/install_avatar_workbench.py'),
+                                  '--project', str(self.project)],
+                                 capture_output=True, check=True, encoding='utf-8')
+        self.assertIn('Editor/Authoring/AuthorWindow.FitRoutes.cs', json.loads(preview.stdout)['files'])
+        self.assertFalse((self.project/'Assets/AvatarWorkbench').exists())
+        self.install()
+        root = self.project/'Assets/AvatarWorkbench'
+        for name in ('Editor/Authoring/AuthorWindow.FitRoutes.cs',
+                     'Editor/Authoring/AuthorFootwearReview.FitGuide.cs',
+                     'Tests/Editor/AvatarWorkbench.Authoring.Tests.asmdef'):
+            self.assertEqual((root/name).read_bytes(), (self.root/'unity/AvatarWorkbench'/name).read_bytes())
     def test_preserves_unknown_unity_files_existing_guid_and_model_profiles(self):
         target=self.project/'Assets/AvatarWorkbench'
         target.mkdir()

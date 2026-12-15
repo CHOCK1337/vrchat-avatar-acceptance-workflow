@@ -1,41 +1,50 @@
 {
   "edition": "DSH",
-  "tag": "dsh-v0.3.7",
+  "tag": "dsh-v0.3.8",
   "repo_url": "https://github.com/CHOCK1337/vrchat-avatar-acceptance-workflow",
-  "source": "Built from this edition directory at the tagged commit with pinned portable runtimes; release records and git metadata are not part of the ZIP.",
+  "source": "Built from the corresponding edition source with pinned portable runtimes. Release records and git metadata are excluded from the ZIP.",
   "full_package": {
-    "file": "AvatarWorkbench_DSH_Full_v0.3.7_Win64_20261112.zip",
-    "sha256": "448f193a171f4664ad4f0d36b6135c64ffcdd8a8e25b233548dc30a2dd6aff9b",
-    "bytes": 55415218,
-    "manifest_files": 5724
+    "file": "AvatarWorkbench_DSH_Full_v0.3.8_Win64_20261215.zip",
+    "sha256": "0334448fe7cf6e739d6db94f6b0b7460b9a7ba7e50c4e070803e74b8f7526887",
+    "bytes": 56006628,
+    "manifest_files": 6001
   },
-  "workbench_version": "0.2.17-dsh",
-  "source_files_tracked": 283,
+  "workbench_version": "0.2.18-dsh",
+  "workflow_version": "0.3.5-dsh",
   "secret_pattern_findings": 0,
-  "exclusions": [
-    "portable runtime binaries and installed node_modules from git",
-    "private local configs, credentials, tasks, feedback, and avatar assets from both Git and clean installation ZIP"
-  ],
-  "evidence_boundary": "Package integrity and isolated tests do not certify every avatar or model service.",
+  "reviewed_third_party_files": 13,
+  "evidence_boundary": "The editor tests use controlled fixtures. The read-only MCP check uses an empty Unity registry. Neither is a VRChat client test.",
   "fresh_verification": {
-    "date": "2026-11-12",
-    "isolated_tests": 48,
+    "date": "2026-12-15",
+    "isolated_tests": 49,
     "result": "PASS",
     "command": "runtime/python/python.exe -X utf8 -B -m unittest discover -s verification -p \"test_*.py\"",
     "package_crc_and_manifest_hashes": "PASS",
-    "tests_run_from": "Extracted corresponding full distribution, with its bundled runtime",
-    "model_inference": "NOT_RUN",
-    "avatar_edit_build_upload": "NOT_RUN",
-    "unity_manual_handoff": "NOT_RUN: the five changed Workbench C# files are byte-identical to the Codex edition, which was exercised in Unity; offline compile PASS",
-    "previous_installer_upgrade": {
-      "previous": "dsh-v0.3.6",
-      "method": "new installer planned against the previous release's workbench files in an isolated project",
-      "workbench_files_updated": 9,
-      "user_file": "PRESERVED"
+    "tests_run_from": "Fresh extraction using the bundled runtime",
+    "unity_editor": "2022.3.22f1",
+    "vrchat_sdk": "3.10.4",
+    "editmode_passed": 256,
+    "editmode_shared_with": null,
+    "mcp_discovery": {
+      "avatarWorkbench": {
+        "tool": "workbench_status",
+        "listed": 9,
+        "version": "0.3.5-dsh",
+        "pass": true
+      },
+      "unityMCP": {
+        "tool": "list_unity_instances",
+        "listed": 9,
+        "pass": true
+      }
     },
+    "model_inference": "NOT_RUN",
+    "vrchat_client_T10": "SKIPPED",
+    "avatar_upload": "NOT_RUN",
+    "installer_check": "Updated from 0.3.7 with both Setup and the standalone updater. Config, GUID, and user files preserved, repeat apply unchanged.",
     "pinned_runtime_files_unchanged": 5444
   },
-  "previous_release": "dsh-v0.3.6",
+  "previous_release": "dsh-v0.3.7",
   "edition_directory": "editions/dsh",
-  "publication_scope": "Public source, installer, documentation and full package plus checksum; private screenshots and avatar source assets are not included."
+  "publication_scope": "Windows x64 full package and checksum. No avatar source, personal configuration, user screenshots or videos."
 }

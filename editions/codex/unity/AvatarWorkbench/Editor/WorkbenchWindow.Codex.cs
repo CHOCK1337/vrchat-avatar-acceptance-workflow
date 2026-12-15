@@ -68,7 +68,7 @@ namespace AvatarWorkbench
             string routeType = (string)entry["model_route"]?["type"] ?? "";
             if (routeType == "api") { SendSavedApiRequest(binding, entry); return; }
             ReturnControlForRequest(binding);
-            if (routeType == WorkbenchModels.DshHost) { SaveDshRequest(binding, entry); return; }
+            if (WorkbenchModels.IsInboxHost(routeType)) { SaveInboxRequest(binding, entry, routeType); return; }
             // Only an explicit Codex route (or a pre-route legacy record) may reach the Codex pipe.
             if (routeType.Length > 0 && routeType != WorkbenchModels.CodexHost)
             {
@@ -114,36 +114,34 @@ namespace AvatarWorkbench
                 if (!disposed && codexLifetime == lifetime) { sendingCodex = false; UpdateLabels(); RenderFeedback(); }
             }
         }
-        // This integration does not implement a DSH push channel: the workbench only writes the request into the same task inbox
-        // and leaves a waiting_dsh receipt. A notification log is not an automatic wake-up; nothing
-        // is started, resumed or woken here.
-        void SaveDshRequest(string binding, JObject entry)
+        // Inbox hosts receive the exact saved request when the user pastes the handoff in their chat.
+        void SaveInboxRequest(string binding, JObject entry, string host)
         {
             string id = WorkbenchData.Text(entry["id"]);
+            string name = WorkbenchModels.HostName(host);
+            bool antigravity = host == WorkbenchModels.AntigravityHost;
             string deliveryFile = WorkbenchCodex.DeliveryFile(binding, id);
             var receipt = new JObject { ["format"] = "avatar-workbench-delivery-v1", ["feedback_id"] = entry["id"]?.DeepClone(),
-                ["route"] = entry["model_route"]?.DeepClone(), ["state"] = "waiting_dsh", ["created_at"] = WorkbenchData.Now,
+                ["route"] = entry["model_route"]?.DeepClone(), ["state"] = antigravity ? "waiting_antigravity" : "waiting_dsh", ["created_at"] = WorkbenchData.Now,
                 ["pushed"] = false, ["automatic_wakeup"] = false,
-                ["note"] = "DSH 没有推送接口：请求已保存到同一任务收件箱，由 DSH 读取后把回复写回同一条反馈。本机读取，不自动唤醒，不起第二个客户端；通知日志不等于自动唤醒。" };
+                ["note"] = "已保存到任务收件箱。请在当前 " + name + " 会话粘贴接手指令。" };
             try { WorkbenchData.Write(deliveryFile, receipt); }
-            catch (Exception e) { Toast("请求已保存，但 DSH 回执未写入：" + e.Message + " 可稍后重试写入回执。"); UpdateLabels(); RenderFeedback(); return; }
-            // DSH has no push channel, so hand the user the takeover text right away instead of
-            // leaving it behind the More menu.
-            CopyDshInstruction(binding);
+            catch (Exception e) { Toast("请求已保存，" + name + " 回执写入失败：" + e.Message); UpdateLabels(); RenderFeedback(); return; }
+            if (antigravity) CopyAntigravityInstruction(binding, id); else CopyDshInstruction(binding);
             UpdateLabels(); RenderFeedback();
-            ToastReceipt("已发出，接手指令已复制：切到 DSH 按 Ctrl+V 发送，DSH 才会开始处理。", id);
+            ToastReceipt("请求已保存，接手指令已复制。切到 " + name + " 按 Ctrl+V 并发送。", id);
         }
         void RetryRequest(string binding, JObject entry)
         {
             var delivery = WorkbenchCodex.Delivery(binding, WorkbenchData.Text(entry["id"]));
             string routeType = (string)entry["model_route"]?["type"] ?? "";
-            bool api = routeType == "api", dsh = routeType == WorkbenchModels.DshHost;
+            bool api = routeType == "api", inbox = WorkbenchModels.IsInboxHost(routeType);
             string deliveryState = WorkbenchData.Text(delivery?["state"]), status = WorkbenchData.Text(entry["status"]);
             // Re-saving is only for a missing/failed receipt. Never push a DSH request back to unread
             // and never rewrite the route of an already delivered or already read request.
-            if (dsh && (deliveryState == "waiting_dsh" || status != "received")) return;
+            if (inbox && (deliveryState == "waiting_dsh" || deliveryState == "waiting_antigravity" || status != "received")) return;
             if (deliveryState == "accepted" || (status != "received" && !(api && status == "seen"))) return;
-            if (deliveryState == "unknown" && !UnityEditor.EditorUtility.DisplayDialog("发送回执未知", api ? "API 可能已经处理这条请求，但回执未保存。再次请求可能再次计费，请确认后重试。" : dsh ? "DSH 可能已经读取这条请求，但回执未保存。请先确认收件箱状态，再决定是否重新保存。" : "Codex 可能已经收到这条请求。请先查看会话，确认未收到后再重试，以免重复执行。", "确认后重试", "先保留原请求")) return;
+            if (deliveryState == "unknown" && !UnityEditor.EditorUtility.DisplayDialog("发送回执未知", api ? "API 可能已经处理这条请求，但回执未保存。再次请求可能再次计费，请确认后重试。" : inbox ? "请先检查收件箱中的读取状态，再决定是否重新保存。" : "Codex 可能已经收到这条请求。请先查看会话，确认未收到后再重试，以免重复执行。", "确认后重试", "先保留原请求")) return;
             SendSavedRequest(binding, entry);
         }
     }

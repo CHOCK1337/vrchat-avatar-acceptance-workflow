@@ -1,0 +1,9 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "vrchat-avatar-workbench",
+  "displayName": "VRChat 改模工作台",
+  "version": "0.1.0-preview.5",
+  "description": "通过本机 Workbench 与 Unity MCP 读取当前 Unity 工程的改模需求、复查并回写结果。",
+  "author": { "name": "CHOCK1337" },
+  "repository": "https://github.com/CHOCK1337/vrchat-avatar-acceptance-workflow"
+}

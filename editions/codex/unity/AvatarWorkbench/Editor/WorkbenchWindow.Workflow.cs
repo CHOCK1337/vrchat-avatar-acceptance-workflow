@@ -9,7 +9,7 @@ namespace AvatarWorkbench
     internal static class WorkbenchWorkflow
     {
         // Must equal package.json "version" + "-codex" and the payload manifest; verification/test_version.py checks it.
-        internal const string PluginVersion = "0.2.18-codex";
+        internal const string PluginVersion = "0.2.19-codex";
 
         // Read only the selected installed Skill of the CURRENT execution host. No installation,
         // configuration or project scan. DSH never falls back to the global Codex Skill.
@@ -20,8 +20,7 @@ namespace AvatarWorkbench
             var result = new JObject { ["plugin_version"] = PluginVersion, ["execution_host"] = host, ["ready"] = false };
             try
             {
-                string path = dsh ? WorkbenchModels.DshSkillPath : (string)WorkbenchModels.Read()["skill_path"];
-                if (string.IsNullOrWhiteSpace(path)) path = dsh ? "" : WorkbenchModels.DefaultSkill;
+                string path = WorkbenchModels.SkillPath(host);
                 if (dsh && string.IsNullOrWhiteSpace(path)) throw new IOException("尚未指定 DSH 自己的改模 Skill。" + WorkbenchModels.DshSkillHint);
                 path = Path.GetFullPath(path);
                 if (!File.Exists(path) || new FileInfo(path).Length > 32768) throw new IOException(dsh
@@ -87,8 +86,9 @@ namespace AvatarWorkbench
         {
             get
             {
-                if (WorkbenchModels.ExecutionHost == WorkbenchModels.DshHost)
-                    return "执行宿主：当前 DSH · 请求写入同一任务收件箱，不自动唤醒；DSH 读取后把回复写回同一条。";
+                string host = WorkbenchModels.ExecutionHost;
+                if (WorkbenchModels.IsInboxHost(host))
+                    return "执行宿主：" + WorkbenchModels.HostName(host) + "。提交后请把接手指令粘贴到该会话。";
                 return codexLink != null ? "执行宿主：当前 Codex · 已验证连接：" + WorkbenchData.Text(codexLink["title"]) : "执行宿主：当前 Codex · 发送时验证绑定的会话；未连接时仍保留请求。";
             }
         }

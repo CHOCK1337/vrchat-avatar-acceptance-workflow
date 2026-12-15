@@ -668,10 +668,20 @@ namespace AvatarWorkbench
                 if (!string.IsNullOrEmpty(reply)) { var r = Wrapped(WorkbenchModels.ReplyPrefix(entry["model_route"] as JObject) + WorkbenchUiRules.Short(reply, 135)); r.AddToClassList("aw-feedback-reply"); card.Add(r); }
                 else
                 {
-                    bool waitingDsh = routeType == WorkbenchModels.DshHost && status == "received";
-                    var r = Wrapped(waitingDsh ? "已发出，等 DSH 读取。还没在 DSH 粘贴接手指令的话，点下面的按钮再复制一次。" : routeType == WorkbenchModels.DshHost ? "DSH 已经接手，回复会显示在这里。" : "已保存。等 " + WorkbenchModels.RouteName(entry["model_route"] as JObject) + " 实际读取后更新状态。");
+                    string host = WorkbenchModels.RouteName(entry["model_route"] as JObject);
+                    bool waitingInbox = WorkbenchModels.IsInboxHost(routeType) && status == "received";
+                    var r = Wrapped(waitingInbox ? "已保存。请在 " + host + " 粘贴接手指令。"
+                        : "等 " + host + " 更新状态，回复会显示在这里。");
                     r.AddToClassList("aw-muted"); card.Add(r);
-                    if (waitingDsh) card.Add(MakeButton("复制给 DSH", () => { CopyDshInstruction(BindingPath); Toast("接手指令已复制：切到 DSH 按 Ctrl+V 发送。"); }, "copy-dsh-" + WorkbenchData.Text(entry["id"])));
+                    if (waitingInbox)
+                    {
+                        string feedbackId = WorkbenchData.Text(entry["id"]);
+                        card.Add(MakeButton("复制给 " + host, () => {
+                            if (routeType == WorkbenchModels.AntigravityHost) CopyAntigravityInstruction(BindingPath, feedbackId);
+                            else CopyDshInstruction(BindingPath);
+                            Toast("接手指令已复制。");
+                        }, "copy-" + routeType + "-" + feedbackId));
+                    }
                 }
                 if (status == "waiting_user")
                 {
@@ -693,7 +703,7 @@ namespace AvatarWorkbench
                 if (entry["image"] is JObject recorded) detail.Add(MakeButton("查看这条请求的原图", () => ShowRecordedImage(recorded), "request-image-" + WorkbenchData.Text(entry["id"])));
                 bool retryable = (status == "received" || (status == "seen" && routeType == "api"))
                     && deliveryState != "accepted" && deliveryState != "sending"
-                    && !(routeType == WorkbenchModels.DshHost && deliveryState == "waiting_dsh");
+                    && deliveryState != "waiting_dsh" && deliveryState != "waiting_antigravity";
                 if (retryable)
                     card.Add(MakeButton(WorkbenchModels.RetryLabel(entry["model_route"] as JObject), () => RetryRequest(BindingPath, entry), "retry-" + WorkbenchData.Text(entry["id"])));
                 // The reply gate attaches the Unity hand-in check, so problems show even when a reply omits them.
@@ -702,21 +712,48 @@ namespace AvatarWorkbench
                     string checkState = WorkbenchData.Text(check["status"]);
                     var checkErrors = (check["errors"] as JArray ?? new JArray()).OfType<JObject>().ToList();
                     var checkWarnings = (check["warnings"] as JArray ?? new JArray()).OfType<JObject>().ToList();
-                    var checkLine = Wrapped(checkState == "PASS" ? "收尾检查：通过" + (checkWarnings.Count > 0 ? "，有 " + checkWarnings.Count + " 条提醒" : "")
-                        : checkState == "FAIL" ? "收尾检查：还有 " + checkErrors.Count + " 个问题，展开“查看完整内容”"
-                        : "收尾检查：未运行（" + WorkbenchUiRules.Short(WorkbenchData.Text(check["reason"]), 60) + "）");
+                    var checkLine = Wrapped(checkState == "PASS" ? "静态结构检查：通过" + (checkWarnings.Count > 0 ? "，有 " + checkWarnings.Count + " 条提醒" : "")
+                        : checkState == "FAIL" ? "静态结构检查：还有 " + checkErrors.Count + " 个问题，展开“查看完整内容”"
+                        : "静态结构检查：未运行（" + WorkbenchUiRules.Short(WorkbenchData.Text(check["reason"]), 60) + "）");
                     checkLine.AddToClassList(checkState == "PASS" && checkWarnings.Count == 0 ? "aw-muted" : "aw-feedback-state"); card.Add(checkLine);
                     foreach (var issue in checkErrors) detail.Add(Wrapped("问题：" + WorkbenchData.Text(issue["detail"]) + "（" + WorkbenchData.Text(issue["path"]) + "）"));
                     foreach (var issue in checkWarnings) detail.Add(Wrapped("提醒：" + WorkbenchData.Text(issue["detail"]) + "（" + WorkbenchData.Text(issue["path"]) + "）"));
+                }
+                if (status == "addressed" && routeType != "api")
+                {
+                    if (!(entry["finish_check"] is JObject)) card.Add(Wrapped("静态结构检查：未记录"));
+                    var observations = entry["observations"] as JObject;
+                    string menu = ObservationLabel(observations?["menu"] as JObject, "菜单实测", detail);
+                    string appearance = ObservationLabel(observations?["appearance"] as JObject, "外观复查", detail);
+                    var summary = Wrapped("操作者记录 · " + menu + "　" + appearance);
+                    summary.AddToClassList("aw-feedback-reply"); card.Add(summary);
                 }
                 card.Add(detail); feedbackPanel.Add(card);
             }
             if (entries.Count > 5) feedbackPanel.Add(MakeButton(showAllFeedback ? "只看最近 5 条" : "显示最近 30 条", () => { showAllFeedback = !showAllFeedback; RenderFeedback(); }, "toggle-feedback-history"));
         }
+        static string ObservationLabel(JObject report, string label, Foldout detail)
+        {
+            string state = WorkbenchData.Text(report?["status"]);
+            string note = WorkbenchData.Text(report?["note"]);
+            if (string.IsNullOrWhiteSpace(note)) return label + "：未记录";
+            string result;
+            switch (state)
+            {
+                case "PASS": result = "通过"; break;
+                case "FAIL": result = "发现问题"; break;
+                case "NOT_RUN": result = "未测"; break;
+                default: return label + "：未记录";
+            }
+            detail.Add(Wrapped(label + "（操作者记录）：" + result + " · " + note));
+            return label + "：" + result;
+        }
+
         // Delivery receipt and consumer status are separate facts and stay separate words.
         static string ReceiptState(string status, string deliveryState)
         {
             if (status == "received" && deliveryState == "waiting_dsh") return "已发出 · 等 DSH 读取";
+            if (status == "received" && deliveryState == "waiting_antigravity") return "已保存 · 等 Antigravity 读取";
             if (status == "received" && deliveryState == "accepted") return "已发送 · 等待读取";
             if (status == "received" && deliveryState == "sending") return "正在发送";
             if (status == "received" && deliveryState == "failed") return "已保存 · 发送未完成";
@@ -726,16 +763,27 @@ namespace AvatarWorkbench
         void CopyInstruction()
         {
             CopyInstructionFor(BindingPath);
-            Toast(WorkbenchModels.Active == WorkbenchModels.DshHost
-                ? "DSH 接手指令已复制。粘贴到当前 DSH 会话后它才会读取；复制本身不会自动唤醒。"
-                : "指令已复制。粘贴到 Codex 后，它才能接手这些请求。");
+            string host = WorkbenchModels.HostName(WorkbenchModels.Active);
+            Toast("指令已复制。请粘贴到当前 " + host + " 会话并发送。");
         }
         void CopyInstructionFor(string binding)
         {
-            bool dsh = WorkbenchModels.Active == WorkbenchModels.DshHost;
-            if (dsh) { CopyDshInstruction(binding); return; }
+            if (WorkbenchModels.Active == WorkbenchModels.DshHost) { CopyDshInstruction(binding); return; }
+            if (WorkbenchModels.Active == WorkbenchModels.AntigravityHost) { CopyAntigravityInstruction(binding); return; }
             string workflow = "现有改模工作流";
             EditorGUIUtility.systemCopyBuffer = "请读取并处理改模工作台中尚未回应的请求。继续使用" + workflow + "和已连接的 UnityMCP，只读取一次相关收件箱，按每条请求的原话处理（需要改角色时在候选副本上改）；不更改 AI 模型、账号或权限设置，也不扩大测试范围。体型适配以本次要求和 compatibility 决定为准；缺字段也可在聊天指定。遇到手动接管先读下方工程模板的“用户接管与复查”，回写 waiting_user 交还编辑权，等用户发起复查。回复 addressed 前在 Unity 运行 WorkbenchFinishCheck 收尾检查（模板见下面的收尾检查模板路径），没修好的项在回复里写明。\n工程：" + WorkbenchData.Project + "\n绑定路径：" + binding + "\n反馈目录：" + WorkbenchData.Inbox(binding) + "\nSkill：" + WorkbenchModels.CodexSkillPath + "\n收尾检查模板：" + WorkbenchFinishCheck.GuidePath + "\n在实际安装的 AvatarWorkbench/Tools/codex_feedback.py 执行 inbox --task <以上绑定路径>。实际读取后回写 seen，处理中回写 processing_feedback，有答复后回写 addressed；这些状态都不等于修复通过。执行宿主：当前 Codex。此条接手指令本身不授予上传权限，也不会自动唤醒任何会话。";
+        }
+        void CopyAntigravityInstruction(string binding, string feedbackId = null)
+        {
+            EditorGUIUtility.systemCopyBuffer = "使用 " + WorkbenchModels.AntigravitySkillName
+                + " Skill 接手本工程的工作台请求。先调用 awb_workbench 的 workbench_status 和 awb_unity 的 list_unity_instances，匹配完整的工程路径。"
+                + "用 context_select 绑定下面的任务，再读取 task_read 和 feedback_read。使用 workbench_status 返回的 consumer_session 回执和租用编辑权。"
+                + "保留冻结候选与原图；经反馈读取验证后可用 feedback_image 看图。未测菜单或外观就分别记录未测。"
+                + "按请求原话和体型决定处理。如需人工，回写 waiting_user 交接。修改后先跑收尾检查再回复。"
+                + "在完成、交接或失败时释放自己的租约。本条指令只交接工作台请求。"
+                + "\n工程：" + WorkbenchData.Project + "\n绑定：" + binding + "\nSkill：" + WorkbenchModels.AntigravitySkillPath
+                + "\n收尾检查模板：" + WorkbenchFinishCheck.GuidePath
+                + (string.IsNullOrEmpty(feedbackId) ? "" : "\n反馈 ID（只处理这条）：" + feedbackId);
         }
         void CopyDshInstruction(string binding)
         {

@@ -92,17 +92,17 @@ namespace AvatarWorkbench
         void RefreshInfo()
         {
             if (workflow == null) return;
-            bool dsh = WorkbenchModels.ExecutionHost == WorkbenchModels.DshHost;
+            string host = WorkbenchModels.ExecutionHost;
+            string hostName = WorkbenchModels.HostName(host);
+            bool inbox = WorkbenchModels.IsInboxHost(host);
             var info = WorkbenchWorkflow.Describe();
             bool ready = (bool?)info["ready"] == true;
-            if (hostNote != null) hostNote.text = dsh
-                ? "保留外观与原有开关，交给当前 DSH 执行：只写入同一任务收件箱，不自动唤醒，由 DSH 用自己包内的 assemble-vrchat-avatar Skill 处理。"
-                : "保留外观与原有开关，交给当前 Codex 的 assemble-vrchat-avatar 改模流程执行。";
-            workflow.text = "工作台 " + WorkbenchWorkflow.PluginVersion + " · 执行宿主 " + (dsh ? "当前 DSH" : "当前 Codex")
+            if (hostNote != null) hostNote.text = "保留外观与原有开关，使用当前 " + hostName + " 的改模 Skill。";
+            workflow.text = "工作台 " + WorkbenchWorkflow.PluginVersion + " · 执行宿主 " + hostName
                 + " · 原改模工作流 " + WorkbenchData.Text(info["version"], "版本未知") + "\n" + (ready ? "成品优化步骤已接入" : WorkbenchData.Text(info["error"], "尚未接入"));
             workflow.tooltip = WorkbenchData.Text(info["path"]);
             connection.text = Resources.FindObjectsOfTypeAll<WorkbenchWindow>().FirstOrDefault()?.WorkflowConnection
-                ?? (dsh ? "请求发到当前 DSH 的同一任务收件箱；不自动唤醒，由 DSH 读取。" : "请求发到当前工作台绑定的 Codex；未连接时保存并提示接入。");
+                ?? (inbox ? "请求保存后请把接手指令粘贴到 " + hostName + "。" : "请求发到当前工作台绑定的 Codex；未连接时保存并提示接入。");
             check?.SetEnabled(ready && target);
             send?.SetEnabled(ready && target && !string.IsNullOrWhiteSpace(note));
         }
@@ -116,9 +116,7 @@ namespace AvatarWorkbench
                 var workbench = Resources.FindObjectsOfTypeAll<WorkbenchWindow>().First();
                 string original = checkOnly ? "确认收到优化入口标记，暂不修改模型。只核对 Tools、工作台版本和原改模工作流接入；禁止构建、改模或上传。" : note;
                 var entry = workbench.SubmitWorkflowRequest(target, original, measure, selectedTextures, checkOnly);
-                status.text = WorkbenchModels.ExecutionHost == WorkbenchModels.DshHost
-                    ? "已保存到 DSH 收件箱，等待 DSH 读取（不自动唤醒）。发送情况到工作台“看回复”查看。"
-                    : "已保存，等待 Codex 读取。发送情况到工作台“看回复”查看。";
+                status.text = "已保存，等待 " + WorkbenchModels.HostName(WorkbenchModels.ExecutionHost) + " 读取。进度可在工作台“看回复”查看。";
                 status.tooltip = (string)entry["id"];
             }
             catch (Exception e) { status.text = "尚未提交：" + e.Message; }

@@ -105,7 +105,8 @@ namespace AvatarWorkbench
                 int missing = GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(t.gameObject);
                 if (missing > 0) errors.Add(Issue("MISSING_SCRIPT", label + "/" + AnimationUtility.CalculateTransformPath(t, root.transform), missing + " 个组件脚本丢失。"));
             }
-            foreach (var c in root.GetComponentsInChildren<Component>(true).Where(c => c))
+            var components = root.GetComponentsInChildren<Component>(true);
+            foreach (var c in components.Where(c => c))
             {
                 string type = c.GetType().Name;
                 if (type == "ModularAvatarMergeAnimator" && !(Field(c, "animator") as Object))
@@ -115,15 +116,8 @@ namespace AvatarWorkbench
                     int empty = toggled.Cast<object>().Count(o => string.IsNullOrEmpty(Field(Field(o, "Object"), "referencePath") as string));
                     if (empty > 0) errors.Add(Issue("MA_TOGGLE_TARGET_EMPTY", Where(c), empty + " 个开关目标是空的。"));
                 }
-                else if (type == "ModularAvatarMenuItem" && c.gameObject.activeInHierarchy)
-                {
-                    var control = Field(c, "Control");
-                    bool submenu = Convert.ToString(Field(control, "type")) == "SubMenu";
-                    bool children = Convert.ToString(Field(c, "MenuSource")) == "Children";
-                    if (submenu && children && !c.transform.Cast<Transform>().Any(child => child.gameObject.activeSelf))
-                        warnings.Add(Issue("EMPTY_SUBMENU", Where(c), "子菜单下面没有任何项目。"));
-                }
             }
+            CheckChildMenus(root, label, components, errors, warnings);
             CheckBodyMasks(root, label, errors, warnings);
             if (string.IsNullOrEmpty(targetBase)) return;
             // Outfit meshes imported from another body's package keep that body's name in their asset path.
@@ -139,6 +133,84 @@ namespace AvatarWorkbench
                 var outfit = first.skin.transform; while (outfit.parent && outfit.parent != root.transform) outfit = outfit.parent;
                 warnings.Add(Issue("OTHER_BODY_MESH", label + "/" + outfit.name, model.Count() + " 个网格来自 " + first.other + " 体型的素材（" + model.Key + "），穿在 " + targetBase + " 上可能不贴合或有色差，请确认。"));
             }
+        }
+
+        // MA's MenuNodesUnder reads MenuSource on immediate children, including inactive objects.
+        // Both a Children submenu and a Menu Group can collect children of a different GameObject.
+        static void CheckChildMenus(GameObject avatar, string label, Component[] components, JArray errors, JArray warnings)
+        {
+            var collectors = new HashSet<Transform>();
+            var installers = new HashSet<Transform>();
+            Type menuSource = null;
+            foreach (var c in components)
+            {
+                if (!c) continue;
+                string type = c.GetType().FullName;
+                if (type == "nadena.dev.modular_avatar.core.ModularAvatarMenuInstaller")
+                {
+                    installers.Add(c.transform);
+                    continue;
+                }
+                GameObject target;
+                if (type == "nadena.dev.modular_avatar.core.ModularAvatarMenuItem"
+                    && Convert.ToString(Field(Field(c, "Control"), "type")) == "SubMenu"
+                    && Convert.ToString(Field(c, "MenuSource")) == "Children")
+                    target = Field(c, "menuSource_otherObjectChildren") as GameObject;
+                else if (type == "nadena.dev.modular_avatar.core.ModularAvatarMenuGroup")
+                    target = Field(c, "targetObject") as GameObject;
+                else continue;
+
+                Transform container = target ? target.transform : c.transform;
+                if (!container.IsChildOf(avatar.transform) || IsEditorOnlyMenuBranch(c.transform, avatar.transform)
+                    || IsEditorOnlyMenuBranch(container, avatar.transform)) continue;
+                collectors.Add(container);
+                if (menuSource == null)
+                    menuSource = c.GetType().Assembly.GetType("nadena.dev.modular_avatar.core.menu.MenuSource");
+            }
+            if (menuSource == null) return;
+
+            // Walk from actual sources, so unrelated geometry hierarchies cost no extra traversal.
+            var sources = new HashSet<Transform>(components.Where(c => c && menuSource.IsInstanceOfType(c)).Select(c => c.transform));
+            var empty = new HashSet<Transform>(collectors);
+            var missing = new HashSet<Transform>();
+            foreach (var source in sources)
+            {
+                for (Transform slot = source; slot != avatar.transform; slot = slot.parent)
+                {
+                    if (slot.CompareTag("EditorOnly")) break;
+                    // The first intervening source or referenced container owns its own children.
+                    if (slot != source && (sources.Contains(slot) || collectors.Contains(slot))) break;
+                    var parent = slot.parent;
+                    if (collectors.Contains(parent))
+                    {
+                        if (slot == source) empty.Remove(parent);
+                        else if (!installers.Contains(slot) && missing.Add(slot))
+                        {
+                            empty.Remove(parent);
+                            var shellPath = label + "/" + AnimationUtility.CalculateTransformPath(slot, avatar.transform);
+                            var itemPath = AnimationUtility.CalculateTransformPath(source, slot);
+                            errors.Add(Issue("MA_MENU_SOURCE_MISSING", shellPath, "此节点缺少 MA 菜单来源，下方的「" + itemPath
+                                + "」无法从这条菜单路径进入。若此处是分组，请参照正常槽位添加 MA Menu Item（SubMenu / Children）；若应平铺，使用 MA Menu Group 或把项目放到菜单来源的直接子级。"));
+                        }
+                        break;
+                    }
+                    // A descendant installer can contribute to a different point in the generated menu.
+                    if (installers.Contains(slot)) break;
+                }
+            }
+            foreach (var container in empty)
+                warnings.Add(Issue("EMPTY_SUBMENU", label + "/" + AnimationUtility.CalculateTransformPath(container, avatar.transform),
+                    "这个菜单来源的直接子级中没有可收集的 MA 菜单项目。"));
+        }
+
+        static bool IsEditorOnlyMenuBranch(Transform node, Transform root)
+        {
+            for (var t = node; t != null; t = t.parent)
+            {
+                if (t.CompareTag("EditorOnly")) return true;
+                if (t == root) break;
+            }
+            return false;
         }
 
         internal static string InferBase(GameObject root)

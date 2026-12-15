@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Reflection;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -105,6 +106,50 @@ namespace AvatarWorkbench
             filteredRootButtons = Array.CreateInstance(current.GetType().GetElementType(), current.Length - 2);
             Array.Copy(current, 2, filteredRootButtons, 0, filteredRootButtons.Length);
             setButtons.Invoke(menu, new object[] { filteredRootButtons, -1 });
+        }
+
+        internal static void ApplyControl(WorkbenchGesturePreview gesture, WorkbenchMenuControl control, float? value)
+        {
+            if (control.Type != "Toggle" && control.Type != "RadialPuppet")
+                throw new ArgumentException("FIT_CONTROL_TYPE: choose an author toggle or radial.");
+            if ((control.Type == "RadialPuppet") != value.HasValue || (value.HasValue && !(value >= 0 && value <= 1)))
+                throw new ArgumentException("FIT_CONTROL_VALUE: radial needs a value in [0,1], toggle takes no value.");
+            var menuType = WorkbenchGesturePreview.FindType("VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu");
+            if (menuType == null) throw new InvalidOperationException("MISSING_EXPRESSIONS_MENU");
+            var owner = ScriptableObject.CreateInstance(menuType);
+            var before = gesture.CaptureNativeMenuParameters();
+            try
+            {
+                using (var radial = new WorkbenchRadialPreview(gesture, owner, new VisualElement()))
+                {
+                    if (!radial.Ready) throw new InvalidOperationException(radial.Error);
+                    radial.suspended = false; // Release any submenu gates on disposal, including after a bad path.
+                    for (int i = 0; i < control.Route.Length; i++)
+                    {
+                        var slices = ((Array)radial.buttons.GetValue(radial.menu)).Cast<object>().Where(s => {
+                            var label = WorkbenchGesturePreview.Member(s, "Text");
+                            return WorkbenchGesturePreview.Plain(WorkbenchGesturePreview.Member(label, "_text") as string) == control.Route[i];
+                        }).ToArray();
+                        if (slices.Length != 1) throw new InvalidOperationException("NATIVE_SLICE_NOT_UNIQUE: " + control.Route[i]);
+                        var slice = slices[0];
+                        var type = slice.GetType();
+                        if (i == control.Route.Length - 1 && value.HasValue)
+                        {
+                            var sub = (string)RequiredMethod(type, "GetSubParameterName", typeof(int)).Invoke(slice, new object[] { 0 });
+                            if (string.IsNullOrEmpty(sub) || sub != control.SubParameter) throw new InvalidOperationException("RADIAL_SUBPARAMETER_MISSING");
+                            RequiredMethod(type, "SetControlValue").Invoke(slice, null);
+                            try { RequiredMethod(type, "SetSubValue", typeof(int), typeof(float)).Invoke(slice, new object[] { 0, value.Value }); }
+                            finally { RequiredMethod(type, "SetValue", typeof(float)).Invoke(slice, new object[] { 0f }); }
+                        }
+                        else
+                        {
+                            RequiredMethod(type, "OnClickStart").Invoke(slice, null);
+                            RequiredMethod(type, "OnClickEnd").Invoke(slice, null);
+                        }
+                    }
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(owner); gesture.CompleteNativeMenuInput(before); }
         }
 
         public bool DrawLayout()

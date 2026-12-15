@@ -1,23 +1,33 @@
 # VRChat Avatar Acceptance Workflow
 
-一个面向 VRChat / Unity 改模任务的可复用工作流。重点不是“生成很多报告”，而是把衣服、插件、菜单、胸部体型、穿模修复、性能优化和交付证据约束到同一个可验收流程里。
+Avatar Workbench 是面向 VRChat 改模的 Unity 编辑器工具。可以给角色装衣服和插件、检查菜单与穿模，也可以为不同本体维护同一件衣装的修正。
 
-当前版本：`0.3.0-rc1`
+## 下载工作台 · Windows x64
 
-## Unity 图形工作台与完整安装包
+按你正在用的客户端选一行。打开 Release，下载附件里的 **Full ZIP** 和同名 `.sha256`。GitHub 自动生成的 Source code 包不含便携运行环境。
 
-DSH 与 Codex 版在本仓库分别维护源码目录和 Release。需要直接安装的用户，请下载 Release 中的 **Full Windows x64 ZIP**，完整解压后按包内 `START_HERE.md` 运行 `Verify-Package.cmd`、`Setup.cmd` 和 `Doctor.cmd`。
-
-| 使用宿主 | 源码与文档 | 完整安装包 |
+| 使用宿主 | 安装说明 | 完整安装包 |
 |---|---|---|
-| DeepSeek Harness（DSH） | [`editions/dsh`](editions/dsh) | [DSH v0.3.7](https://github.com/CHOCK1337/vrchat-avatar-acceptance-workflow/releases/tag/dsh-v0.3.7) |
-| Codex | [`editions/codex`](editions/codex) | [Codex v0.1.8](https://github.com/CHOCK1337/vrchat-avatar-acceptance-workflow/releases/tag/codex-v0.1.8) |
+| Codex | [开始使用](editions/codex/START_HERE.md) | [Codex v0.1.9](https://github.com/CHOCK1337/vrchat-avatar-acceptance-workflow/releases/tag/codex-v0.1.9) |
+| DeepSeek Harness（DSH） | [开始使用](editions/dsh/START_HERE.md) | [DSH v0.3.8](https://github.com/CHOCK1337/vrchat-avatar-acceptance-workflow/releases/tag/dsh-v0.3.8) |
+| Google Antigravity | [本机工作区接入](editions/codex/antigravity/START_HERE.md) | [Antigravity v0.1.0-preview.5 · 预览版](https://github.com/CHOCK1337/vrchat-avatar-acceptance-workflow/releases/tag/antigravity-v0.1.0-preview.5) |
 
-安装包包含 Unity 工作台、两个 MCP、便携 Python/Node、配置模板、用户手册、Agent 手册和操作案例；GitHub 自动生成的 Source code ZIP 不含便携运行环境。更多说明见 [`editions/README.md`](editions/README.md)。
+完整解压到新的固定目录，先运行 `Verify-Package.cmd`。保存并关闭目标 Unity 工程，运行 `Setup.cmd`，再重开工程并按包内说明运行 `Doctor.cmd`。旧版用户请先看[升级说明](editions/README.md#upgrade)。
 
-DSH 通过“保存给 DSH”保存任务，首次接手需将指令粘贴到 DSH 会话；Codex 直送需绑定真实桌面会话。安装或连接成功之后，仍需在自己的工程内验收实际换装、腿部和动态。
+## 这次更新了什么
 
-工作台的日常改模按各 edition 的 Skill 执行。这两个正式版加入手动接管，支持在需求中指定已有的适配方法、提供改好的 Prefab，或由用户手动处理后交回复查。根目录的严格验收工具按下文的规范、脚本和测试独立运行。完整工作台随附的 UnityMCP-VRC 受 **CC BY-NC 4.0 非商业许可**约束，各版第三方说明随源码和安装包保留。
+- **跨本体穿衣。** 有作者提供的目标版时优先使用。两端有匹配的 Profile 时可以接入 MochiFitter，自行选择这次转换的 Prefab。没有 Profile 也可以用源衣装和两侧身体网格制作候选，随时另存副本继续手调。
+- **检查穿上和脱下的效果。** 在构建后的候选上切两轮换装菜单，换姿势检查袖口、鞋头和衣片。对照形态键联动和 PhysBone 表现，定位需要手修的部位。
+- **更新衣装时保留修正。** 在预览中调袖口、改颜色，按目标保存。提交前对照旧图和候选图，查看哪些变化来自源衣、哪些修正会保留。绑定冲突可以定位或丢弃候选，保留上次的有效结果。
+- **手动接手。** 在等待官方转换时点「停止等待，转到手动适配」，可以把已选素材带到手动窗口。日常改模时点「我来操作」，改完后交回复查。
+
+Unity 中打开 **Tools → Avatar Workbench → 作者工具**。详见[作者工具手册](editions/codex/docs/AUTHOR_TOOLS.md)、[跨本体操作步骤](editions/codex/skills/assemble-vrchat-avatar/references/cross-body-fit.md)和[三版接入与验证](editions/README.md)。
+
+完整包提供工作台、两个 MCP、便携 Python 和 Node。客户端、Unity、VRChat SDK、模型、衣装与适配插件由用户准备。随附 UnityMCP-VRC 受 **CC BY-NC 4.0 非商业许可**约束，请阅读包内第三方许可。
+
+## 独立验收工作流
+
+下面是仓库根目录的严格验收规范与命令行工具（`0.3.0-rc1`）。日常改模使用上方工作台及相应宿主的 Skill。
 
 ## 解决的问题
 

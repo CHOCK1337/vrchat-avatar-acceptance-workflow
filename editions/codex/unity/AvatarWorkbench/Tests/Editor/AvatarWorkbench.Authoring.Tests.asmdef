@@ -1,0 +1,7 @@
+{
+  "name": "AvatarWorkbench.Authoring.Tests",
+  "references": ["AvatarWorkbench.Editor"],
+  "includePlatforms": ["Editor"],
+  "optionalUnityReferences": ["TestAssemblies"],
+  "autoReferenced": false
+}
