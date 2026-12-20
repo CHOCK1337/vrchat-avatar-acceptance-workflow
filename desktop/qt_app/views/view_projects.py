@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSplitter,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -74,15 +75,15 @@ class ProjectsView(QWidget):
         panel = QFrame()
         panel.setProperty("panel", "true")
         lay = QVBoxLayout(panel)
-        lay.setContentsMargins(12, 11, 12, 10)
-        lay.setSpacing(9)
+        lay.setContentsMargins(18, 18, 18, 16)
+        lay.setSpacing(16)
 
         hdr = QHBoxLayout()
         ic = QLabel()
         ic.setPixmap(get_icon("folder", COLORS["accent"], 16).pixmap(16, 16))
         hdr.addWidget(ic)
-        t = QLabel("已接入工程")
-        t.setStyleSheet(f"font-size: 14px; font-weight: 700; color: {COLORS['text']};")
+        t = QLabel("本地工程")
+        t.setStyleSheet(f"font-size: 16px; font-weight: 600; color: {COLORS['text']};")
         hdr.addWidget(t)
         self._proj_count = QLabel("0")
         self._proj_count.setProperty("pill", "accent")
@@ -102,7 +103,7 @@ class ProjectsView(QWidget):
         host = QWidget()
         self._proj_lay = QVBoxLayout(host)
         self._proj_lay.setContentsMargins(0, 0, 4, 0)
-        self._proj_lay.setSpacing(9)
+        self._proj_lay.setSpacing(16)
         self._proj_lay.addStretch(1)
         scroll.setWidget(host)
         lay.addWidget(scroll, 1)
@@ -112,15 +113,15 @@ class ProjectsView(QWidget):
         panel = QFrame()
         panel.setProperty("panel", "true")
         lay = QVBoxLayout(panel)
-        lay.setContentsMargins(12, 11, 12, 10)
-        lay.setSpacing(9)
+        lay.setContentsMargins(18, 18, 18, 16)
+        lay.setSpacing(16)
 
         hdr = QHBoxLayout()
         ic = QLabel()
         ic.setPixmap(get_icon("shield", COLORS["cool"], 16).pixmap(16, 16))
         hdr.addWidget(ic)
-        t = QLabel("接入与维护")
-        t.setStyleSheet(f"font-size: 14px; font-weight: 700; color: {COLORS['text']};")
+        t = QLabel("连接客户端")
+        t.setStyleSheet(f"font-size: 16px; font-weight: 600; color: {COLORS['text']};")
         hdr.addWidget(t)
         hdr.addStretch(1)
         self._running_pill = QLabel("")
@@ -130,14 +131,9 @@ class ProjectsView(QWidget):
         lay.addLayout(hdr)
 
         cfg = QFrame()
-        cfg.setObjectName("OpsDeckCard")
-        cfg.setStyleSheet(
-            f"QFrame#OpsDeckCard {{ background: {COLORS['raised']}; border: 1px solid {COLORS['line']}; "
-            f"border-top: 2px solid {COLORS['cool']}; border-radius: 9px; }}"
-        )
         cl = QVBoxLayout(cfg)
-        cl.setContentsMargins(12, 10, 12, 10)
-        cl.setSpacing(8)
+        cl.setContentsMargins(0, 0, 0, 0)
+        cl.setSpacing(14)
 
         r1 = QHBoxLayout()
         lbl_ed = QLabel("客户端")
@@ -154,7 +150,8 @@ class ProjectsView(QWidget):
         self._ed_combo.currentIndexChanged.connect(self._sync_edition_opts)
         r1.addWidget(self._ed_combo)
         self._active_proj_lbl = QLabel("")
-        self._active_proj_lbl.setStyleSheet(f"color: {COLORS['faint']}; font-size: 11px; border: none; background: transparent;")
+        self._active_proj_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self._active_proj_lbl.setStyleSheet(f"color: {COLORS['faint']}; font-size: 12px; border: none; background: transparent;")
         r1.addWidget(self._active_proj_lbl, 1)
         cl.addLayout(r1)
 
@@ -165,24 +162,35 @@ class ProjectsView(QWidget):
         self._skill_edit = QLineEdit()
         self._skill_edit.setPlaceholderText("可选，默认使用配套技能")
         crl.addWidget(self._skill_edit, 1)
-        cl.addWidget(self._codex_row)
 
         self._dsh_row = QWidget()
         drl = QHBoxLayout(self._dsh_row)
         drl.setContentsMargins(0, 0, 0, 0)
-        drl.addWidget(QLabel("--dsh-home:"))
+        drl.addWidget(QLabel("DSH 目录"))
         self._dsh_home_edit = QLineEdit()
         self._dsh_home_edit.setPlaceholderText("留空使用默认 DSH Home")
         drl.addWidget(self._dsh_home_edit, 1)
-        drl.addWidget(QLabel("--profile:"))
+        drl.addWidget(QLabel("配置"))
         self._dsh_profile_edit = QLineEdit()
         self._dsh_profile_edit.setPlaceholderText("默认")
         self._dsh_profile_edit.setMaximumWidth(100)
         drl.addWidget(self._dsh_profile_edit)
-        cl.addWidget(self._dsh_row)
 
-        btn_grid = QGridLayout()
-        btn_grid.setSpacing(8)
+        setup = QHBoxLayout()
+        checks = QHBoxLayout()
+        self.more_options = QPushButton("更多设置  ▾")
+        self.more_options.setCheckable(True)
+        self.more_options.setProperty("variant", "ghost")
+        self.advanced = QFrame()
+        self.advanced.setProperty("card", "true")
+        extras = QVBoxLayout(self.advanced)
+        extras.addWidget(self._codex_row)
+        extras.addWidget(self._dsh_row)
+        maintenance = QHBoxLayout()
+        extras.addLayout(maintenance)
+        self.advanced.hide()
+        self.more_options.toggled.connect(self.advanced.setVisible)
+        self.more_options.toggled.connect(lambda opened: self.more_options.setText("收起设置  ▴" if opened else "更多设置  ▾"))
         self._op_buttons: dict[str, QPushButton] = {}
         specs = [
             ("verify", "校验安装包", "", False, "shield", COLORS["cool"], self._do_verify),
@@ -193,17 +201,25 @@ class ProjectsView(QWidget):
             ("rb_prev", "预览回滚", "", True, "undo", COLORS["warn"], lambda: self._do_rollback(False)),
             ("rb_apply", "执行回滚", "danger", True, "undo", COLORS["error"], self._confirm_rollback_apply),
         ]
-        for idx, (key, text, variant, _need_proj, iname, icol, fn) in enumerate(specs):
+        for key, text, variant, _need_proj, iname, icol, fn in specs:
             b = QPushButton(text)
             b.setIcon(get_icon(iname, icol, 13))
-            b.setMinimumHeight(30)
+            b.setMinimumHeight(38)
             if variant:
                 b.setProperty("variant", variant)
             b.clicked.connect(fn)
             self._op_buttons[key] = b
-            btn_grid.addWidget(b, idx // 3, 2 if idx == 6 else idx % 3)
-        cl.addLayout(btn_grid)
+            group = setup if key.startswith("setup") else checks if key.startswith("doc") else maintenance
+            group.addWidget(b)
+        cl.addLayout(setup)
+        checks.addWidget(self.more_options)
+        cl.addLayout(checks)
+        cl.addWidget(self.advanced)
         lay.addWidget(cfg)
+        result_title = QLabel("操作记录")
+        result_title.setProperty("role", "heading")
+        lay.addSpacing(8)
+        lay.addWidget(result_title)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -212,7 +228,7 @@ class ProjectsView(QWidget):
         res_host = QWidget()
         self._res_lay = QVBoxLayout(res_host)
         self._res_lay.setContentsMargins(0, 0, 4, 0)
-        self._res_lay.setSpacing(9)
+        self._res_lay.setSpacing(16)
         self._res_lay.addStretch(1)
         scroll.setWidget(res_host)
         lay.addWidget(scroll, 1)
@@ -250,7 +266,7 @@ class ProjectsView(QWidget):
         self._proj_count.setText(str(len(projs)))
 
         if not projs:
-            lbl = QLabel("尚未添加 Unity 工程\n点击右上角「添加 Unity 工程」通过系统目录框选择包含 Assets/ 与 ProjectSettings/ 的工程。")
+            lbl = QLabel("选择包含 Assets 和 ProjectSettings 的 Unity 工程目录。")
             lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lbl.setWordWrap(True)
             lbl.setStyleSheet(f"color: {COLORS['muted']}; padding: 36px 12px;")
@@ -264,22 +280,16 @@ class ProjectsView(QWidget):
             is_act = pp == active
             card = QFrame()
             card.setObjectName("ProjectCard")
-            if is_act:
-                card.setStyleSheet(
-                    f"QFrame#ProjectCard {{ background: {COLORS['accent_bg']}; border: 1px solid {COLORS['accent_line']}; "
-                    f"border-left: 3px solid {COLORS['fill']}; border-radius: 10px; }}"
-                )
-            else:
-                card.setStyleSheet(
-                    f"QFrame#ProjectCard {{ background: {COLORS['raised']}; border: 1px solid {COLORS['line']}; "
-                    f"border-radius: 10px; }}"
-                    f"QFrame#ProjectCard:hover {{ background: {COLORS['elevated']}; border-color: {COLORS['line_strong']}; }}"
-                )
+            card.setProperty("card", "true")
+            bg = COLORS["accent_bg"] if is_act else COLORS["raised"]
+            hover = COLORS["accent_bg_hover"] if is_act else COLORS["elevated"]
+            card.setStyleSheet(f"QFrame#ProjectCard {{ background:{bg}; border-radius:12px; }}"
+                               f"QFrame#ProjectCard:hover {{ background:{hover}; }}")
             card.setCursor(Qt.CursorShape.PointingHandCursor)
 
             cl = QVBoxLayout(card)
-            cl.setContentsMargins(12, 10, 12, 10)
-            cl.setSpacing(7)
+            cl.setContentsMargins(16, 15, 16, 15)
+            cl.setSpacing(10)
 
             top = QHBoxLayout()
             pic = QLabel()
@@ -287,7 +297,10 @@ class ProjectsView(QWidget):
             pic.setStyleSheet("border: none; background: transparent;")
             top.addWidget(pic)
             nm = QLabel(str(p.get("name") or pp))
-            nm.setStyleSheet(f"border: none; background: transparent; font-size: 14px; font-weight: 700; color: {COLORS['text']};")
+            nm.setStyleSheet(f"border: none; background: transparent; font-size: 16px; font-weight: 600; color: {COLORS['text']};")
+            nm.setToolTip(pp)
+            nm.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+            nm.setMinimumWidth(30)
             top.addWidget(nm)
             if is_act:
                 cp = QLabel("当前")
@@ -302,49 +315,46 @@ class ProjectsView(QWidget):
 
             path_lbl = QLabel(pp)
             path_lbl.setToolTip(pp)
-            path_lbl.setWordWrap(True)
-            path_lbl.setStyleSheet(f"border: none; background: transparent; color: {COLORS['faint']}; font-family: Consolas; font-size: 11px;")
+            path_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            path_lbl.setText(path_lbl.fontMetrics().elidedText(pp, Qt.ElideMiddle, 330))
+            path_lbl.setStyleSheet(f"border: none; background: transparent; color: {COLORS['faint']}; font-size: 12px;")
             cl.addWidget(path_lbl)
 
-            facts = QHBoxLayout()
-            facts.setSpacing(6)
-            p1 = QLabel(f"Unity {p.get('unity_version') or '未知'}")
-            p1.setProperty("pill", "muted")
-            wb = p.get("workbench_version")
-            p2 = QLabel(f"适配器 {wb or '未安装'}")
-            p2.setProperty("pill", "ok" if wb else "warn")
-            facts.addWidget(p1)
-            facts.addWidget(p2)
-            for h in (p.get("installed_hosts") or []):
-                hp = QLabel(str(h))
-                hp.setProperty("pill", "muted")
-                facts.addWidget(hp)
-            facts.addStretch(1)
-            cl.addLayout(facts)
+            installed = " / ".join({"codex": "Codex", "dsh": "DSH", "antigravity": "Antigravity"}.get(h, h)
+                                   for h in p.get("installed_hosts") or [])
+            version = p.get("workbench_version")
+            details = f"Unity {p.get('unity_version') or '未知'}    ·    {installed or '适配器'} {version or '未安装'}"
+            info = QLabel(details)
+            info.setToolTip(details)
+            info.setProperty("role", "muted")
+            info.setWordWrap(True)
+            cl.addWidget(info)
 
             foot = QHBoxLayout()
             foot.setSpacing(5)
             hl = QLabel("使用")
-            hl.setStyleSheet(f"border: none; background: transparent; color: {COLORS['faint']}; font-size: 11px;")
+            hl.setStyleSheet(f"border: none; background: transparent; color: {COLORS['faint']}; font-size: 12px;")
             foot.addWidget(hl)
             cur_host = p.get("active_host")
             for h in self.state.editions or ("codex", "dsh", "antigravity"):
                 hb = QPushButton({"codex": "Codex", "dsh": "DSH", "antigravity": "Antigravity"}[h])
-                hb.setFixedHeight(26)
+                hb.setFixedHeight(30)
                 hb.setProperty("compact", "true")
                 if cur_host == h:
                     hb.setProperty("variant", "primary")
                 hb.clicked.connect(lambda _c, path=pp, host=h: self._set_host(path, host))
                 foot.addWidget(hb)
             foot.addStretch(1)
-            b_open = QPushButton("打开目录")
+            b_open = QPushButton()
+            b_open.setToolTip("打开目录")
+            b_open.setAccessibleName("打开目录")
             b_open.setIcon(get_icon("external", COLORS["muted"], 11))
-            b_open.setFixedHeight(26)
+            b_open.setFixedHeight(30)
             b_open.setProperty("compact", "true")
             b_open.clicked.connect(lambda _c, path=pp: self.state.open_local_path(path))
             b_rm = QPushButton("移除")
-            b_rm.setProperty("variant", "danger")
-            b_rm.setFixedHeight(26)
+            b_rm.setProperty("variant", "ghost")
+            b_rm.setFixedHeight(30)
             b_rm.setProperty("compact", "true")
             b_rm.clicked.connect(lambda _c, path=pp: self._confirm_remove(path))
             foot.addWidget(b_open)
@@ -359,7 +369,7 @@ class ProjectsView(QWidget):
     def _render_results(self) -> None:
         _clear_layout(self._res_lay)
         if not self._results:
-            lbl = QLabel("尚未执行诊断或运维操作\n选择工程和客户端，先预览接入，再确认安装。")
+            lbl = QLabel("预览接入后，这里会列出工程中将要修改的文件。")
             lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lbl.setWordWrap(True)
             lbl.setStyleSheet(f"color: {COLORS['faint']}; padding: 32px;")
@@ -394,7 +404,7 @@ class ProjectsView(QWidget):
             top.addWidget(pill)
             top.addStretch(1)
             ts = QLabel(str(rec.get("time") or ""))
-            ts.setStyleSheet(f"border: none; background: transparent; color: {COLORS['faint']}; font-size: 11px;")
+            ts.setStyleSheet(f"border: none; background: transparent; color: {COLORS['faint']}; font-size: 12px;")
             top.addWidget(ts)
             cl.addLayout(top)
 
@@ -411,13 +421,13 @@ class ProjectsView(QWidget):
             if summary_bits:
                 sl = QLabel(" · ".join(summary_bits))
                 sl.setWordWrap(True)
-                sl.setStyleSheet(f"border: none; background: transparent; color: {COLORS['muted']}; font-size: 11px;")
+                sl.setStyleSheet(f"border: none; background: transparent; color: {COLORS['muted']}; font-size: 12px;")
                 cl.addWidget(sl)
 
             for fl in (data.get("failures") or [])[:8]:
                 fl_lbl = QLabel(f"• {fl}")
                 fl_lbl.setWordWrap(True)
-                fl_lbl.setStyleSheet(f"border: none; background: transparent; color: {COLORS['error']}; font-size: 11px;")
+                fl_lbl.setStyleSheet(f"border: none; background: transparent; color: {COLORS['error']}; font-size: 12px;")
                 cl.addWidget(fl_lbl)
 
             stages = data.get("stages")
@@ -436,7 +446,7 @@ class ProjectsView(QWidget):
                 log_box = QPlainTextEdit(raw)
                 log_box.setReadOnly(True)
                 log_box.setFixedHeight(112)
-                log_box.setStyleSheet("font-family: Consolas, monospace; font-size: 11px;")
+                log_box.setStyleSheet("font-family: Consolas, monospace; font-size: 12px;")
                 log_box.setVisible(bool(rec.get("expanded")))
                 btn_log = QPushButton("收起原始日志" if rec.get("expanded") else "展开原始日志")
                 btn_log.setProperty("variant", "ghost")
@@ -576,7 +586,7 @@ class ProjectsView(QWidget):
         try:
             self.state.register_project(folder)
             self.state.set_active_project(folder)
-            self.state.notify("已接入工程", "ok")
+            self.state.notify("本地工程", "ok")
         except Exception as exc:
             self.state.notify(str(exc), "error")
 

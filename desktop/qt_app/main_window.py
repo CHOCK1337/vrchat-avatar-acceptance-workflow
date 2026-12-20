@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 
 from qt_app.icons import get_icon
 from qt_app.views.view_daily import DailyView
-from qt_app.studio import motion, transition, Pattern
+from qt_app.studio import motion, transition, Pattern, welcome
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QCheckBox
 from qt_app.state import AppState
@@ -36,12 +36,13 @@ from qt_app.workers import run_async
 from services import updater_service
 
 NAV_ITEMS = [
-    ("workbench", "改模工作台", "workbench"),
-    ("library", "素材库", "library"),
-    ("daily", "BOOTH 日报", "sparkles"),
-    ("booth", "BOOTH 搜衣", "booth"),
-    ("authoring", "作者复核", "authoring"),
-    ("projects", "工程与诊断", "projects"),
+    ("home","首页","home"),
+    ("workbench","改模工作台","workbench"),
+    ("projects","工程管理","folder"),
+    ("authoring","作者复核","sliders"),
+    ("library","素材库","cube"),
+    ("daily","BOOTH 日报","daily"),
+    ("booth","BOOTH 搜衣","search"),
 ]
 
 
@@ -51,7 +52,7 @@ class MainWindow(QMainWindow):
         state: AppState,
         *,
         icon_path: Path | None = None,
-        initial_tab: str = "workbench",
+        initial_tab: str = "home",
         auto_check_updates: bool = True,
         open_update_dialog_on_show: bool = False,
     ) -> None:
@@ -76,18 +77,18 @@ class MainWindow(QMainWindow):
         central = QWidget(self)
         central.setObjectName("CentralRoot")
         self.setCentralWidget(central)
-        root_layout = QVBoxLayout(central)
+        root_layout = QHBoxLayout(central)
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
 
-        root_layout.addWidget(self._build_topbar(icon_path))
-
-        body = QHBoxLayout()
-        body.setContentsMargins(0, 0, 0, 0)
+        root_layout.addWidget(self._build_nav_rail())
+        body = QVBoxLayout()
+        body.setContentsMargins(24,0,24,24)
         body.setSpacing(0)
-        body.addWidget(self._build_nav_rail())
+        body.addWidget(self._build_topbar(icon_path))
 
         self.stack = QStackedWidget(central)
+        self._views["home"] = welcome(state,self._on_browse_project)
         self._views["workbench"] = WorkbenchView(state, self.stack)
         self._views["library"] = LibraryView(state, self.stack)
         self._views["daily"] = DailyView(state, self.stack)
@@ -99,7 +100,7 @@ class MainWindow(QMainWindow):
         body.addWidget(self.stack, 1)
         root_layout.addLayout(body, 1)
 
-        root_layout.addWidget(self._build_status_bar())
+        self._build_status_bar()
 
         self._toast_timer = QTimer(self)
         self._toast_timer.setSingleShot(True)
@@ -130,168 +131,135 @@ class MainWindow(QMainWindow):
                 if settings.get("auto_check_on_startup", True):
                     QTimer.singleShot(1500, self._run_background_update_check)
 
-    def _build_topbar(self, icon_path: Path | None) -> QWidget:
-        bar = QFrame(self)
+    def _build_topbar(self,icon_path):
+        bar = QFrame()
         bar.setObjectName("TopBar")
-        bar.setFixedHeight(58)
-        lay = QHBoxLayout(bar)
-        lay.setContentsMargins(16, 8, 16, 8)
-        lay.setSpacing(10)
-
-        if icon_path and icon_path.is_file():
-            logo = QLabel(bar)
-            pm = QPixmap(str(icon_path))
-            if not pm.isNull():
-                logo.setPixmap(
-                    pm.scaled(30, 30, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-                )
-            lay.addWidget(logo)
-
-        title_col = QVBoxLayout()
-        title_col.setSpacing(1)
-        title_row = QHBoxLayout()
-        title_row.setSpacing(6)
-        title_lbl = QLabel("Avatar Workbench", bar)
-        title_lbl.setProperty("role", "title")
-        ver_pill = QLabel(f"v{self.state.app_version}", bar)
-        ver_pill.setProperty("pill", "muted")
-        title_row.addWidget(title_lbl)
-        title_row.addWidget(ver_pill)
-        title_row.addStretch(1)
-        sub_lbl = QLabel("VRChat 改模工作台", bar)
-        sub_lbl.setProperty("role", "faint")
-        title_col.addLayout(title_row)
-        title_col.addWidget(sub_lbl)
-        lay.addLayout(title_col)
-
-        lay.addSpacing(10)
-
-        proj_lbl = QLabel("工程", bar)
-        proj_lbl.setProperty("role", "muted")
-        lay.addWidget(proj_lbl)
-
-        self.project_combo = QComboBox(bar)
-        self.project_combo.setMinimumWidth(144)
+        bar.setFixedHeight(80)
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(0,0,0,0)
+        row.setSpacing(12)
+        self.heading=QLabel()
+        self.heading.setProperty("role","display")
+        row.addWidget(self.heading)
+        row.addStretch()
+        self.project_combo=QComboBox()
+        self.project_combo.setMinimumWidth(130)
+        self.project_combo.setMaximumWidth(220)
         self.project_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.project_combo.setMinimumContentsLength(14)
-        self.project_combo.setMaximumWidth(340)
+        self.project_combo.setMinimumContentsLength(13)
         self.project_combo.currentIndexChanged.connect(self._on_project_combo_changed)
-        lay.addWidget(self.project_combo)
-
-        btn_add_proj = QPushButton("添加工程", bar)
-        btn_add_proj.setIcon(get_icon("folder", COLORS["muted"], 14))
-        btn_add_proj.setIconSize(QSize(14, 14))
-        btn_add_proj.clicked.connect(self._on_browse_project)
-        lay.addWidget(btn_add_proj)
-
-        self.unity_pill = QLabel("未选择工程", bar)
-        self.unity_pill.setProperty("pill", "muted")
-        lay.addWidget(self.unity_pill)
-
-        self.host_pill = QLabel("宿主：-", bar)
+        row.addWidget(self.project_combo)
+        self.unity_pill = QLabel()
+        self.host_pill = QLabel()
         self.host_pill.setProperty("pill", "cool")
-        lay.addWidget(self.host_pill)
-
-        lay.addStretch(1)
-
-        self.staging_btn = QPushButton("已选素材 0", bar)
-        self.staging_btn.setProperty("variant", "ghost")
-        self.staging_btn.setIcon(get_icon("package", COLORS["muted"], 14))
-        self.staging_btn.setIconSize(QSize(14, 14))
-        self.staging_btn.clicked.connect(lambda: self.switch_tab("workbench"))
-        lay.addWidget(self.staging_btn)
-
-        self.update_btn = QPushButton("检查更新", bar)
+        row.addWidget(self.unity_pill, 0, Qt.AlignVCenter)
+        row.addWidget(self.host_pill, 0, Qt.AlignVCenter)
+        self.staging_btn=QPushButton()
+        self.staging_btn.setIcon(get_icon("package",COLORS["muted"],18))
+        self.staging_btn.setIconSize(QSize(18,18))
+        self.staging_btn.setCursor(Qt.PointingHandCursor)
+        self.staging_btn.setProperty("variant","ghost")
+        self.staging_btn.clicked.connect(lambda:self.switch_tab("workbench"))
+        row.addWidget(self.staging_btn)
+        self.update_btn=QPushButton("  检查更新")
         self.update_btn.setObjectName("UpdateBadgeBtn")
-        self.update_btn.setProperty("update_state", "idle")
-        self.update_btn.setIcon(get_icon("update", COLORS["muted"], 14))
-        self.update_btn.setIconSize(QSize(14, 14))
-        self.update_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.update_btn.clicked.connect(lambda: self.open_update_dialog(auto_check=True))
-        lay.addWidget(self.update_btn)
+        self.update_btn.setProperty("update_state","idle")
+        self.update_btn.setIcon(get_icon("update",COLORS["muted"],16))
+        self.update_btn.setIconSize(QSize(16,16))
+        self.update_btn.setMinimumHeight(36)
+        self.update_btn.setCursor(Qt.PointingHandCursor)
+        self.update_btn.clicked.connect(lambda:self.open_update_dialog(auto_check=True))
+        row.addWidget(self.update_btn)
         return bar
 
-    def _build_nav_rail(self) -> QWidget:
-        rail = QFrame(self)
+    def _build_nav_rail(self):
+        rail=QFrame()
+        self._rail = rail
         rail.setObjectName("NavRail")
-        rail.setFixedWidth(184)
-        lay = QVBoxLayout(rail)
-        lay.setContentsMargins(12, 16, 12, 14)
-        lay.setSpacing(6)
-
-        sec_lbl = QLabel("工作区", rail)
-        sec_lbl.setProperty("role", "section")
-        sec_lbl.setContentsMargins(10, 0, 0, 4)
-        lay.addWidget(sec_lbl)
-
-        group = QButtonGroup(self)
-        group.setExclusive(True)
-        self._nav_group = group
-
-        for key, title, icon_name in NAV_ITEMS:
-            btn = QPushButton(title, rail)
+        rail.setFixedWidth(204)
+        col=QVBoxLayout(rail)
+        col.setContentsMargins(16,24,16,24)
+        col.setSpacing(6)
+        brand=QHBoxLayout()
+        brand.setContentsMargins(6,0,0,0)
+        brand.setSpacing(10)
+        mark=QLabel()
+        mark.setPixmap(get_icon("mark",COLORS["fill"],40).pixmap(40,40))
+        name=QLabel("Avatar\nWorkbench")
+        name.setStyleSheet("font-family:'Segoe UI';font-size:17px;font-weight:700;")
+        brand.addWidget(mark)
+        self._wide_only = [name]
+        brand.addWidget(name)
+        brand.addStretch()
+        col.addLayout(brand)
+        self._nav_group=QButtonGroup(self)
+        self._nav_group.setExclusive(True)
+        for key,name,icon in NAV_ITEMS:
+            if key in ("home","library"):
+                col.addSpacing(20)
+                group=QLabel("工作区" if key=="home" else "素材与发现")
+                group.setContentsMargins(14,0,0,6)
+                group.setProperty("role","section")
+                self._wide_only.append(group)
+                col.addWidget(group)
+            btn=QPushButton("   "+name)
+            btn.setToolTip(name)
+            btn.setAccessibleName(name)
             btn.setCheckable(True)
-            btn.setProperty("nav", "true")
-            btn.setIcon(get_icon(icon_name, COLORS["muted"], 16))
-            btn.setIconSize(QSize(16, 16))
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.clicked.connect(lambda _checked=False, k=key: self.switch_tab(k))
-            group.addButton(btn)
-            self._nav_buttons[key] = btn
-            self._nav_icon_names[key] = icon_name
-            lay.addWidget(btn)
-
-        lay.addStretch(1)
-
-        movement = QCheckBox("界面动效")
+            btn.setFixedHeight(44)
+            btn.setProperty("nav","true")
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setIconSize(QSize(20,20))
+            btn.clicked.connect(lambda _checked=False,k=key:self.switch_tab(k))
+            self._nav_group.addButton(btn)
+            self._nav_buttons[key]=btn
+            self._nav_icon_names[key]=icon
+            col.addWidget(btn)
+        col.addStretch()
+        movement=QCheckBox("界面动效")
+        movement.setStyleSheet("padding-left:14px;")
         movement.setChecked(motion())
         def toggle(enabled):
-            QSettings("AvatarWorkbench", "Studio").setValue("motion", enabled)
+            QSettings("AvatarWorkbench","Studio").setValue("motion",enabled)
             for illustration in self.findChildren(Pattern):
                 if enabled and illustration.isVisible():
                     illustration.anim.start()
                 else:
                     illustration.anim.stop()
         movement.toggled.connect(toggle)
-        lay.addWidget(movement)
-        lay.addSpacing(8)
-
-        ed_card = QFrame(rail)
-        ed_card.setObjectName("EditionSummaryCard")
-        ed_lay = QVBoxLayout(ed_card)
-        ed_lay.setContentsMargins(12, 10, 12, 10)
-        ed_lay.setSpacing(4)
-        ed_title = QLabel("已安装的适配器", ed_card)
-        ed_title.setProperty("role", "muted")
-        ed_lay.addWidget(ed_title)
-        if self.state.editions:
-            for info in self.state.editions.values():
-                row = QLabel(f"{info['label']}  {info['version'].replace('-preview.', ' p')}", ed_card)
-                row.setToolTip(info['version'])
-                row.setProperty("role", "faint")
-                row.setWordWrap(True)
-                ed_lay.addWidget(row)
-        else:
-            ed_lay.addWidget(QLabel("未检测到配套发行包", ed_card))
-        lay.addWidget(ed_card)
+        self._motion_toggle = movement
+        movement.setToolTip("界面动效")
+        movement.setAccessibleName("界面动效")
+        col.addWidget(movement)
+        col.addSpacing(12)
+        label=QLabel(f"Desktop   {self.state.app_version}")
+        label.setContentsMargins(14,0,0,0)
+        label.setStyleSheet("font: 12px 'Segoe UI'; color:#82828e;")
+        self._wide_only.append(label)
+        col.addWidget(label)
         return rail
 
-    def _build_status_bar(self) -> QWidget:
-        bar = QFrame(self)
-        bar.setObjectName("StatusBarFrame")
-        bar.setFixedHeight(30)
-        lay = QHBoxLayout(bar)
-        lay.setContentsMargins(16, 2, 16, 2)
-        lay.setSpacing(10)
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        compact = event.size().width() < 1180
+        if getattr(self, "_compact", None) == compact:
+            return
+        self._compact = compact
+        self._rail.setFixedWidth(84 if compact else 204)
+        for item in self._wide_only:
+            item.setVisible(not compact)
+        for button in self._nav_buttons.values():
+            button.setText("" if compact else "   " + button.accessibleName())
+        self._motion_toggle.setText("" if compact else "界面动效")
 
-        self.status_label = QLabel("就绪", bar)
-        self.status_label.setProperty("role", "muted")
-        lay.addWidget(self.status_label, 1)
-
-        ver_label = QLabel(f"Avatar Workbench v{self.state.app_version}", bar)
-        ver_label.setProperty("role", "faint")
-        lay.addWidget(ver_label)
-        return bar
+    def _build_status_bar(self):
+        self.status_label = QLabel(self)
+        self.status_label.setTextFormat(Qt.PlainText)
+        self.status_label.setWordWrap(True)
+        self.status_label.setAlignment(Qt.AlignCenter)
+        self.status_label.setMaximumWidth(660)
+        self.status_label.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.status_label.hide()
 
     def switch_tab(self, tab_key: str) -> None:
         if tab_key not in self._views:
@@ -300,7 +268,9 @@ class MainWindow(QMainWindow):
             active = key == tab_key
             btn.setChecked(active)
             color = COLORS["accent"] if active else COLORS["muted"]
-            btn.setIcon(get_icon(self._nav_icon_names[key], color, 16))
+            btn.setIcon(get_icon(self._nav_icon_names[key], color, 20))
+            if active:
+                self.heading.setText(btn.accessibleName())
         widget = self._views[tab_key]
         transition(self.stack, widget)
         if hasattr(widget, "on_activated"):
@@ -426,6 +396,7 @@ class MainWindow(QMainWindow):
 
     def _update_project_pills(self) -> None:
         proj = self.state.active_project_dict()
+        self.project_combo.setVisible(bool(proj))
         self.unity_pill.setVisible(bool(proj))
         self.host_pill.setVisible(bool(proj))
         if not proj:
@@ -451,7 +422,7 @@ class MainWindow(QMainWindow):
 
     def _update_staging_badge(self, resources: list, booth_refs: list) -> None:
         total = len(resources) + len(booth_refs)
-        self.staging_btn.setText(f"已选素材 {total}")
+        self.staging_btn.setText(f"  已选素材  {total}")
 
     def _show_toast(self, msg: str, level: str) -> None:
         color_map = {
@@ -461,10 +432,14 @@ class MainWindow(QMainWindow):
             "info": COLORS["accent_text"],
         }
         col = color_map.get(level, COLORS["text"])
-        self.status_label.setStyleSheet(f"color: {col}; font-weight: 600;")
+        self.status_label.setStyleSheet("background:#282634;color:#ffffff;padding:12px 20px;border-radius:10px;font-size:14px;")
         self.status_label.setText(msg)
+        self.status_label.adjustSize()
+        self.status_label.move((self.width()-self.status_label.width())//2,
+                               self.height()-self.status_label.height()-24)
+        self.status_label.show()
+        self.status_label.raise_()
         self._toast_timer.start(4500)
 
     def _reset_status_bar(self) -> None:
-        self.status_label.setStyleSheet("")
-        self.status_label.setText("就绪")
+        self.status_label.hide()

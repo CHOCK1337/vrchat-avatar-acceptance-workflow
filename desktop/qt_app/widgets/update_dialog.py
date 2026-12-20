@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from services import updater_service
-from ..icons import get_emblem_pixmap, get_icon
+from ..icons import get_icon
 from ..state import AppState
 from ..theme import COLORS, apply_dark_titlebar
 from ..workers import run_async
@@ -79,7 +79,7 @@ class UpdateDialog(QDialog):
         hl.setSpacing(12)
 
         emblem = QLabel()
-        emblem.setPixmap(get_emblem_pixmap("update_sparkle", 64))
+        emblem.setPixmap(get_icon("mark", COLORS["fill"], 56).pixmap(56, 56))
         emblem.setFixedSize(64, 64)
         emblem.setStyleSheet("border: none; background: transparent;")
         hl.addWidget(emblem)

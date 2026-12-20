@@ -84,13 +84,17 @@ class ImageCompareWidget(QWidget):
 
         outer = QRectF(self.rect())
         painter.setPen(QPen(QColor("#2d3545"), 1.0))
-        painter.setBrush(QColor("#0d1015"))
+        if self._before is None and self._after is None:
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor("#f7f7fa"))
+        else:
+            painter.setBrush(QColor("#0d1015"))
         painter.drawRoundedRect(outer.adjusted(0.5, 0.5, -0.5, -0.5), 10.0, 10.0)
 
         if self._before is None and self._after is None:
             painter.setPen(QColor("#798599"))
             painter.setFont(QFont("Microsoft YaHei UI", 10))
-            painter.drawText(outer, Qt.AlignmentFlag.AlignCenter, "暂无前后对比快照（在 Unity 工程生成 preview-evidence 后即可拖动卷帘对比）")
+            painter.drawText(outer, Qt.AlignmentFlag.AlignCenter, "在 Unity 中生成预览截图后，即可拖动查看改模前后的差异。")
             painter.end()
             return
 

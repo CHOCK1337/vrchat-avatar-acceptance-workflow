@@ -16,7 +16,7 @@ class Photo(QPushButton):
         self.setCursor(Qt.PointingHandCursor)
         self.setAccessibleName("在 BOOTH 打开 " + title)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.setFixedHeight(144)
+        self.setFixedHeight(174)
         self.pic = QPixmap()
         self.msg = "加载图片…"
         self.zoom = QVariantAnimation(self)
@@ -60,6 +60,33 @@ class Photo(QPushButton):
         p.end()
 
 
+class ProductName(QLabel):
+    """Wrap CJK titles to exactly two lines, keeping the complete title in the tooltip."""
+
+    def __init__(self, title):
+        super().__init__()
+        self.title = " ".join(title.split())
+        self.setTextFormat(Qt.PlainText)
+        self.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.setAccessibleName(self.title)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        fm = self.fontMetrics()
+        width = self.contentsRect().width()
+        first = fm.elidedText(self.title, Qt.ElideRight, width)
+        if first == self.title:
+            self.setText(first)
+        else:
+            # Measure the actual prefix to avoid splitting Unicode surrogate pairs.
+            end = 0
+            while end < len(self.title) and fm.horizontalAdvance(self.title[:end+1]) <= width:
+                end += 1
+            if end and self.title[end:end+1] in ("】", "）", "」", "、", "。", ")", "]"):
+                end -= 1
+            self.setText(self.title[:end] + "\n" + fm.elidedText(self.title[end:].lstrip(), Qt.ElideRight, width))
+
+
 class DailyView(QWidget):
     def __init__(self, state, parent=None):
         super().__init__(parent)
@@ -71,14 +98,11 @@ class DailyView(QWidget):
         self.current = "free"
         self.loaded = False
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(24, 20, 24, 12)
+        outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(12)
         head = QHBoxLayout()
-        title = QLabel("BOOTH 日报")
-        title.setStyleSheet("font-size:22px;font-weight:600")
-        head.addWidget(title)
         self.status = QLabel()
-        self.status.setProperty("role", "muted")
+        self.status.setProperty("role", "heading")
         self.status.setTextFormat(Qt.PlainText)
         head.addWidget(self.status, 1)
         self.dates = QComboBox()
@@ -106,7 +130,8 @@ class DailyView(QWidget):
         self.search = QLineEdit()
         self.search.setClearButtonEnabled(True)
         self.search.setPlaceholderText("搜商品、店铺或分类")
-        self.search.setMinimumWidth(200)
+        self.search.setMinimumWidth(220)
+        self.search.setMaximumWidth(350)
         self.search.textChanged.connect(lambda: self.select(self.current))
         bar.addWidget(self.search)
         outer.addLayout(bar)
@@ -213,18 +238,16 @@ class DailyView(QWidget):
             card.setProperty("panel", "true")
             card.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             lay = QVBoxLayout(card)
-            lay.setContentsMargins(8, 8, 8, 8)
+            lay.setContentsMargins(10, 10, 10, 10)
             lay.setSpacing(6)
             title = item["zh"] if self.translate.isChecked() and item["zh"] else item["name"]
             photo = Photo(title)
+            photo.setFixedHeight(max(145, min(248, (self.area.height()-224)//2)))
             photo.setToolTip(item["name"])
             photo.clicked.connect(lambda _=False, url=item["url"]: self.state.open_external_url(url))
             lay.addWidget(photo)
-            label = QLabel()
-            label.setTextFormat(Qt.PlainText)
-            label.setText(title)
-            label.setWordWrap(True)
-            label.setFixedHeight(38)
+            label = ProductName(title)
+            label.setFixedHeight(42)
             label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             label.setToolTip(title + "\n" + item["name"])
             lay.addWidget(label)
@@ -233,7 +256,7 @@ class DailyView(QWidget):
             info.setTextFormat(Qt.PlainText)
             info.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             price = "免费" if item["group"] == "free" else item["price"] or "查看价格"
-            info.setText(price + "  ·  " + item["shop"])
+            info.setText(info.fontMetrics().elidedText(price + "  ·  " + item["shop"], Qt.ElideRight, 128))
             info.setProperty("role", "muted")
             info.setToolTip(item["shop"] + "  " + item["category"])
             line.addWidget(info, 1)
@@ -252,6 +275,11 @@ class DailyView(QWidget):
         self.area.setWidget(content)
         self.area.verticalScrollBar().setValue(0)
         self.sync_buttons()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        for photo in self.area.findChildren(Photo):
+            photo.setFixedHeight(max(145, min(248, (self.area.height()-224)//2)))
 
     def fill(self, photo, url):
         version = self.generation

@@ -120,6 +120,18 @@ class _ImageDialog(QDialog):
         lay.addLayout(row)
 
 
+class AnnotationTools(QFrame):
+    """Keep the toolbar usable as the canvas splitter moves."""
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        compact = event.size().width() < 625
+        for button in self.findChildren(QPushButton):
+            title = button.accessibleName()
+            if title and not button.icon().isNull():
+                button.setText("" if compact else title)
+
+
 class WorkbenchView(QWidget):
     """Studio-grade avatar modification workbench with annotator, lease & timeline inbox."""
 
@@ -139,8 +151,27 @@ class WorkbenchView(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        from qt_app.studio import welcome
-        self._empty_panel = welcome(state, self._pick_project)
+        self._empty_panel = QFrame()
+        self._empty_panel.setProperty("panel","true")
+        empty = QVBoxLayout(self._empty_panel)
+        empty.setSpacing(16)
+        empty.addStretch()
+        symbol = QLabel()
+        symbol.setPixmap(get_icon("image",COLORS["accent"],52).pixmap(52,52))
+        empty.addWidget(symbol,0,Qt.AlignCenter)
+        title = QLabel("选择一个工程来改模")
+        title.setProperty("role","title")
+        empty.addWidget(title,0,Qt.AlignCenter)
+        desc = QLabel("选好工程后，可导入截图、圈选衣装部位和提交需求。")
+        desc.setProperty("role","muted")
+        empty.addWidget(desc,0,Qt.AlignCenter)
+        button = QPushButton("  选择 Unity 工程")
+        button.setIcon(get_icon("folder",COLORS["on_fill"],18))
+        button.setProperty("variant","primary")
+        button.setFixedSize(176,44)
+        button.clicked.connect(self._pick_project)
+        empty.addWidget(button,0,Qt.AlignCenter)
+        empty.addStretch()
         root.addWidget(self._empty_panel)
 
         # Main workspace splitter
@@ -157,7 +188,7 @@ class WorkbenchView(QWidget):
         self._splitter.addWidget(left_wrap)
 
         right_wrap = QWidget()
-        right_wrap.setMinimumWidth(332)
+        right_wrap.setMinimumWidth(312)
         right_wrap.setMaximumWidth(450)
         right_lay = QVBoxLayout(right_wrap)
         right_lay.setContentsMargins(0, 0, 0, 0)
@@ -170,7 +201,7 @@ class WorkbenchView(QWidget):
         self._splitter.addWidget(right_wrap)
         self._splitter.setStretchFactor(0, 3)
         self._splitter.setStretchFactor(1, 1)
-        self._splitter.setSizes([860, 368])
+        self._splitter.setSizes([860, 352])
 
         self.state.active_project_changed.connect(lambda _p: self.refresh())
         self.state.staging_changed.connect(lambda _r, _b: self._rebuild_attached_chips())
@@ -208,11 +239,12 @@ class WorkbenchView(QWidget):
         icon_lbl = QLabel()
         icon_lbl.setPixmap(get_icon("workbench", COLORS["accent"], 16).pixmap(16, 16))
         hdr.addWidget(icon_lbl)
-        title = QLabel("截图圈选工作区")
-        title.setStyleSheet(f"font-size: 14px; font-weight: 700; color: {COLORS['text']};")
+        title = QLabel("截图标注")
+        title.setStyleSheet(f"font-size: 16px; font-weight: 600; color: {COLORS['text']};")
         hdr.addWidget(title)
         self._shot_name_pill = _make_pill("未选择", "muted")
         self._shot_name_pill.setMaximumWidth(190)
+        self._shot_name_pill.setMinimumWidth(45)
         hdr.addWidget(self._shot_name_pill)
         hdr.addStretch(1)
         btn_import = QPushButton("导入截图")
@@ -226,7 +258,7 @@ class WorkbenchView(QWidget):
         lay.addLayout(hdr)
 
         # Iconed studio annotator toolbar
-        tb_frame = QFrame()
+        tb_frame = AnnotationTools()
         tb_frame.setObjectName("AnnotToolbar")
         tb_frame.setStyleSheet(
             f"QFrame#AnnotToolbar {{ background: {COLORS['control']}; border: 1px solid {COLORS['edge']}; border-radius: 7px; }}"
@@ -237,6 +269,8 @@ class WorkbenchView(QWidget):
         for tid, label, iname in (("rect", "方框", "rect"), ("circle", "圆圈", "circle"), ("pan", "平移", "pan")):
             b = QPushButton(label)
             b.setIcon(get_icon(iname, COLORS["text"], 13))
+            b.setAccessibleName(b.text())
+            b.setToolTip(b.text())
             b.setIconSize(QSize(13, 13))
             b.setCheckable(True)
             b.setChecked(tid == "rect")
@@ -273,6 +307,8 @@ class WorkbenchView(QWidget):
         ):
             b = QPushButton(text)
             b.setIcon(get_icon(iname, COLORS["muted"], 13))
+            b.setAccessibleName(b.text())
+            b.setToolTip(b.text())
             b.setIconSize(QSize(13, 13))
             b.setFixedHeight(27)
             b.setProperty("compact", "true")
@@ -339,7 +375,7 @@ class WorkbenchView(QWidget):
 
         meta.addStretch(1)
         self._ann_count_lbl = QLabel("")
-        self._ann_count_lbl.setStyleSheet(f"color: {COLORS['accent_text']}; font-size: 11px; font-weight: 600;")
+        self._ann_count_lbl.setStyleSheet(f"color: {COLORS['accent_text']}; font-size: 12px; font-weight: 600;")
         meta.addWidget(self._ann_count_lbl)
         lay.addLayout(meta)
 
@@ -378,20 +414,16 @@ class WorkbenchView(QWidget):
 
     def _build_lease_panel(self) -> QFrame:
         panel = QFrame()
-        panel.setObjectName("LeaseCard")
-        panel.setStyleSheet(
-            f"QFrame#LeaseCard {{ background: {COLORS['panel']}; border: 1px solid {COLORS['edge']}; "
-            f"border-top: 2px solid {COLORS['fill']}; border-radius: 9px; }}"
-        )
+        panel.setProperty("panel", "true")
         lay = QVBoxLayout(panel)
-        lay.setContentsMargins(12, 10, 12, 10)
-        lay.setSpacing(7)
+        lay.setContentsMargins(16, 16, 16, 16)
+        lay.setSpacing(12)
 
         top = QHBoxLayout()
         ic = QLabel()
         ic.setPixmap(get_icon("shield", COLORS["accent"], 14).pixmap(14, 14))
         top.addWidget(ic)
-        title = QLabel("Unity 操作权控制")
+        title = QLabel("Unity 操作权")
         title.setStyleSheet(f"font-size: 13px; font-weight: 700; color: {COLORS['text']}; border: none; background: transparent;")
         top.addWidget(title)
         top.addStretch(1)
@@ -400,7 +432,7 @@ class WorkbenchView(QWidget):
         lay.addLayout(top)
 
         self._lease_detail = QLabel("无活跃 AI 写入会话")
-        self._lease_detail.setStyleSheet(f"color: {COLORS['faint']}; font-size: 11px; border: none; background: transparent;")
+        self._lease_detail.setStyleSheet(f"color: {COLORS['faint']}; font-size: 12px; border: none; background: transparent;")
         self._lease_detail.setWordWrap(True)
         lay.addWidget(self._lease_detail)
 
@@ -447,7 +479,7 @@ class WorkbenchView(QWidget):
         lay.addLayout(top)
         self._fc_meta = QLabel("")
         self._fc_meta.setWordWrap(True)
-        self._fc_meta.setStyleSheet(f"color: {COLORS['faint']}; font-size: 11px; border: none; background: transparent;")
+        self._fc_meta.setStyleSheet(f"color: {COLORS['faint']}; font-size: 12px; border: none; background: transparent;")
         lay.addWidget(self._fc_meta)
         return card
 
@@ -487,6 +519,11 @@ class WorkbenchView(QWidget):
         return panel
 
     # --- Tool helpers ---
+    def _set_shot_title(self, shot):
+        name = str(shot.get("name") or "截图")
+        self._shot_name_pill.setToolTip(name)
+        self._shot_name_pill.setText(self._shot_name_pill.fontMetrics().elidedText(name, Qt.ElideMiddle, 160))
+
     def _select_tool(self, tool: str) -> None:
         self.annotator.set_tool(tool)
         for tid, btn in self._tool_buttons.items():
@@ -550,7 +587,7 @@ class WorkbenchView(QWidget):
         refs = self.state.staged_booth_refs
         if not res and not refs:
             hint = QLabel("可从素材库、BOOTH 日报或搜衣页添加参考")
-            hint.setStyleSheet(f"color: {COLORS['faint']}; font-size: 11px;")
+            hint.setStyleSheet(f"color: {COLORS['faint']}; font-size: 12px;")
             self._attached_lay.addWidget(hint)
             self._attached_lay.addStretch(1)
             return
@@ -641,7 +678,7 @@ class WorkbenchView(QWidget):
 
         self._rebuild_filmstrip(shots)
         if self._selected_shot:
-            self._shot_name_pill.setText(str(self._selected_shot.get("name") or "截图"))
+            self._set_shot_title(self._selected_shot)
             if self.annotator.image_path() != self._selected_shot.get("path"):
                 self.annotator.set_image(self._selected_shot.get("path"))
         else:
@@ -661,7 +698,7 @@ class WorkbenchView(QWidget):
         self._clear_layout(self._strip_lay)
         if not shots:
             lbl = QLabel("暂无截图记录，点击「导入截图」或直接将图片拖入上方画布。")
-            lbl.setStyleSheet(f"color: {COLORS['faint']}; font-size: 11px;")
+            lbl.setStyleSheet(f"color: {COLORS['faint']}; font-size: 12px;")
             self._strip_lay.addWidget(lbl)
             self._strip_lay.addStretch(1)
             return
@@ -690,7 +727,7 @@ class WorkbenchView(QWidget):
 
     def _select_shot(self, shot: dict) -> None:
         self._selected_shot = shot
-        self._shot_name_pill.setText(str(shot.get("name") or "截图"))
+        self._set_shot_title(shot)
         self.annotator.set_image(shot.get("path"))
         self._rebuild_filmstrip(self._data.get("screenshots") or [])
 
@@ -724,7 +761,7 @@ class WorkbenchView(QWidget):
             top.addWidget(_make_pill(st_lbl, st_kind))
             top.addStretch(1)
             ts = QLabel(_fmt_time(f.get("created_at")))
-            ts.setStyleSheet(f"color: {COLORS['faint']}; font-size: 11px; border: none; background: transparent;")
+            ts.setStyleSheet(f"color: {COLORS['faint']}; font-size: 12px; border: none; background: transparent;")
             top.addWidget(ts)
             cl.addLayout(top)
 
@@ -766,7 +803,7 @@ class WorkbenchView(QWidget):
             if meta_parts:
                 ml = QLabel(" · ".join(meta_parts))
                 ml.setWordWrap(True)
-                ml.setStyleSheet(f"color: {COLORS['faint']}; font-size: 11px; border: none; background: transparent;")
+                ml.setStyleSheet(f"color: {COLORS['faint']}; font-size: 12px; border: none; background: transparent;")
                 cl.addWidget(ml)
 
             expanded = fid in self._expanded_ids
@@ -781,7 +818,7 @@ class WorkbenchView(QWidget):
             if expanded and f.get("notice"):
                 nl = QLabel(str(f["notice"]))
                 nl.setWordWrap(True)
-                nl.setStyleSheet(f"color: {COLORS['faint']}; font-size: 11px; border: none; background: transparent;")
+                nl.setStyleSheet(f"color: {COLORS['faint']}; font-size: 12px; border: none; background: transparent;")
                 cl.addWidget(nl)
 
             act = QHBoxLayout()
@@ -915,6 +952,8 @@ class WorkbenchView(QWidget):
         self._busy = True
         self._btn_send.setEnabled(False)
 
+        shot_name = (self._selected_shot or {}).get("name", "draft.png")
+
         def _do_submit():
             final_shot = shot_path
             if png_bytes:
@@ -922,7 +961,7 @@ class WorkbenchView(QWidget):
                     proj,
                     self.state.allowlist,
                     image_bytes=png_bytes,
-                    title=f"annotated-{(self._selected_shot or {}).get('name', 'draft.png')}",
+                    title=f"annotated-{shot_name}",
                 )
                 final_shot = (frozen.get("screenshot") or {}).get("path") or shot_path
             return workbench_service.create_feedback(

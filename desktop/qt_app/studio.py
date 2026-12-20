@@ -1,4 +1,4 @@
-"""Small native motion layer. No embedded browser or external art files."""
+"""Studio landing page and native Qt transitions."""
 import math
 from PySide6.QtCore import (QPointF, QRectF, Qt, QEasingCurve, QVariantAnimation, QSettings)
 from PySide6.QtGui import QColor, QPainter, QPen, QPainterPath, QFont, QPolygonF
@@ -52,19 +52,86 @@ def transition(stack, page):
     anim.start()
 
 
-class Pattern(QWidget):
-    """Jacket pattern and a moving cutting guide in local design coordinates."""
-    def __init__(self):
+class Pattern(QFrame):
+    """A framed editorial portrait with a slowly drawn orbital stitch."""
+    def __init__(self, state, choose):
         super().__init__()
+        from pathlib import Path
+        import sys
+        from PySide6.QtGui import QPixmap
+        self.setMinimumHeight(244)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.setMinimumSize(282, 264)
-        self.phase = .38
+        source = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
+        self.photo = QPixmap(str(source / "assets/studio-avatar.png"))
+        self.scaled = QPixmap()
+        self.phase = .28
         self.anim = QVariantAnimation(self)
         self.anim.setStartValue(0.)
         self.anim.setEndValue(1.)
-        self.anim.setDuration(5100)
+        self.anim.setDuration(12500)
         self.anim.setLoopCount(-1)
         self.anim.valueChanged.connect(self.advance)
+        self.state = state
+        self.choose = choose
+        self.box = QVBoxLayout(self)
+        self.box.setSpacing(12)
+        self.box.addStretch()
+        self.head = QLabel("选择 Unity 工程")
+        self.head.setStyleSheet("color:#232038;font-size:36px;font-weight:700;")
+        self.box.addWidget(self.head)
+        self.detail = QLabel()
+        self.detail.setStyleSheet("font-size:15px;color:#5c5971;")
+        self.box.addWidget(self.detail)
+        self.box.addSpacing(12)
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        self.launch = QPushButton()
+        self.launch.setProperty("variant", "primary")
+        self.launch.setFixedHeight(44)
+        self.launch.setMinimumWidth(150)
+        self.launch.setStyleSheet("font-size:15px;padding:0 20px;font-weight:600;")
+        self.launch.setCursor(Qt.PointingHandCursor)
+        self.launch.clicked.connect(self.start)
+        row.addWidget(self.launch)
+        second = QPushButton("工程管理")
+        second.setFixedHeight(44)
+        second.setStyleSheet("""QPushButton{font-size:14px;background:#ffffff;color:#383548;padding:0 20px;}
+            QPushButton:hover{background:#f9f8ff;color:#5543be;}""")
+        second.clicked.connect(lambda:state.navigate_requested.emit("projects"))
+        second.setCursor(Qt.PointingHandCursor)
+        row.addWidget(second)
+        row.addStretch()
+        self.box.addLayout(row)
+        self.box.addStretch()
+        self.sync()
+        state.projects_changed.connect(self.sync)
+
+    def sync(self, *_):
+        proj = self.state.active_project_dict()
+        if proj:
+            name = proj["name"]
+            self.head.setTextFormat(Qt.PlainText)
+            self.head.setText(self.head.fontMetrics().elidedText(name,Qt.ElideMiddle, max(320,int(self.width()*.4))))
+            self.head.setToolTip(proj["project_path"])
+            self.detail.setText("继续上次的工程，查看截图和改模反馈。")
+            self.launch.setText("  继续改模")
+            self.launch.setIcon(get_icon("workbench", "#ffffff", 18))
+        else:
+            self.head.setText("开始改模")
+            self.detail.setText("选择本地工程，给角色换装、调整细节。")
+            self.launch.setText("  选择 Unity 工程")
+            self.launch.setIcon(get_icon("folder", "#ffffff", 18))
+
+    def start(self):
+        if self.state.active_project:
+            self.state.navigate_requested.emit("workbench")
+        else:
+            self.choose()
+
+    def resizeEvent(self, event):
+        self.box.setContentsMargins(48 if self.width()>930 else 32, 16, 16, 16)
+        self.sync()
+        super().resizeEvent(event)
 
     def showEvent(self, event):
         if motion():
@@ -75,143 +142,144 @@ class Pattern(QWidget):
 
     def advance(self, t):
         self.phase = t
-        self.update()
+        if self.isVisible():
+            self.update()
 
     def paintEvent(self, event):
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.translate(self.width()/2, self.height()/2)
-        k = min(self.width()/365, self.height()/320, 1.65)
-        p.scale(k, k)
-        accent = COLORS["accent"]
-
-        def line(x, y, u, v, color="#696969", thick=.9, dash=False):
-            pen = QPen(QColor(color), thick)
-            if dash:
-                pen.setDashPattern([3., 4.])
-            p.setPen(pen)
-            p.drawLine(QPointF(x,y), QPointF(u,v))
-
-        def piece(points, fill, edge="#b8b8b8", weight=1.05):
-            p.setPen(QPen(QColor(edge), weight))
-            p.setBrush(QColor(fill))
-            p.drawPolygon(QPolygonF([QPointF(*v) for v in points]))
-
-        for x in range(-160,161,16):
-            for y in range(-144,145,16):
-                p.fillRect(QRectF(x,y,1.4,1.4), QColor("#414141"))
-        for sign in [-1,1]:
-            line(-161,sign*117,161,sign*117,"#535353",.8,True)
-            line(sign*144,-134,sign*144,135,"#535353",.8,True)
-            for dy in [-117,117]:
-                line(sign*144-4,dy,sign*144+4,dy,"#aaaaaa")
-                line(sign*144,dy-4,sign*144,dy+4,"#aaaaaa")
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        w,h = self.width(),self.height()
+        frame=QPainterPath()
+        frame.addRoundedRect(QRectF(0,0,w,h),20,20)
+        p.setClipPath(frame)
+        p.fillPath(frame,QColor("#eeecf8"))
+        t=self.phase*math.tau
+        x=.746*w
+        y=.48*h
+        radius=min(.212*w,.64*h)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#e4e0f4"))
+        p.drawEllipse(QPointF(x,y),radius,radius)
+        p.setBrush(QColor("#dcd6ef"))
+        p.drawEllipse(QPointF(x,y),radius*.84,radius*.84)
         p.save()
-        p.translate(0, 3.5*math.sin(self.phase*math.tau))
-        piece([(-32,-99),(0,-113),(32,-99),(29,-64),(0,-55),(-29,-64)], "#292929")
-        for side in [-1, 1]:
-            p.save()
-            p.scale(side, 1)
-            piece([(54,-72),(87,-61),(99,-35),(112,7),(133,64),(128,82),(96,94),(79,59),(57,10)],"#383838")
-            piece([(95,91),(128,79),(131,94),(99,107)],"#252525")
-            piece([(0,-72),(32,-91),(76,-66),(68,-20),(72,22),(68,86),(57,95),(0,95)],"#474747")
-            piece([(0,91),(66,87),(65,103),(0,107)],"#303030")
-            piece([(0,-73),(29,-105),(44,-86),(24,-47)],"#5c5c5c", "#d0d0d0")
-            piece([(0,-73),(23,-47),(12,-26),(0,-40)],"#303030")
-            line(75,-66,60,-24, "#999999")
-            line(60,-24,65,76,"#888888",.95,True)
-            line(0,-22,61,-31,"#bebebe")
-            line(6,-17,57,-25,"#999999",.8,True)
-            line(31,-44,43,-68,"#9c9c9c",.7,True)
-            line(88,-30,121,73, "#adadad",.9,True)
-            piece([(17,50),(50,24),(55,34),(22,59)],"#383838")
-            line(23,53,51,31,accent,1.2)
-            line(20,-65,20,-8,accent,1.15)
-            line(20,-8,20,-2,accent,2.6)
-            for n in range(6,64,4):
-                line(n,94-n*.046,n,105-n*.046,"#656565",.7)
-            for n in range(102,129,4):
-                line(n,91-(n-99)*.37,n+3,104-(n-99)*.37,"#656565",.7)
-            line(2,-67,2,105,"#dedede",1,True)
-            p.restore()
-        line(0,-70,0,106,accent,1.5)
-        piece([(-3,-54),(3,-54),(2,-40),(-2,-40)], "#333333",accent)
+        p.translate(x,y)
+        p.rotate(-22+3*math.sin(t))
+        p.setBrush(Qt.NoBrush)
+        for j in range(2):
+            p.setPen(QPen(QColor("#ffffff" if not j else "#b7aedf"),1.2 if not j else .8))
+            p.drawEllipse(QPointF(0,0),radius*(1.64+j*.04),radius*(.59+j*.09))
         p.restore()
-        t = (1-math.cos(self.phase*math.tau))*.5
-        y = t*224-112
-        line(-145,y,145,y,"#99efad8d",1)
-        for x in [-144,144]:
-            p.setPen(QPen(QColor(accent),1))
-            p.setBrush(QColor("#39302b"))
-            p.drawEllipse(QPointF(x,y),3.5,3.5)
-        p.setFont(QFont("Consolas", 9))
-        p.setPen(QColor("#ababab"))
-        p.drawText(QPointF(-134,138),"01   /   FRONT")
-        p.drawText(QPointF(92,138),"1 : 1")
+        for a,b,size,n in [(x-radius*1.07,y-radius*.28,11,0),(x+radius*.97,y-radius*.45,14,1),
+                           (x-radius*1.28,y+radius*.13,5,2),(x+radius*.85,y-radius*.64,4,3)]:
+            p.save()
+            p.translate(a,b+math.sin(t+n*.8)*5.)
+            p.rotate(math.sin(t+n)*12)
+            p.scale(size, size)
+            star=QPainterPath(QPointF(-1,0))
+            star.quadTo(-.12,-.12,0,-1)
+            star.quadTo(.12,-.12,1,0)
+            star.quadTo(.12,.12,0,1)
+            star.quadTo(-.12,.12,-1,0)
+            p.fillPath(star,QColor("#a397dc" if n in (0,3) else "#ffffff"))
+            p.restore()
+        if not self.photo.isNull():
+            width = int(min(w*.60, h*1.59))
+            dpr = self.devicePixelRatioF()
+            if self.scaled.width()!=int(width*dpr):
+                self.scaled=self.photo.scaledToWidth(int(width*dpr), Qt.SmoothTransformation)
+                self.scaled.setDevicePixelRatio(dpr)
+            p.drawPixmap(QPointF(x-width*.45,max(8.,h-self.scaled.height()/dpr)),self.scaled)
         p.end()
+
+
+class Shortcut(QPushButton):
+    """Entire tile is one keyboard-accessible action."""
+    def __init__(self,state,tab,icon,title,desc):
+        super().__init__()
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName(title)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setMinimumHeight(122)
+        self.setMaximumHeight(172)
+        self.setStyleSheet("""QPushButton {background:white;border:0;border-radius:16px;}
+            QPushButton:hover{background:#f0eefa;} QPushButton:pressed{background:#e8e5f6;}""")
+        box=QVBoxLayout(self)
+        box.setContentsMargins(20,16,20,16)
+        box.setSpacing(5)
+        top=QHBoxLayout()
+        glyph=QLabel()
+        glyph.setPixmap(get_icon(icon,COLORS["accent"],22).pixmap(22,22))
+        glyph.setAlignment(Qt.AlignCenter)
+        glyph.setFixedSize(40,40)
+        glyph.setStyleSheet("background:#f1eefc;border-radius:12px;")
+        arrow=QLabel()
+        arrow.setPixmap(get_icon('arrow',COLORS['faint'],18).pixmap(18,18))
+        top.addWidget(glyph)
+        top.addStretch()
+        top.addWidget(arrow)
+        box.addLayout(top)
+        box.addStretch()
+        cap=QLabel(title)
+        cap.setStyleSheet("font-size:17px;font-weight:600;")
+        label=QLabel(desc)
+        label.setProperty("role","muted")
+        box.addWidget(cap)
+        box.addWidget(label)
+        for child in self.findChildren(QLabel):
+            child.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.clicked.connect(lambda:state.navigate_requested.emit(tab))
 
 
 def welcome(state, choose):
     page = QWidget()
     outer = QVBoxLayout(page)
-    outer.setContentsMargins(32, 24, 32, 24)
-    outer.setSpacing(24)
-    hero = QFrame()
-    hero.setStyleSheet("QFrame#Hero {background:#191919; border:1px solid #303030;border-radius:20px;}")
-    hero.setObjectName("Hero")
-    row = QHBoxLayout(hero)
-    row.setContentsMargins(40, 16, 24, 16)
-    left = QVBoxLayout()
-    left.setSpacing(12)
-    left.addStretch()
-
-    def text(s, size, key, weight=400):
-        label = QLabel(s)
-        label.setStyleSheet(f"color:{COLORS[key]};font-size:{size}px;font-weight:{weight};background:transparent;")
-        left.addWidget(label)
-        return label
-
-    text("VRCHAT    /    AVATAR WORKBENCH", 12, "accent", 600)
-    text("从一个工程开始", 34, "text", 600)
-    text("选择 Unity 工程，接入你常用的客户端。\n再挑选衣装、标出需要调整的部位。", 15, "muted")
-    left.addSpacing(12)
-    enter = QPushButton(" 选择 Unity 工程")
-    enter.setIcon(get_icon("folder", COLORS["on_fill"], 16))
-    enter.setMinimumHeight(40)
-    enter.setMinimumWidth(168)
-    enter.setProperty("variant", "primary")
-    enter.clicked.connect(choose)
-    left.addWidget(enter, 0, Qt.AlignLeft)
-    left.addStretch()
-    row.addLayout(left, 4)
-    row.addWidget(Pattern(), 5)
-    outer.addWidget(hero, 5)
-    items = QHBoxLayout()
-    items.setSpacing(16)
-    for tab, icon, name, hint in [
-            ("library", "library", "本地素材库", "查看衣装和 3D 网格"),
-            ("daily", "booth", "BOOTH 日报", "发现免费和热门新品"),
-            ("projects", "projects", "工程与诊断", "接入客户端或修复连接")]:
-        btn = QPushButton()
-        btn.setAccessibleName(name)
-        btn.setMinimumHeight(112)
-        btn.setCursor(Qt.PointingHandCursor)
-        btn.setStyleSheet("""QPushButton {background:#1c1c1c;border:1px solid #303030;border-radius:16px;}
-            QPushButton:hover {background:#242424;border-color:#84614f;}
-            QPushButton:pressed {background:#303030;} QLabel {background:transparent;}""")
-        col = QVBoxLayout(btn)
-        col.setContentsMargins(20, 16, 20, 16)
-        col.setSpacing(4)
-        symbol = QLabel()
-        symbol.setPixmap(get_icon(icon, COLORS["accent"], 19).pixmap(19,19))
-        cap = QLabel(name)
-        cap.setStyleSheet("font-size:16px;font-weight:600;")
-        desc = QLabel(hint)
-        desc.setProperty("role", "muted")
-        for label in (symbol, cap, desc):
-            label.setAttribute(Qt.WA_TransparentForMouseEvents)
-            col.addWidget(label)
-        btn.clicked.connect(lambda _=False, k=tab: state.navigate_requested.emit(k))
-        items.addWidget(btn, 1)
-    outer.addLayout(items)
+    outer.setContentsMargins(0,0,0,0)
+    outer.setSpacing(0)
+    outer.addWidget(Pattern(state,choose), 7)
+    outer.addSpacing(24)
+    head=QLabel("常用工具")
+    head.setStyleSheet("font-size:19px;font-weight:600;")
+    outer.addWidget(head)
+    outer.addSpacing(16)
+    grid=QHBoxLayout()
+    grid.setSpacing(16)
+    for tab,icon,title,desc in [
+            ("library","cube","素材库","浏览本地衣装与 3D 网格"),
+            ("daily","daily","BOOTH 日报","查看免费和热门新品"),
+            ("authoring","sliders","作者复核","对照适配结果，检查穿模")]:
+        grid.addWidget(Shortcut(state,tab,icon,title,desc),1)
+    outer.addLayout(grid,3)
+    outer.addSpacing(16)
+    adapters=QFrame()
+    adapters.setStyleSheet("QFrame#Adapters {background:#ffffff; border-radius:14px;}")
+    adapters.setObjectName('Adapters')
+    row=QHBoxLayout(adapters)
+    row.setContentsMargins(20,12,16,12)
+    row.setSpacing(14)
+    tag=QLabel("已安装")
+    tag.setProperty('role','muted')
+    row.addWidget(tag)
+    for name in ('codex','antigravity','dsh'):
+        info=state.editions.get(name)
+        if not info:
+            continue
+        glyph=QLabel()
+        glyph.setPixmap(get_icon(name,"#514f62",18).pixmap(18,18))
+        row.addSpacing(6)
+        row.addWidget(glyph)
+        detail=QLabel(info["label"])
+        detail.setStyleSheet("font-size:14px;font-weight:600;")
+        row.addWidget(detail)
+        version=QLabel(info["version"])
+        version.setProperty('role','faint')
+        row.addWidget(version)
+    row.addStretch()
+    manage=QPushButton("连接诊断")
+    manage.setCursor(Qt.PointingHandCursor)
+    manage.setProperty("variant","ghost")
+    manage.setStyleSheet("color:#5947bb;")
+    manage.clicked.connect(lambda:state.navigate_requested.emit("projects"))
+    row.addWidget(manage)
+    outer.addWidget(adapters)
     return page
