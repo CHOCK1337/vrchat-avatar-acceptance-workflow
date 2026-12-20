@@ -497,9 +497,9 @@ def write_update_manifest(output_dir: Path, record: dict, release_date: str) -> 
     exe_name = record["file"]
     notes = (
         f"## Avatar Workbench v{ver}\n\n"
-        "- 用同一个安装包接入 Codex、DSH 和 Antigravity，按当前任务同步截图与反馈。\n"
-        "- 增加衣装制版动效、BOOTH 日报、选品参考与历史浏览。\n"
-        "- 分开检查桌面版和插件更新，可自动下载并校验安装包。\n"
+        "- 浅色首页可继续上次改模，窄窗口自动收起导航文字，左下角可关闭动效。\n"
+        "- 工程管理集中展示预览、安装和诊断。维护与回滚移至更多设置。\n"
+        "- 优化 BOOTH 日报的商品大图和长标题，保留 Codex、DSH 和 Antigravity 的接入方式。\n"
         "- 日报来源与开源项目致谢 [Loliice / booth-daily](https://github.com/Loliice/booth-daily)。"
     )
     payload = {
