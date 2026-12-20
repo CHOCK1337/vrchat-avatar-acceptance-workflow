@@ -1,0 +1,40 @@
+﻿==================================================
+Avatar Workbench 安装前说明（Windows x64）
+==================================================
+
+一、本安装包已包含的内容
+- Avatar Workbench Unity 工作台源码（按所选版本：Codex / DSH / Antigravity 预览版）
+- 两个本地 MCP 服务（avatarWorkbench / unityMCP 或 Antigravity 对应入口）
+- 便携运行环境：CPython 3.13.16 embeddable、Node.js 24.15.0（不修改系统 PATH）
+- 安装、校验、诊断与（Codex / Antigravity）回滚脚本，以及中文使用文档
+
+二、需要您自行准备的条件
+- 操作系统：Windows 10 / 11（64 位）
+- 客户端：正常工作的 Codex、DSH 或 Google Antigravity 本地客户端及可用模型
+- Unity 与依赖：已有的 VRChat Avatars 工程（验证环境为 Unity 2022.3.22f1）、
+  VRChat SDK、Modular Avatar / NDMF 等素材所需插件，以及您的合法模型与衣服
+
+三、安装目录与路径规则
+- 本安装器默认以当前用户权限安装（无需管理员 / UAC），保证运行期可写。
+- 默认安装路径：%LOCALAPPDATA%\Programs\AvatarWorkbench
+- 请勿安装到临时目录（%TEMP%）或 Unity 工程目录（包含 Assets\ 与
+  ProjectSettings\ProjectVersion.txt 的文件夹）。
+- 请勿安装到 %LOCALAPPDATA%\AvatarWorkbench —— 该目录是 Unity 工作台的
+  持久化数据目录（storage_root），安装器会主动阻止冲突。
+- 为避免 Windows MAX_PATH 260 字符限制（包内最长相对路径为 127 字符），
+  安装目标路径长度限制为不超过 115 个字符。
+
+四、升级、覆盖安装与数据保留
+- 运行 Setup.cmd 或升级安装前，请先保存并关闭目标 Unity 工程及对应客户端。
+- 再次覆盖安装到同一目录时，将按校验清单恢复各版本受控文件；
+  各版本目录下的 local\（含 last-install.json、connection.json、回滚备份等）
+  不会被覆盖或删除。
+- 卸载时，默认保留 local\ 中的运行配置与备份（交互式卸载可选择是否一并删除）；
+  %LOCALAPPDATA%\AvatarWorkbench 与您的 Unity 工程永远不会被卸载程序修改。
+
+五、验证与首次接入
+- 打开桌面工作台，添加工程并选择客户端。先预览接入，关闭工程后点击“安装或升级”。
+- 重开 Unity 等待编译，在“工程与诊断”中运行连接诊断。
+- 圈选截图后点击“保存并复制需求”，将内容粘贴到所选客户端。
+- 点右上角的更新按钮，可以设置自动检查和下载。安装更新前请先保存工作。
+- 本安装包仅完成工具部署与包完整性验证，不替代实际模型的 VRChat 客户端外观验收。

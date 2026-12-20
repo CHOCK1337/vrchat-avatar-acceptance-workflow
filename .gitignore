@@ -28,3 +28,12 @@ UserSettings/
 *.webm
 *.wav
 *.mp3
+
+# Installer build outputs and pack staging
+dist/
+editions/deliverables/
+installer/staging/
+installer/output/
+.venv-desktop/
+desktop/build/
+desktop/dist/

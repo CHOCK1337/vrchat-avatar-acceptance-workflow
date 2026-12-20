@@ -1,0 +1,94 @@
+﻿==================================================
+Avatar Workbench（VRChat Avatar Acceptance Workflow）许可与第三方说明
+==================================================
+
+重要提示（请在接受前仔细阅读）：
+本安装包是包含多个第三方组件的完整分发包，整包许可【不能】概括为
+无限制的 MIT 商业分发。尤其请注意：随包附带的 UnityMCP-VRC 受
+CC BY-NC 4.0 非商业许可约束。
+
+一、自有代码与工作流（MIT License）
+--------------------------------------------------
+Copyright (c) 2026 assemble-vrchat-avatar contributors
+
+本仓库原创的安装器脚本、适配器改动、文档与 Avatar Workbench 工作台
+代码依据 MIT 许可证授权。
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+二、核心第三方组件许可（各自保留原许可）
+--------------------------------------------------
+1. UnityMCP-VRC（swax/UnityMCP-VRC）
+   - 许可：CC BY-NC 4.0（署名 - 非商业性使用）
+   - 说明：新增 MIT 代码不改变该依赖的非商业限制。完整原许可与署名
+     见各版本的 dependencies\UnityMCP-VRC\ 目录。
+
+2. VRChatEditorSkill 上游工作流参考（XiaoboooOvO/VRChatEditorSkill）
+   - 许可：MIT License（Copyright (c) 2026 XiaoboooOvO）
+   - 说明：部分流程设计与 playbook 改写借鉴自该上游项目，未捆绑其
+     第二个 Skill 入口。
+
+3. Avatar Workbench 参考来源与 BOOTH 搜索本地适配
+   - 素材索引交互参考 CokoIya/MioVRC_AssetManager（保留 MIO_REFERENCE.md，
+     未复制其数据库）。
+   - BOOTH 搜索基于 wuhutakeoffyoo/booth-cli 本地适配（MIT；保留
+     Editor\BoothCli~\LICENSE、UPSTREAM.md 与 BOOTH_NOTICE.md）。
+     代码许可不包含任何商品或封面图片授权。
+
+4. Unity Newtonsoft JSON 3.2.1（com.unity.nuget.newtonsoft-json，Codex / Antigravity）
+   - 许可：Unity Companion License 及随附第三方说明，见
+     dependencies\com.unity.nuget.newtonsoft-json\。
+
+5. DeepSeek Harness（deepseek-ai/deepseek-harness）
+   - 许可：MIT License，副本见各版本的 licenses\DeepSeek-Harness-LICENSE.txt。
+
+6. 便携运行时与 npm 依赖
+   - Node.js 24.15.0（runtime\node\LICENSE 及随附第三方许可）
+   - CPython 3.13.16 embeddable（runtime\python\LICENSE.txt）
+   - MCP SDK 1.29.0、js-yaml 4.3.2 及随附 npm 生产依赖：原始许可均保留在
+     对应 node_modules 子目录，汇总见各版本的 DEPENDENCY_INVENTORY.json。
+   - 来源哈希见各版本的 runtime\PROVENANCE.json。
+
+7. 原生桌面客户端框架：PySide6 / Qt 6（6.12.1，Essentials）
+   - 许可：GNU LGPL v3（动态链接方式分发，保留 app\_internal\ 中的
+     Qt 6 动态库与许可文件，用户可依法替换兼容的 Qt 动态库）。
+   - 官方来源：
+     https://www.qt.io/licensing/
+     https://pypi.org/project/PySide6-Essentials/
+   - 本桌面程序使用 Python + Qt 原生窗口，不启动外部浏览器。
+
+三、不包含内容与版权边界声明
+--------------------------------------------------
+- 本安装包【不包含】Codex、DSH 或 Google Antigravity 桌面客户端、账号
+  或模型额度；【不包含】Unity 编辑器、VRChat SDK、Modular Avatar、
+  NDMF、AAO、Gesture Manager、Shader、拟合器（MochiFitter 等）或任何
+  付费模型、衣服、贴图、用户配置与凭据。
+- 上述软件与素材均须由用户按各自合法许可自行获取与安装。
+- 本项目与 VRChat、Unity、OpenAI、DeepSeek 或 Google 无官方合作或背书。
+- 再分发请使用原始干净发行包；严禁将安装后生成的 local\、工程内
+  .avatar-workbench-* 目录、反馈数据或回滚备份重新打包分发。
+
+完整第三方说明见安装目录下的 THIRD_PARTY_NOTICES.md 及各版本目录下的
+THIRD_PARTY_NOTICES.md 与 licenses\ 文件夹。
+
+
+BOOTH 日报 · 开源项目致谢
+
+Loliice / booth-daily — https://github.com/Loliice/booth-daily
+桌面端独立实现阅读器。打开日报时从该公开项目读取商品信息，从 BOOTH 图片服务器读取缩略图。上游仓库未标明许可证，本安装包未收录其源码、日报或商品图片。商品、图片和商标归原权利人，使用素材前请查看对应商品条款。
