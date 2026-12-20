@@ -32,6 +32,8 @@ class TestUpdaterService(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_version_comparison(self) -> None:
+        self.assertTrue(updater_service.is_newer("desktop-v2026.12.20.1", "2026.12.20"))
+        self.assertFalse(updater_service.is_newer("desktop-v2026.12.20", "2026.12.20.1"))
         self.assertTrue(updater_service.is_newer("2026.12.20", "2026.12.15"))
         self.assertFalse(updater_service.is_newer("2026.12.15", "2026.12.15"))
         self.assertFalse(updater_service.is_newer("2026.12.14", "2026.12.15"))

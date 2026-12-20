@@ -28,10 +28,56 @@ def _pen(color: QColor, width: float = 1.65) -> QPen:
 
 def _draw_icon(p: QPainter, name: str, color: QColor) -> None:
     """Draw normalized icon geometry inside a 24x24 coordinate space."""
-    p.setPen(_pen(color, 1.7))
+    p.setPen(_pen(color, 1.55))
     p.setBrush(Qt.BrushStyle.NoBrush)
 
-    if name == "workbench":
+    if name == "mark":
+        p.setPen(Qt.NoPen)
+        p.setBrush(color)
+        p.drawRoundedRect(QRectF(.5,.5,23,23),6.4,6.4)
+        path=QPainterPath(QPointF(4,16.7))
+        for x,y in [(10.2,5.7),(13.5,5.7),(20.1,16.7),(16.4,16.7),(11.9,9.1),(7.5,16.7)]:
+            path.lineTo(x,y)
+        path.closeSubpath()
+        p.fillPath(path,QColor("#ffffff"))
+        p.setBrush(QColor("#d5cfff"))
+        p.drawEllipse(QPointF(12,15.4),1.8,1.8)
+    elif name == "home":
+        path=QPainterPath(QPointF(3,10))
+        for x,y in [(12,3),(21,10),(21,20),(15,20),(15,14),(9,14),(9,20),(3,20)]:
+            path.lineTo(x,y)
+        path.closeSubpath()
+        p.drawPath(path)
+    elif name == "daily":
+        p.drawRoundedRect(QRectF(3,5,18,16),2.6,2.6)
+        p.drawLine(3,10,21,10)
+        for x in [8,16]:
+            p.drawLine(x,3,x,7)
+        for x in [8,12,16]:
+            p.drawPoint(x,14)
+            p.drawPoint(x,17)
+    elif name=="arrow":
+        p.drawLine(5,19,19,5)
+        p.drawLine(6,5,19,5)
+        p.drawLine(19,5,19,18)
+    elif name=="codex":
+        p.drawRoundedRect(QRectF(2,3,20,18),5,5)
+        p.drawLine(7,9,10,12)
+        p.drawLine(7,15,10,12)
+        p.drawLine(12,15,16,15)
+    elif name=="antigravity":
+        path=QPainterPath(QPointF(2,18))
+        path.cubicTo(10,18,7,5,12,5)
+        path.cubicTo(17,5,14,18,22,18)
+        p.setPen(_pen(color,3.4))
+        p.drawPath(path)
+    elif name=="dsh":
+        p.drawLine(7,6,2,12)
+        p.drawLine(2,12,7,18)
+        p.drawLine(17,6,22,12)
+        p.drawLine(22,12,17,18)
+        p.drawLine(14,4,10,20)
+    elif name == "workbench":
         p.drawRoundedRect(QRectF(3, 4, 18, 13), 2.5, 2.5)
         p.drawLine(QPointF(8, 20), QPointF(16, 20))
         p.drawLine(QPointF(12, 17), QPointF(12, 20))

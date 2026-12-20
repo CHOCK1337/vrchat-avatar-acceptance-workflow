@@ -4,7 +4,7 @@ Avatar Workbench 是面向 VRChat 改模的 Unity 编辑器工具。可以给角
 
 ## 下载工作台 · Windows x64
 
-**[下载 Windows 桌面安装包 v2026.12.20](https://github.com/CHOCK1337/vrchat-avatar-acceptance-workflow/releases/download/desktop-v2026.12.20/AvatarWorkbench_Setup_20261220_Win64.exe)**　[发布说明和 SHA-256](https://github.com/CHOCK1337/vrchat-avatar-acceptance-workflow/releases/tag/desktop-v2026.12.20)　[桌面版使用与构建](installer/README.md)
+**[下载 Windows 桌面安装包 v2026.12.20.1](https://github.com/CHOCK1337/vrchat-avatar-acceptance-workflow/releases/download/desktop-v2026.12.20.1/AvatarWorkbench_Setup_20261220.1_Win64.exe)**　[发布说明和 SHA-256](https://github.com/CHOCK1337/vrchat-avatar-acceptance-workflow/releases/tag/desktop-v2026.12.20.1)　[桌面版使用与构建](installer/README.md)
 
 使用同一个窗口管理 Codex、DSH 和 Antigravity。安装后选择工程和客户端，先预览接入，再关闭目标 Unity 工程并确认安装。重开 Unity 等待编译，在桌面端标出截图里的问题，点击“保存并复制需求”，粘贴到相应客户端继续。需要自己准备客户端、模型和 Unity 工程。Antigravity 仍为预览版。
 

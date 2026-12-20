@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from services import booth_service
-from ..icons import get_emblem_pixmap, get_icon
+from ..icons import get_icon
 from ..state import AppState
 from ..theme import COLORS
 from ..workers import run_async
@@ -55,6 +55,7 @@ SHOWCASE_PRESETS = [
     ("Manuka 发型", "最新上架 · 短发 / 编发 / 双马尾", "Manuka", "3D髪型", "new", 0, "sparkles", COLORS["cool"]),
     ("免费 VRChat 配饰", "¥0 零元好物 · 眼镜 / 发饰 / 挂件", "VRChat", "3D装飾品", "liked", 0, "check", COLORS["ok"]),
     ("Selestia 制服/连衣裙", "热门穿搭 · 学院风与日常私服", "Selestia ワンピース", "3D衣装", "popularity", 0, "package", "#c9a4e6"),
+    ("头部配饰", "发夹、帽子与头饰", "ヘアアクセサリー", "3D装飾品", "liked", 0, "booth", COLORS["accent"]),
     ("3D鞋靴 / 装饰品", "精细搭配 · 长靴 / 运动鞋 / 丝带", "靴", "3D靴", "liked", 0, "cube", COLORS["warn"]),
 ]
 
@@ -90,7 +91,7 @@ class BoothView(QWidget):
         hero.setObjectName("BoothHero")
         hero.setStyleSheet(
             f"QFrame#BoothHero {{ background: {COLORS['panel']}; border: 1px solid {COLORS['edge']}; "
-            f"border-top: 2px solid {COLORS['fill']}; border-radius: 10px; }}"
+            f"border-radius: 16px; }}"
         )
         hl = QVBoxLayout(hero)
         hl.setContentsMargins(14, 12, 14, 11)
@@ -139,7 +140,7 @@ class BoothView(QWidget):
         r2 = QHBoxLayout()
         r2.setSpacing(5)
         hint = QLabel("素体快筛:")
-        hint.setStyleSheet(f"color: {COLORS['faint']}; font-size: 11px; border: none; background: transparent;")
+        hint.setStyleSheet(f"color: {COLORS['faint']}; font-size: 12px; border: none; background: transparent;")
         r2.addWidget(hint)
         for b in QUICK_BASES:
             cb = QPushButton(b)
@@ -149,7 +150,7 @@ class BoothView(QWidget):
             r2.addWidget(cb)
         r2.addStretch(1)
         self._page_lbl = QLabel("")
-        self._page_lbl.setStyleSheet(f"color: {COLORS['faint']}; font-size: 11px; border: none; background: transparent;")
+        self._page_lbl.setStyleSheet(f"color: {COLORS['faint']}; font-size: 12px; border: none; background: transparent;")
         r2.addWidget(self._page_lbl)
         self._btn_prev = QPushButton("上一页")
         self._btn_prev.setProperty("compact", "true")
@@ -254,7 +255,7 @@ class BoothView(QWidget):
 
         self._d_meta = QLabel("")
         self._d_meta.setWordWrap(True)
-        self._d_meta.setStyleSheet(f"color: {COLORS['faint']}; font-size: 11px; border: none; background: transparent;")
+        self._d_meta.setStyleSheet(f"color: {COLORS['faint']}; font-size: 12px; border: none; background: transparent;")
         lay.addWidget(self._d_meta)
 
         btns = QHBoxLayout()
@@ -283,18 +284,17 @@ class BoothView(QWidget):
 
         # Illustrated hero intro
         em = QLabel()
-        em.setPixmap(get_emblem_pixmap("booth_hero", 88))
+        em.setPixmap(get_icon("booth", COLORS["accent"], 48).pixmap(48, 48))
         em.setAlignment(Qt.AlignmentFlag.AlignCenter)
         wl.addWidget(em)
 
-        t = QLabel("发现 VRChat 素体适配好物")
+        t = QLabel("为你的角色找衣装")
         t.setStyleSheet(f"font-size: 20px; font-weight: 700; color: {COLORS['text']};")
         t.setAlignment(Qt.AlignmentFlag.AlignCenter)
         wl.addWidget(t)
 
         sub = QLabel(
-            "直接调用原版 BoothCli / workbench_bridge.py 获取公开全年龄商品与本地缓存封面。\n"
-            "点击下方任意精选主题即可一键填入筛选并开始搜索。"
+            "按本体名称搜索，或从下面的分类开始。"
         )
         sub.setWordWrap(True)
         sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -312,7 +312,7 @@ class BoothView(QWidget):
             card.setCursor(Qt.CursorShape.PointingHandCursor)
             card.setStyleSheet(
                 f"QFrame#PresetCard {{ background: {COLORS['raised']}; border: 1px solid {COLORS['line']}; "
-                f"border-top: 2px solid {accent}; border-radius: 10px; }}"
+                f"border-radius: 12px; }}"
                 f"QFrame#PresetCard:hover {{ background: {COLORS['elevated']}; border: 1px solid {accent}; }}"
             )
             cl = QVBoxLayout(card)
@@ -329,7 +329,7 @@ class BoothView(QWidget):
             cl.addLayout(top)
             dl = QLabel(desc)
             dl.setWordWrap(True)
-            dl.setStyleSheet(f"font-size: 11px; color: {COLORS['muted']}; border: none; background: transparent;")
+            dl.setStyleSheet(f"font-size: 12px; color: {COLORS['muted']}; border: none; background: transparent;")
             cl.addWidget(dl)
             card.mousePressEvent = (  # type: ignore[method-assign]
                 lambda _e, qq=q, cc=cat, ss=sort_id, mp=max_p: self._apply_preset_and_search(qq, cc, ss, mp)
@@ -338,7 +338,7 @@ class BoothView(QWidget):
         wl.addLayout(pgrid)
 
         # Honest readonly notice pill
-        note = QLabel("安全说明：仅做公开参考资料检索，不执行登录、购买或文件下载；跨素体兼容性需人工核实。")
+        note = QLabel("仅展示公开商品。购买前请到 BOOTH 确认适配本体。")
         note.setProperty("pill", "muted")
         note.setAlignment(Qt.AlignmentFlag.AlignCenter)
         wl.addWidget(note, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -455,7 +455,7 @@ class BoothView(QWidget):
             thumb = QLabel("封面加载中…")
             thumb.setFixedSize(188, 142)
             thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            thumb.setStyleSheet(f"background: #0d1015; border-radius: 6px; border: none; color: {COLORS['faint']}; font-size: 11px;")
+            thumb.setStyleSheet(f"background: #0d1015; border-radius: 6px; border: none; color: {COLORS['faint']}; font-size: 12px;")
             if iid in self._thumb_cache:
                 thumb.setPixmap(self._thumb_cache[iid].scaled(184, 138, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
                 thumb.setText("")
@@ -483,7 +483,7 @@ class BoothView(QWidget):
             cl.addLayout(prow)
 
             shop = QLabel(f"{item.get('shop', 'Booth')} · #{iid}")
-            shop.setStyleSheet(f"border: none; background: transparent; color: {COLORS['faint']}; font-size: 11px;")
+            shop.setStyleSheet(f"border: none; background: transparent; color: {COLORS['faint']}; font-size: 12px;")
             cl.addWidget(shop)
 
             act = QHBoxLayout()

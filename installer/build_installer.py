@@ -60,8 +60,9 @@ def extract_antigravity_version(plugin_json: Path) -> str:
 
 def resolve_release_date(repo_root: Path, explicit: str | None = None) -> str:
     if explicit is not None:
-        if not re.fullmatch(r"\d{8}", explicit):
-            raise ValueError(f"--release-date must be YYYYMMDD, got {explicit!r}")
+        if not re.fullmatch(r"\d{8}(?:\.[1-9]\d{0,4})?", explicit):
+            raise ValueError(f"--release-date must be YYYYMMDD[.N], got {explicit!r}")
+        to_pe_version(explicit)
         return explicit
 
     pub_files = [
@@ -89,15 +90,17 @@ def resolve_release_date(repo_root: Path, explicit: str | None = None) -> str:
 
 
 def format_dotted_date(release_date: str) -> str:
-    if not re.fullmatch(r"\d{8}", release_date):
+    if not re.fullmatch(r"\d{8}(?:\.[1-9]\d{0,4})?", release_date):
         raise ValueError(f"Invalid release date: {release_date!r}")
-    return f"{release_date[:4]}.{release_date[4:6]}.{release_date[6:8]}"
+    return f"{release_date[:4]}.{release_date[4:6]}.{release_date[6:]}"
 
 
 def to_pe_version(version_str: str) -> str:
     raw = version_str.strip()
-    if re.fullmatch(r"\d{8}", raw):
-        parts = [int(raw[:4]), int(raw[4:6]), int(raw[6:8]), 0]
+    if re.fullmatch(r"\d{8}(?:\.[1-9]\d{0,4})?", raw):
+        parts = [int(p) for p in format_dotted_date(raw).split(".")]
+        if len(parts) == 3:
+            parts.append(0)
     else:
         match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:-[A-Za-z0-9]+(?:\.(\d+))?)?", raw)
         if not match:
@@ -711,7 +714,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--iscc", help="Path to Inno Setup 6 ISCC.exe")
     parser.add_argument("--compression", default="lzma2/max", help="Inno Setup Compression directive")
-    parser.add_argument("--release-date", help="Release date YYYYMMDD (defaults to repo PUBLICATION.json)")
+    parser.add_argument("--release-date", help="Release date YYYYMMDD[.N] (defaults to repo PUBLICATION.json)")
     parser.add_argument("--from-codex-zip", type=Path, help="Stage Codex from a verified Full ZIP")
     parser.add_argument("--from-dsh-zip", type=Path, help="Stage DSH from a verified Full ZIP")
     parser.add_argument("--from-antigravity-zip", type=Path, help="Stage Antigravity from a verified Full ZIP")

@@ -21,7 +21,7 @@ from .paths import atomic_write_json, get_desktop_data_root, read_json_safe, utc
 DEFAULT_UPDATE_FEED_URL = (
     "https://api.github.com/repos/CHOCK1337/vrchat-avatar-acceptance-workflow/releases?per_page=60"
 )
-DEFAULT_APP_VERSION = "2026.12.20"
+DEFAULT_APP_VERSION = "2026.12.20.1"
 MANIFEST_FORMAT = "avatar-workbench-update-manifest-v1"
 
 ALLOWED_PROD_HOSTS = {
@@ -188,7 +188,7 @@ def _open_url_checked(url: str, *, allow_custom_feed: bool, timeout: int = 20, m
         req = Request(
             current,
             headers={
-                "User-Agent": "AvatarWorkbench-Updater/2026.12.20",
+                "User-Agent": "AvatarWorkbench-Updater/2026.12.20.1",
                 "Accept": "application/vnd.github+json, application/json, application/octet-stream",
             },
         )

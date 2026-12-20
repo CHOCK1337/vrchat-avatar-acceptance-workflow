@@ -76,6 +76,14 @@ class TestBuildInstaller(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_installer.resolve_release_date(REPO_ROOT, "2026-12-15")
 
+    def test_same_day_desktop_revision(self) -> None:
+        rev = build_installer.resolve_release_date(REPO_ROOT, "20261220.1")
+        spec = build_installer.resolve_target_spec("unified", rev, {})
+        self.assertEqual(spec[1:4], ("2026.12.20.1", "2026.12.20.1", "AvatarWorkbench_Setup_20261220.1_Win64"))
+        for invalid in ("20261220.0", "20261220.01", "20261220.65536"):
+            with self.assertRaises(ValueError):
+                build_installer.resolve_release_date(REPO_ROOT, invalid)
+
     def test_to_pe_version(self) -> None:
         self.assertEqual(build_installer.to_pe_version("20261215"), "2026.12.15.0")
         self.assertEqual(build_installer.to_pe_version("0.1.9"), "0.1.9.0")

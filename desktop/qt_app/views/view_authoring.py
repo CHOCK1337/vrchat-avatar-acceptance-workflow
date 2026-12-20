@@ -77,10 +77,10 @@ class AuthoringView(QWidget):
         wic.setPixmap(get_icon("warn", COLORS["warn"], 18).pixmap(18, 18))
         bl.addWidget(wic)
         btext = QVBoxLayout()
-        bt = QLabel("能力边界说明：离线只读复核视图")
+        bt = QLabel("只读复核")
         bt.setStyleSheet(f"font-weight: 700; color: {COLORS['warn']}; font-size: 12px;")
         self._cap_lbl = QLabel(
-            "跨本体网格拟合、MochiFitter 转换、NDMF/VRChat SDK 构建及实时渲染运行在 Unity 2022.3 + VRChat SDK 内；本桌面端仅提供只读报告核查与前后证据对比。"
+            "在这里核对穿模报告和截图。适配、构建和渲染请在 Unity 中完成。"
         )
         self._cap_lbl.setWordWrap(True)
         self._cap_lbl.setStyleSheet(f"color: {COLORS['text']}; font-size: 12px;")
@@ -136,13 +136,13 @@ class AuthoringView(QWidget):
             c.setObjectName(f"KpiCard{idx}")
             c.setStyleSheet(
                 f"QFrame#KpiCard{idx} {{ background: {COLORS['raised']}; border: 1px solid {COLORS['line']}; "
-                f"border-top: 2px solid {accent_c}; border-radius: 9px; }}"
+                f"border-radius: 10px; }}"
             )
             cl = QVBoxLayout(c)
             cl.setContentsMargins(12, 10, 12, 10)
             cl.setSpacing(3)
             l1 = QLabel(label)
-            l1.setStyleSheet(f"color: {COLORS['faint']}; font-size: 11px; border: none; background: transparent;")
+            l1.setStyleSheet(f"color: {COLORS['faint']}; font-size: 12px; border: none; background: transparent;")
             l2 = QLabel("—")
             l2.setStyleSheet(f"font-size: 20px; font-weight: 700; color: {COLORS['text']}; border: none; background: transparent;")
             cl.addWidget(l1)
@@ -163,7 +163,7 @@ class AuthoringView(QWidget):
         sic = QLabel()
         sic.setPixmap(get_icon("sliders", COLORS["cool"], 15).pixmap(15, 15))
         ch.addWidget(sic)
-        ct = QLabel("前后效果对比（Before / After）")
+        ct = QLabel("前后对比")
         ct.setStyleSheet(f"font-size: 14px; font-weight: 700; color: {COLORS['text']};")
         ch.addWidget(ct)
         ch.addStretch(1)
@@ -207,7 +207,7 @@ class AuthoringView(QWidget):
         tl.setContentsMargins(12, 11, 12, 12)
         tl.setSpacing(7)
         th = QHBoxLayout()
-        tt = QLabel("分部位姿态穿模指标")
+        tt = QLabel("各部位穿模情况")
         tt.setStyleSheet(f"font-size: 14px; font-weight: 700; color: {COLORS['text']};")
         th.addWidget(tt)
         self._body_pill = QLabel("")
@@ -216,7 +216,7 @@ class AuthoringView(QWidget):
         th.addWidget(self._body_pill)
         th.addStretch(1)
         self._garment_lbl = QLabel("")
-        self._garment_lbl.setStyleSheet(f"color: {COLORS['faint']}; font-size: 11px;")
+        self._garment_lbl.setStyleSheet(f"color: {COLORS['faint']}; font-size: 12px;")
         th.addWidget(self._garment_lbl)
         tl.addLayout(th)
 
@@ -285,7 +285,7 @@ class AuthoringView(QWidget):
     def _render_overview(self, data: dict) -> None:
         self._data = data or {}
         if self._data.get("capability_note"):
-            self._cap_lbl.setText(str(self._data["capability_note"]))
+            self._cap_lbl.setToolTip(str(self._data["capability_note"]))
         running = bool(self._data.get("unity_running"))
         self._unity_pill.setText("Unity 运行中" if running else "Unity 未运行")
         self._unity_pill.setProperty("pill", "ok" if running else "muted")
@@ -338,7 +338,7 @@ class AuthoringView(QWidget):
         _clear_layout(self._mf_lay)
         if not manifests:
             lbl = QLabel("未找到 Projects/*/*.json")
-            lbl.setStyleSheet(f"color: {COLORS['faint']}; font-size: 11px;")
+            lbl.setStyleSheet(f"color: {COLORS['faint']}; font-size: 12px;")
             self._mf_lay.addWidget(lbl)
         else:
             for m in manifests:
@@ -354,7 +354,7 @@ class AuthoringView(QWidget):
                 ml1.setStyleSheet(f"font-weight: 600; color: {COLORS['text']}; border: none; background: transparent;")
                 cl.addWidget(ml1)
                 sub = QLabel(f"{m.get('source_avatar') or '—'} → {m.get('target_avatar') or '—'}")
-                sub.setStyleSheet(f"color: {COLORS['faint']}; font-size: 11px; border: none; background: transparent;")
+                sub.setStyleSheet(f"color: {COLORS['faint']}; font-size: 12px; border: none; background: transparent;")
                 cl.addWidget(sub)
                 self._mf_lay.addWidget(card)
 

@@ -29,11 +29,16 @@ class _Worker(QRunnable):
     def run(self) -> None:
         try:
             result = self._fn(*self._args, **self._kwargs)
-            self.signals.succeeded.emit(result)
         except Exception as exc:
-            self.signals.failed.emit((exc, traceback.format_exc()))
+            if isValid(self.signals):
+                self.signals.failed.emit((exc, traceback.format_exc()))
+        else:
+            if isValid(self.signals):
+                self.signals.succeeded.emit(result)
         finally:
-            self.signals.finished.emit()
+            # QApplication may already have destroyed the signal relay during shutdown.
+            if isValid(self.signals):
+                self.signals.finished.emit()
 
 
 def run_async(

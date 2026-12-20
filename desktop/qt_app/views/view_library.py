@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from services import catalog_service, mesh_preview
-from ..icons import get_emblem_pixmap, get_icon
+from ..icons import get_icon
 from ..state import AppState
 from ..theme import COLORS
 from ..widgets.viewer3d import MeshViewer3DWidget
@@ -129,7 +129,7 @@ class LibraryView(QWidget):
         lay.addWidget(cat_scroll, 2)
 
         b_lbl = QLabel("适配素体")
-        b_lbl.setStyleSheet(f"color: {COLORS['muted']}; font-weight: 700; font-size: 11px; padding-top: 6px;")
+        b_lbl.setStyleSheet(f"color: {COLORS['muted']}; font-weight: 700; font-size: 12px; padding-top: 6px;")
         lay.addWidget(b_lbl)
         self._base_scroll = QScrollArea()
         self._base_scroll.setWidgetResizable(True)
@@ -143,7 +143,7 @@ class LibraryView(QWidget):
         lay.addWidget(self._base_scroll)
 
         d_lbl = QLabel("索引目录")
-        d_lbl.setStyleSheet(f"color: {COLORS['muted']}; font-weight: 700; font-size: 11px; padding-top: 6px;")
+        d_lbl.setStyleSheet(f"color: {COLORS['muted']}; font-weight: 700; font-size: 12px; padding-top: 6px;")
         lay.addWidget(d_lbl)
         self._dir_scroll = QScrollArea()
         self._dir_scroll.setWidgetResizable(True)
@@ -234,16 +234,16 @@ class LibraryView(QWidget):
         p_empty = QFrame()
         p_empty.setObjectName("PreviewEmpty")
         p_empty.setStyleSheet(
-            f"QFrame#PreviewEmpty {{ background: #0d1015; border: 1px solid {COLORS['edge']}; border-radius: 10px; }}"
+            f"QFrame#PreviewEmpty {{ background: #f8f8fb; border: 0 solid {COLORS['edge']}; border-radius: 10px; }}"
         )
         pe = QVBoxLayout(p_empty)
         pe.setAlignment(Qt.AlignmentFlag.AlignCenter)
         pe.setSpacing(8)
         em = QLabel()
-        em.setPixmap(get_emblem_pixmap("empty_library", 76))
+        em.setPixmap(get_icon("cube", COLORS["accent"], 48).pixmap(48, 48))
         em.setAlignment(Qt.AlignmentFlag.AlignCenter)
         pe.addWidget(em)
-        pt = QLabel("选择左侧任意素材即可预览")
+        pt = QLabel("选择素材查看预览")
         pt.setStyleSheet(f"font-size: 14px; font-weight: 700; color: {COLORS['text']}; border: none; background: transparent;")
         pt.setAlignment(Qt.AlignmentFlag.AlignCenter)
         pd = QLabel("支持：OBJ·FBX 三点布光 3D 查看器 · .unitypackage 内置封面与资源树\n图片缩放标注 · .prefab 组件摘要")
@@ -283,7 +283,7 @@ class LibraryView(QWidget):
         ml.addWidget(self.viewer3d, 1)
         self._mesh_extra = QLabel("三点布光工作室渲染 · 左键旋转 · 右键平移 · 滚轮缩放")
         self._mesh_extra.setWordWrap(True)
-        self._mesh_extra.setStyleSheet(f"color: {COLORS['faint']}; font-size: 11px;")
+        self._mesh_extra.setStyleSheet(f"color: {COLORS['faint']}; font-size: 12px;")
         ml.addWidget(self._mesh_extra)
         self._stack.addWidget(p_mesh)
 
@@ -334,7 +334,7 @@ class LibraryView(QWidget):
         pl.setSpacing(7)
         pkg_nav = QHBoxLayout()
         self._pkg_idx_lbl = QLabel("")
-        self._pkg_idx_lbl.setStyleSheet(f"color: {COLORS['muted']}; font-size: 11px;")
+        self._pkg_idx_lbl.setStyleSheet(f"color: {COLORS['muted']}; font-size: 12px;")
         self._pkg_prev_btn = QPushButton("上一张")
         self._pkg_prev_btn.setProperty("compact", "true")
         self._pkg_prev_btn.setFixedHeight(24)
@@ -364,7 +364,7 @@ class LibraryView(QWidget):
         pl.addWidget(self._pkg_chips_host)
 
         self._pkg_tree = QListWidget()
-        self._pkg_tree.setStyleSheet("font-family: Consolas, monospace; font-size: 11px;")
+        self._pkg_tree.setStyleSheet("font-family: Consolas, monospace; font-size: 12px;")
         pl.addWidget(self._pkg_tree, 1)
         self._stack.addWidget(p_pkg)
 
@@ -385,14 +385,14 @@ class LibraryView(QWidget):
         pfl.addWidget(self._pf_table, 1)
         self._pf_refs = QLabel("")
         self._pf_refs.setWordWrap(True)
-        self._pf_refs.setStyleSheet(f"color: {COLORS['faint']}; font-size: 11px;")
+        self._pf_refs.setStyleSheet(f"color: {COLORS['faint']}; font-size: 12px;")
         pfl.addWidget(self._pf_refs)
         self._stack.addWidget(p_pf)
 
         # Footer
         self._meta_lbl = QLabel("")
         self._meta_lbl.setWordWrap(True)
-        self._meta_lbl.setStyleSheet(f"color: {COLORS['faint']}; font-size: 11px;")
+        self._meta_lbl.setStyleSheet(f"color: {COLORS['faint']}; font-size: 12px;")
         lay.addWidget(self._meta_lbl)
         foot = QHBoxLayout()
         self._btn_reveal = QPushButton("在资源管理器中显示")
@@ -418,13 +418,12 @@ class LibraryView(QWidget):
             btn = QPushButton(f"  {cat}   ({c})")
             btn.setCheckable(True)
             btn.setChecked(cat == self._category)
-            dot = CAT_COLORS.get(cat, "#798599")
             active_bg = COLORS["accent_bg"] if cat == self._category else "transparent"
             active_fg = COLORS["accent_text"] if cat == self._category else COLORS["text"]
             btn.setStyleSheet(
                 f"QPushButton {{ text-align: left; background: {active_bg}; color: {active_fg}; "
-                f"border: none; border-left: 3px solid {dot if cat == self._category else 'transparent'}; "
-                f"border-radius: 5px; padding: 4px 8px; font-weight: {'700' if cat == self._category else '500'}; }}"
+                f"border: none; "
+                f"border-radius: 8px; padding: 6px 8px; font-weight: {'700' if cat == self._category else '500'}; }}"
                 f"QPushButton:hover {{ background: {COLORS['raised']}; }}"
             )
             btn.clicked.connect(lambda _c, ct=cat: self._select_category(ct))
@@ -435,7 +434,7 @@ class LibraryView(QWidget):
         bases = self._data.get("bases") or []
         if not bases:
             lbl = QLabel("暂无素体标签")
-            lbl.setStyleSheet(f"color: {COLORS['faint']}; font-size: 11px;")
+            lbl.setStyleSheet(f"color: {COLORS['faint']}; font-size: 12px;")
             self._base_lay.addWidget(lbl, 0, 0)
         else:
             for idx, b in enumerate(bases):
@@ -453,7 +452,7 @@ class LibraryView(QWidget):
         dirs = self._data.get("directories") or []
         if not dirs:
             lbl = QLabel("未挂载目录")
-            lbl.setStyleSheet(f"color: {COLORS['faint']}; font-size: 11px;")
+            lbl.setStyleSheet(f"color: {COLORS['faint']}; font-size: 12px;")
             self._dir_lay.addWidget(lbl)
         else:
             for d in dirs:
@@ -463,7 +462,7 @@ class LibraryView(QWidget):
                 rl.setSpacing(4)
                 nm = QLabel(f"{d.get('name', '')} ({d.get('count', 0)})")
                 nm.setToolTip(str(d.get("path") or ""))
-                nm.setStyleSheet(f"color: {COLORS['muted']}; font-size: 11px;")
+                nm.setStyleSheet(f"color: {COLORS['muted']}; font-size: 12px;")
                 rl.addWidget(nm, 1)
                 if d.get("origin") != "sources_json":
                     rm = QPushButton("×")
@@ -492,10 +491,10 @@ class LibraryView(QWidget):
             el.setAlignment(Qt.AlignmentFlag.AlignCenter)
             el.setSpacing(8)
             em = QLabel()
-            em.setPixmap(get_emblem_pixmap("empty_library", 72))
+            em.setPixmap(get_icon("folder", COLORS["accent"], 40).pixmap(40, 40))
             em.setAlignment(Qt.AlignmentFlag.AlignCenter)
             el.addWidget(em)
-            txt = QLabel("暂无匹配的本地素材\n点击右上角「扫描目录」只读索引 .unitypackage / .obj / .fbx / .prefab 或图片素材")
+            txt = QLabel("这里还没有素材\n扫描目录，查找模型、衣装和图片。")
             txt.setAlignment(Qt.AlignmentFlag.AlignCenter)
             txt.setWordWrap(True)
             txt.setStyleSheet(f"color: {COLORS['muted']}; padding: 12px;")

@@ -127,6 +127,43 @@ class QtViewsTest(unittest.TestCase):
             os.environ["AW_DESKTOP_DATA_ROOT"] = self._old_desktop
         self._tmp.cleanup()
 
+    def test_studio_project_navigation_and_maintenance(self) -> None:
+        from qt_app.main_window import MainWindow
+        from qt_app.studio import Pattern
+        w = MainWindow(self.state, icon_path=None, auto_check_updates=False)
+        self.addCleanup(w.close)
+        w.resize(1280, 720)
+        w.show()
+        _pump(100)
+        self.assertIs(w.stack.currentWidget(), w._views["home"])
+        landing = w.findChild(Pattern)
+        self.assertFalse(landing.photo.isNull())
+        self.assertEqual(landing.head.text(), self.proj.name)
+        self.assertLess(w.unity_pill.height(), 40)
+        w.resize(1040, 662)
+        _pump(80)
+        self.assertEqual(w._nav_buttons["projects"].accessibleName(), "工程管理")
+        self.assertFalse(w._nav_buttons["projects"].text())
+        landing.launch.click()
+        self.assertEqual(w.heading.text(), "改模工作台")
+        _pump(80)
+        self.assertTrue(all(b.width() == 22 for b in w._views["workbench"]._color_buttons.values()))
+        w.resize(1280, 720)
+        _pump(80)
+        self.assertEqual(w._nav_buttons["projects"].text().strip(), "工程管理")
+        self.assertIs(w.stack.currentWidget(), w._views["workbench"])
+        w._nav_buttons["projects"].click()
+        project = w._views["projects"]
+        self.assertFalse(project.advanced.isVisible())
+        self.assertTrue(project._op_buttons["setup_prev"].isVisible())
+        project.more_options.click()
+        self.assertTrue(project._op_buttons["verify"].isVisible())
+        project._ed_combo.setCurrentIndex(project._ed_combo.findData("dsh"))
+        self.assertTrue(project._dsh_row.isVisible())
+        self.assertFalse(project._op_buttons["rb_apply"].isVisible())
+        project.more_options.click()
+        self.assertFalse(project._dsh_row.isVisible())
+
     def test_annotator_draw_and_export_png(self) -> None:
         w = ScreenshotAnnotatorWidget()
         w.resize(640, 480)
